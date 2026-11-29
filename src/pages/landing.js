@@ -10,6 +10,8 @@ import { STACK_CATEGORIES } from '../stack.js';
 const severityWord = (item) => (item.severity === 'none' ? 'unscored' : item.severity);
 
 const shortDate = (value) => {
+  // new Date(null) is 1 January 1970, which is not "no date".
+  if (!value) return '';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 };

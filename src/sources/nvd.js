@@ -4,7 +4,12 @@ import { normalizeSeverity, severityFromScore } from '../lib/severity.js';
 import { summarizeTitle, toIso, toPlainText } from '../lib/text.js';
 
 const API = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
-const PAGE_SIZE = 500;
+// NVD's maximum. Measured: one 2,000-record page of KEV CVEs is ~19.5 MB.
+export const PAGE_SIZE = 2000;
+/** How far back an incremental run re-reads, so a record modified mid-run is never missed. */
+const OVERLAP_MS = 2 * 3_600_000;
+/** NVD refuses date ranges longer than 120 days. */
+const MAX_RANGE_MS = 119 * 86_400_000;
 
 export const meta = {
   id: 'nvd',
@@ -87,41 +92,105 @@ function normalize(entry) {
   };
 }
 
-export async function fetchItems() {
-  const end = new Date();
-  const start = new Date(end.getTime() - config.nvdDays * 86_400_000);
-  // NVD wants an extended-format local timestamp without the trailing Z.
-  const stamp = (date) => date.toISOString().replace('Z', '');
+const stamp = (date) => date.toISOString().replace('Z', '');
 
-  const headers = config.nvdApiKey ? { apiKey: config.nvdApiKey } : {};
-  // Unauthenticated callers get 5 requests / 30s; stay well inside that.
-  const pageDelayMs = config.nvdApiKey ? 800 : 6500;
+function safeNormalize(entry) {
+  try {
+    return normalize(entry);
+  } catch (error) {
+    console.warn(`[cvefeed] skipped unreadable NVD record ${entry?.cve?.id ?? '?'}: ${error.message}`);
+    return null;
+  }
+}
+const authHeaders = () => (config.nvdApiKey ? { apiKey: config.nvdApiKey } : {});
+// Unauthenticated callers get 5 requests / 30s; stay well inside that.
+const pageDelay = () => (config.nvdApiKey ? 800 : 6500);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Every page of one NVD query, up to `maxPages`.
+ *
+ * `fetchJson` is injectable so the paging rules can be tested without NVD.
+ * Returns the records, the total NVD reported, and whether all of them came.
+ */
+export async function fetchAllPages(params, { maxPages = config.nvdMaxPages, fetch = fetchJson, delay = pageDelay() } = {}) {
   const items = [];
   let startIndex = 0;
-
-  const maxPages = config.nvdMaxPages;
+  let total = 0;
 
   for (let page = 0; page < maxPages; page += 1) {
-    const url =
-      `${API}?resultsPerPage=${PAGE_SIZE}&startIndex=${startIndex}` +
-      `&pubStartDate=${encodeURIComponent(stamp(start))}` +
-      `&pubEndDate=${encodeURIComponent(stamp(end))}`;
-
-    const data = await fetchJson(url, { headers, retries: 2 });
-    const batch = (data.vulnerabilities ?? []).map(normalize).filter(Boolean);
+    const query = new URLSearchParams({ ...params, resultsPerPage: String(PAGE_SIZE), startIndex: String(startIndex) });
+    const data = await fetch(`${API}?${query}`, { headers: authHeaders(), retries: 2 });
+    // One malformed record is skipped, never allowed to fail its page - and
+    // with it the whole refresh's NVD data.
+    const raw = data.vulnerabilities ?? [];
+    const batch = raw.map(safeNormalize).filter(Boolean);
     items.push(...batch);
-
-    startIndex += data.resultsPerPage ?? batch.length;
-    const total = Number(data.totalResults ?? 0);
-    if (startIndex >= total || batch.length === 0) break;
-
-    if (page < maxPages - 1) {
-      await new Promise((resolve) => setTimeout(resolve, pageDelayMs));
-    }
+    total = Number(data.totalResults ?? 0);
+    startIndex += Number(data.resultsPerPage ?? batch.length) || batch.length;
+    if (startIndex >= total || raw.length === 0) return { items, total, complete: true };
+    if (delay) await sleep(delay);
   }
 
-  return items;
+  return { items, total, complete: startIndex >= total };
+}
+
+/**
+ * The refresh's NVD records.
+ *
+ * Without a checkpoint (first run, or no database): every CVE published in the
+ * last NVD_DAYS, fully paged. This used to stop at two pages of 500 - and NVD
+ * returns oldest first, so the cut dropped the *newest* CVEs: 1,000 of the
+ * 4,646 a week actually brings.
+ *
+ * With a checkpoint: everything NVD modified since, which is both the new
+ * CVEs and NVD's later analysis of old ones (a CVSS score or CPE added weeks
+ * after publication). NVD orders these by publication date, not by
+ * modification, so a run cut short part-way cannot resume from its last
+ * record. Instead the window is sized first: if it holds more than this run
+ * may page through, it is narrowed until it fits, so every window processed is
+ * complete and its end is a safe checkpoint. The next run continues from there.
+ */
+export async function fetchItems({ since, fetch = fetchJson, delay, maxPages = config.nvdMaxPages, now = new Date() } = {}) {
+  const opts = { fetch, maxPages, ...(delay !== undefined ? { delay } : {}) };
+
+  if (!since) {
+    const start = new Date(now.getTime() - config.nvdDays * 86_400_000);
+    const result = await fetchAllPages({ pubStartDate: stamp(start), pubEndDate: stamp(now) }, opts);
+    return { items: result.items, checkpoint: result.complete ? now.toISOString() : null, total: result.total };
+  }
+
+  const from = Math.max(Date.parse(since) - OVERLAP_MS, now.getTime() - MAX_RANGE_MS);
+  let end = now.getTime();
+  const capacity = maxPages * PAGE_SIZE;
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const params = { lastModStartDate: stamp(new Date(from)), lastModEndDate: stamp(new Date(end)) };
+    const result = await fetchAllPages(params, opts);
+    if (result.complete) {
+      return { items: result.items, checkpoint: new Date(end).toISOString(), total: result.total };
+    }
+    // Too many for one run: keep the window's start, shrink its end in
+    // proportion, with headroom, and fetch that instead.
+    const fraction = Math.max((capacity / Math.max(result.total, 1)) * 0.8, 0.05);
+    end = from + Math.max((end - from) * fraction, 3_600_000);
+  }
+
+  // Could not find a window that fits; take nothing rather than a partial one.
+  return { items: [], checkpoint: null, total: 0 };
+}
+
+/**
+ * NVD's record for every CVE in CISA's catalog, in one or two requests.
+ *
+ * KEV says a CVE is exploited but carries no score, and most KEV entries are
+ * years older than the fetch window, so before this 130 of 138 exploited
+ * records had severity "none". `hasKev` returns them all - 1,790, every one
+ * scored, in a single 2,000-record page when measured.
+ */
+export async function fetchKevScores({ fetch = fetchJson, delay } = {}) {
+  const result = await fetchAllPages({ hasKev: '' }, { fetch, maxPages: 3, ...(delay !== undefined ? { delay } : {}) });
+  return result.items;
 }
 
 /**
@@ -156,4 +225,4 @@ export async function lookupById(cveId) {
   return (data.vulnerabilities ?? []).map(normalize).filter(Boolean);
 }
 
-export default { meta, fetchItems, lookupById, searchByName };
+export default { meta, fetchItems, fetchKevScores, lookupById, searchByName };

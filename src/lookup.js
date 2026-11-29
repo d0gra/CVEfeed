@@ -112,7 +112,7 @@ export function isNameQuery(value) {
 /** Names change less often than the feed, and a miss is worth remembering. */
 const NAME_TTL_MS = 12 * 60 * 60 * 1000;
 
-async function collectByName(term) {
+async function collectByName(term, { ecosystem } = {}) {
   // Shares the bucket with CVE lookups on purpose: both fan out to the same
   // upstream budget, and a spray of distinct search terms is exactly the
   // traffic shape it exists to cap.
@@ -120,12 +120,14 @@ async function collectByName(term) {
     return { items: [], sources: [], lookedUpAt: new Date().toISOString(), throttled: true };
   }
 
-  const sources = lookupSources('searchByName');
+  // With an ecosystem the question is about a package coordinate; NVD's
+  // keyword search knows nothing about those and would only add prose noise.
+  const sources = lookupSources('searchByName').filter((s) => !ecosystem || s.meta.id !== 'nvd');
 
   const results = await Promise.all(
     sources.map(async (source) => {
       try {
-        const items = await source.searchByName(term);
+        const items = await source.searchByName(term, { ecosystem });
         recordCall(source.meta.id, true);
         return { meta: source.meta, items, error: null };
       } catch (error) {
@@ -163,10 +165,10 @@ async function collectByName(term) {
  * nothing again an hour later, and re-asking would spend the budget that the
  * next real lookup needs.
  */
-export async function lookupByName(term) {
+export async function lookupByName(term, { ecosystem } = {}) {
   const normalized = String(term).trim().toLowerCase();
-  const key = `namelookup-${normalized}`;
-  const result = await cached(key, () => collectByName(normalized), {
+  const key = `namelookup-${ecosystem ?? 'any'}-${normalized}`;
+  const result = await cached(key, () => collectByName(normalized, { ecosystem }), {
     ttlMs: NAME_TTL_MS,
     evictable: true,
   });

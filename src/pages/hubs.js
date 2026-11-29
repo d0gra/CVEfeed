@@ -53,6 +53,8 @@ export const slugFor = (value) => encodeURIComponent(String(value).trim().toLowe
 export const hubPath = (kind, value) => `/${KINDS[kind].path}/${slugFor(value)}`;
 
 const shortDate = (value) => {
+  // new Date(null) is 1 January 1970, which is not "no date".
+  if (!value) return '';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 };

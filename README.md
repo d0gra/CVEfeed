@@ -583,7 +583,7 @@ Everything is optional. See [`.env.example`](.env.example) for the full list.
 | `STALE_WHILE_REVALIDATE_MINUTES` | `360` | How far past the TTL a snapshot is still served instantly while it refreshes behind the request; `0` blocks on every expiry instead. |
 | `REFRESH_INTERVAL_MINUTES` | `20` | Background refresh cadence; `0` disables it. |
 | `NVD_DAYS` | `7` | Publication window pulled from NVD (1–120). |
-| `NVD_MAX_PAGES` | `2` | 500 CVEs per page. Raise for a deeper feed. |
+| `NVD_MAX_PAGES` | `10` | Pages of 2,000 CVEs per refresh. With a database the fetch is incremental from the last complete window, so this caps one run, not coverage. |
 | `KEV_DAYS` | `90` | Drop KEV-only entries older than this; `0` keeps the full catalog. |
 | `NVD_API_KEY` | — | [Free key](https://nvd.nist.gov/developers/request-an-api-key); raises the limit from 5 to 50 req/30s. |
 | `GITHUB_TOKEN` | — | Raises the advisories limit to 5000 req/hour. |

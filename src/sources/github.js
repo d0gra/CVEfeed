@@ -137,4 +137,43 @@ export async function lookupById(cveId) {
   return Array.isArray(batch) ? batch.map(normalize).filter(Boolean) : [];
 }
 
-export default { meta, fetchItems, lookupById };
+/** OSV ecosystem names -> the names GitHub's advisories API filters on. */
+const GITHUB_ECOSYSTEMS = {
+  npm: 'npm',
+  PyPI: 'pip',
+  Maven: 'maven',
+  Go: 'go',
+  'crates.io': 'rust',
+  RubyGems: 'rubygems',
+  NuGet: 'nuget',
+  Packagist: 'composer',
+  Hex: 'erlang',
+  Pub: 'pub',
+  SwiftURL: 'swift',
+};
+
+/**
+ * Reviewed advisories that affect a package of this name.
+ *
+ * NVD's keyword search is prose matching: asked for "express" it returns
+ * Outlook Express from 2002. GitHub's `affects` filter matches the package
+ * coordinate itself, which is what someone typing a package name means - and
+ * with an ecosystem it cannot confuse npm `express` with anything else.
+ */
+export async function searchByName(term, { ecosystem } = {}) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (config.githubToken) headers.Authorization = `Bearer ${config.githubToken}`;
+
+  const params = new URLSearchParams({ affects: String(term).trim(), per_page: '50', type: 'reviewed' });
+  const gh = ecosystem ? GITHUB_ECOSYSTEMS[ecosystem] : null;
+  if (gh) params.set('ecosystem', gh);
+
+  const response = await fetchWithRetry(`${API}?${params}`, { headers, retries: 1 });
+  const batch = await response.json();
+  return Array.isArray(batch) ? batch.map(normalize).filter(Boolean) : [];
+}
+
+export default { meta, fetchItems, lookupById, searchByName };

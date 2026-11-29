@@ -17,6 +17,7 @@ import {
 } from '../store/pocStore.js';
 import { isCveId } from '../lookup.js';
 import { sweepDependencies } from '../deps.js';
+import { readCoordinates } from '../lib/coordinates.js';
 import { suggestFor } from '../lib/suggest.js';
 import { MANIFEST_TYPE_IDS, describeManifest, parseManifest } from '../lib/manifests.js';
 import { createLimiter } from '../lib/ratelimit.js';
@@ -53,8 +54,10 @@ router.get('/feed', async (req, res, next) => {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit ?? '', 10) || 50, 1), API_MAX_LIMIT);
     // `fields` is how internal pages ask for a trimmed record; from outside it
     // is ignored, so the API's shape is not something a query string can change.
-    const { fields, ...query } = req.query;
-    res.json(await queryFeed({ ...query, limit }));
+    // The dashboard browses the current window; a caller may ask for the whole
+    // corpus with scope=all. `scope` is the only switch accepted from outside.
+    const { fields, scope, ...query } = req.query;
+    res.json(await queryFeed({ ...query, limit, scope: scope === 'all' ? 'all' : 'window' }));
   } catch (error) {
     next(error);
   }
@@ -207,7 +210,10 @@ const depsBody = json({ limit: config.depsMaxManifestBytes });
 router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next) => {
   try {
     const body = req.body ?? {};
-    let packages = Array.isArray(body.packages) ? body.packages : [];
+    // Checked one by one: a bad item is reported back, never allowed to fail
+    // the rest or be quietly guessed at.
+    const { accepted, rejected } = readCoordinates(body.packages);
+    let packages = accepted;
     let manifest;
 
     const text = typeof body.manifest === 'string' ? body.manifest : '';
@@ -222,7 +228,10 @@ router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next)
 
     if (!packages.length) {
       return res.status(400).json({
-        error: 'Pass packages as [{ name, ecosystem, version }], or manifest as the text of a lockfile.',
+        error: rejected.length
+          ? 'None of the packages could be checked; see rejected for why.'
+          : 'Pass packages as purls ("pkg:npm/lodash@4.17.15"), as "npm:lodash@4.17.15", or as { name, ecosystem, version }; or manifest as the text of a lockfile.',
+        ...(rejected.length ? { rejected } : {}),
         manifestTypes: MANIFEST_TYPE_IDS,
       });
     }
@@ -236,7 +245,7 @@ router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next)
     // A sweep that could not reach OSV is a failed check, not an empty one.
     if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
 
-    res.json({ ...(manifest ? { manifest } : {}), ...sweep });
+    res.json({ ...(manifest ? { manifest } : {}), ...(rejected.length ? { rejected } : {}), ...sweep });
   } catch (error) {
     next(error);
   }

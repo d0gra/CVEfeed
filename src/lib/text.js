@@ -8,10 +8,19 @@ const ENTITIES = {
   '#39': "'",
 };
 
+/**
+ * A numeric entity as its character, or as written when it names no
+ * character. String.fromCodePoint throws above U+10FFFF, and one NVD
+ * description carrying "&#576460752303423500;" used to throw away the whole
+ * NVD fetch with it.
+ */
+const fromCode = (match, code) =>
+  Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+
 function decodeEntities(input) {
   return String(input)
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex) => fromCode(match, Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (match, code) => fromCode(match, Number(code)))
     .replace(/&([a-z]+|#\d+);/gi, (match, name) => ENTITIES[name.toLowerCase()] ?? match);
 }
 

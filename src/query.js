@@ -11,9 +11,10 @@ import { SEVERITY_ORDER } from './lib/severity.js';
 import { isCveId, isNameQuery, lookupByName, lookupCve } from './lookup.js';
 import { STACK_CATEGORY_IDS } from './stack.js';
 import { attachSignals, MATURITY, pocLinksFor } from './exploits.js';
-import { aggregateStats, findRecordById, firstMode, queryRecords, upsertRecords } from './store/cveStore.js';
+import { DATE_FILTERS, aggregateStats, findRecordById, firstMode, isoDate, queryRecords, upsertRecords } from './store/cveStore.js';
+import { normalizeEcosystem } from './lib/manifests.js';
 import { normalizeTerm } from './lib/terms.js';
-import { relevance, significantTerms, termPattern } from './lib/queryTerms.js';
+import { interpretQuery, relevance, significantTerms, termPattern } from './lib/queryTerms.js';
 import { packageHintFor } from './lib/suggest.js';
 import { mongoConfigured } from './lib/mongo.js';
 
@@ -54,6 +55,10 @@ function applyFilters(items, query, { mode = 'words' } = {}) {
   const patterns = significantTerms(needle).map(termPattern);
 
   const since = days > 0 ? Date.now() - days * 86_400_000 : null;
+  const kevDays = int(query.kevAddedDays, 0);
+  const kevSince = kevDays > 0 ? Date.now() - kevDays * 86_400_000 : null;
+  const ecosystems = asList(query.ecosystem).map((e) => normalizeEcosystem(e)).filter(Boolean);
+  const minEpss = Number.parseFloat(query.minEpss);
 
   return items.filter((item) => {
     if (severities.length && !severities.includes(item.severity)) return false;
@@ -87,6 +92,18 @@ function applyFilters(items, query, { mode = 'words' } = {}) {
       const stamp = Date.parse(item.published ?? item.modified ?? '');
       if (!Number.isFinite(stamp) || stamp < since) return false;
     }
+
+    // The same absolute ranges the database path applies, read from the same
+    // table, so degraded mode cannot answer a different question.
+    for (const [param, field, op] of DATE_FILTERS) {
+      const bound = isoDate(query[param]);
+      if (!bound) continue;
+      const value = item[field];
+      if (!value || (op === '$gte' ? value < bound : value >= bound)) return false;
+    }
+    if (kevSince && !(item.kevAdded && Date.parse(item.kevAdded) >= kevSince)) return false;
+    if (ecosystems.length && !item.packages?.some((p) => ecosystems.includes(p.ecosystem))) return false;
+    if (Number.isFinite(minEpss) && !((item.epss ?? -1) >= minEpss)) return false;
 
     if (needle) {
       // The database path matches an exact name before it matches prose, and
@@ -241,7 +258,45 @@ async function hintFor(query) {
   }
 }
 
-export async function queryFeed(query = {}) {
+/**
+ * How a record matched a name: the package itself, a product or vendor of
+ * that name, or only words in its text. Shown on every search row, so a
+ * model can tell "the npm package express" from "mentions the word express".
+ */
+export function matchKind(item, term) {
+  const needle = String(term ?? '').trim().toLowerCase();
+  if (!needle) return undefined;
+  if (item.packages?.some((p) => String(p.name ?? '').toLowerCase() === needle)) return 'package';
+  if (item.searchTerms?.includes(needle)) return 'name';
+  const id = String(item.cveId ?? item.id ?? '').toLowerCase();
+  if (id === needle || String(item.ghsaId ?? '').toLowerCase() === needle) return 'id';
+  return 'text';
+}
+
+const MATCH_RANK = { id: 0, package: 1, name: 2, text: 3 };
+
+/** Package matches before name matches before text, then the usual order. */
+function byNameMatch(term, comparator) {
+  return (a, b) => (MATCH_RANK[matchKind(a, term)] ?? 9) - (MATCH_RANK[matchKind(b, term)] ?? 9) || comparator(a, b);
+}
+
+/**
+ * Every transport's search. Reads filters said in words ("critical", "actively
+ * exploited") into the parameters they mean, says it did, and labels each row
+ * with how it matched.
+ */
+export async function queryFeed(rawQuery = {}) {
+  const { query, interpretation } = interpretQuery(rawQuery);
+  const result = await runQuery(query);
+  const term = String(query.q ?? '').trim();
+  if (term && !isCveId(term)) {
+    result.items = result.items.map((item) => ({ ...item, matchedBy: matchKind(item, term) }));
+  }
+  if (interpretation) result.meta = { ...result.meta, interpretation };
+  return result;
+}
+
+async function runQuery(query = {}) {
   let feed = await getFeed();
 
   // The database answers filtering, sorting, paging and counting. Nothing but
@@ -305,7 +360,7 @@ export async function queryFeed(query = {}) {
         if (!seen.has(found.cveId ?? found.id)) sorted.push(found);
       }
       lookup = byName.lookup;
-      sorted.sort(comparator);
+      sorted.sort(byNameMatch(term, comparator));
     }
   }
 
@@ -413,9 +468,14 @@ async function nameFallback(query) {
   const term = String(query.q ?? '').trim();
   if (!isNameQuery(term)) return null;
 
+  const ecosystem = asList(query.ecosystem).map((e) => normalizeEcosystem(e)).find(Boolean) ?? undefined;
   try {
-    const found = await lookupByName(term);
-    const items = (found.value.items ?? []).filter((item) => item?.key);
+    const found = await lookupByName(term, { ecosystem });
+    // An ecosystem filter applies to fetched records exactly as it does to
+    // stored ones, or the fallback would answer a wider question.
+    const items = (found.value.items ?? [])
+      .filter((item) => item?.key)
+      .filter((item) => !ecosystem || item.packages?.some((p) => p.ecosystem === ecosystem));
     if (!items.length) return null;
 
     await attachSignals(items);
@@ -485,7 +545,7 @@ async function queryFromStore(feed, query) {
       // whatever order the register gave them, so the merged set has to be
       // sorted again or a 2006 CVE lands above this morning's.
       const comparator = comparators[page.sort] ?? comparators.priority;
-      items.sort(comparator);
+      items.sort(byNameMatch(term, comparator));
     }
   }
 

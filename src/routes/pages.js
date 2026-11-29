@@ -196,7 +196,7 @@ router.get('/ai-stack/:category', async (req, res, next) => {
 
   try {
     const origin = originFor(req);
-    const { items } = await queryFeed({ stack: category.id, limit: 200, sort: 'newest', fields: 'row' });
+    const { items } = await queryFeed({ stack: category.id, limit: 200, sort: 'newest', fields: 'row', scope: 'window' });
     html(
       res,
       stackCategoryPage({
@@ -215,7 +215,7 @@ router.get('/ai-stack/:category', async (req, res, next) => {
 router.get('/exploited', async (req, res, next) => {
   try {
     const origin = originFor(req);
-    const { items } = await queryFeed({ exploited: '1', limit: 200, sort: 'priority', fields: 'row' });
+    const { items } = await queryFeed({ exploited: '1', limit: 200, sort: 'priority', fields: 'row', scope: 'window' });
     html(
       res,
       exploitedPage({

@@ -14,6 +14,7 @@ import { getDb } from '../lib/mongo.js';
 import { SEVERITY_ORDER } from '../lib/severity.js';
 import { STACK_CATEGORY_IDS } from '../stack.js';
 import { normalizeTerm } from '../lib/terms.js';
+import { normalizeEcosystem } from '../lib/manifests.js';
 import { significantTerms, termPattern, textSearchString } from '../lib/queryTerms.js';
 import { cached } from '../lib/cache.js';
 import config from '../config.js';
@@ -100,6 +101,7 @@ async function collection() {
     ensureIndex(col, { exploited: -1, score: -1, published: -1 }),
     ensureIndex(col, { score: -1 }),
     ensureIndex(col, { epss: -1 }),
+    ensureIndex(col, { kevAdded: -1 }, { sparse: true }),
     // Facets.
     ensureIndex(col, { severity: 1 }),
     ensureIndex(col, { sourceIds: 1 }),
@@ -131,8 +133,102 @@ export async function storeReady() {
   return Boolean(await collection());
 }
 
+/*
+ * How one incoming record is folded into the stored one.
+ *
+ * A refresh only ever describes what *this* run's sources said. A KEV entry
+ * for a 2019 CVE arrives with no CVSS because NVD's window did not include it,
+ * and replacing the stored document wholesale used to null the score a
+ * lookup had found earlier - which is how 130 of 138 exploited records ended
+ * up with severity "none". So the rule is: a source that does not know a
+ * fact never erases it.
+ *
+ *   - Unknown scalars are left out of the update, not written as null. The
+ *     score travels as a group with its vector, version and the severity
+ *     derived from it, so they can never disagree.
+ *   - Lists are unioned ($addToSet), because a name, package or CWE one
+ *     source knows is not retracted by another source not mentioning it.
+ *   - `exploited` is only ever raised. Nothing models a KEV removal today,
+ *     and a source that lacks the flag is not evidence against it.
+ *   - `outsideWindow: true` (a lookup, or old history) never pushes a record
+ *     the dashboard already lists back out of it; it applies on insert only.
+ *
+ * `enrich: true` is for a sweep that adds facts to records it did not
+ * discover (the KEV score sweep): it may add scores, dates and names, but the
+ * prose and title stay as whoever first described the record wrote them.
+ */
+const SCORE_GROUP = ['score', 'scoreVersion', 'vector', 'severity', 'severityRank'];
+const UNION_FIELDS = [
+  'vendors', 'products', 'packages', 'ecosystems', 'searchTerms', 'cwes', 'tags',
+  'relatedCves', 'sourceIds', 'sources',
+];
+const ENRICH_SET = new Set(['published', 'modified', 'cveId', 'kev', 'epss', 'exploitation', 'stack']);
+const PLACEHOLDER_TITLE = /^(CVE|GHSA|EUVD)-/i;
+
+const isUnknown = (value) =>
+  value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+
+export function upsertOp(item, now = new Date(), { enrich = false } = {}) {
+  // The store's own bookkeeping is stripped before writing. A record read
+  // back out of this collection carries firstSeen and lastSeen, and putting
+  // firstSeen in $set alongside $setOnInsert is a path conflict the server
+  // rejects - for the whole batch, not just the one record.
+  const { key, _id, firstSeen, lastSeen, outsideWindow, links, ...rest } = item;
+
+  const $set = { lastSeen: now };
+  const $setOnInsert = { firstSeen: now };
+  const $addToSet = {};
+
+  const hasScore = !isUnknown(rest.score);
+  for (const [field, value] of Object.entries(rest)) {
+    if (SCORE_GROUP.includes(field)) {
+      if (hasScore && !isUnknown(value)) $set[field] = value;
+      else if (!hasScore && field === 'severity') $setOnInsert.severity = value ?? 'none';
+      else if (!hasScore && field === 'severityRank') $setOnInsert.severityRank = value ?? 0;
+      continue;
+    }
+    if (UNION_FIELDS.includes(field)) {
+      if (Array.isArray(value) && value.length) $addToSet[field] = { $each: value };
+      continue;
+    }
+    if (field === 'exploited') {
+      if (value === true) $set.exploited = true;
+      continue;
+    }
+    if (isUnknown(value)) continue;
+    if (field === 'title' && PLACEHOLDER_TITLE.test(String(value))) {
+      $setOnInsert.title = value;
+      continue;
+    }
+    if (enrich && !ENRICH_SET.has(field)) {
+      $setOnInsert[field] = value;
+      continue;
+    }
+    $set[field] = value;
+  }
+
+  // Per-source links are merged key by key, so one source's URL never
+  // removes another's.
+  for (const [source, url] of Object.entries(links ?? {})) {
+    if (url) $set[`links.${source}`] = url;
+  }
+
+  if (outsideWindow === true) $setOnInsert.outsideWindow = true;
+  else $set.outsideWindow = false;
+
+  // A field may sit in only one operator per update; $set wins, since it
+  // carries the newer fact.
+  for (const field of Object.keys($setOnInsert)) {
+    if (field in $set || field in $addToSet) delete $setOnInsert[field];
+  }
+
+  const update = { $set, $setOnInsert };
+  if (Object.keys($addToSet).length) update.$addToSet = $addToSet;
+  return { updateOne: { filter: { _id: key }, update, upsert: true } };
+}
+
 /** Write a refresh's records. Chunked, unordered, and nothing kept after. */
-export async function upsertRecords(items) {
+export async function upsertRecords(items, { enrich = false } = {}) {
   const col = await collection();
   if (!col || !items?.length) return { written: 0, ok: Boolean(col) };
 
@@ -141,29 +237,7 @@ export async function upsertRecords(items) {
   const CHUNK = 500;
 
   for (let i = 0; i < items.length; i += CHUNK) {
-    const ops = items.slice(i, i + CHUNK).map((item) => {
-      // The store's own bookkeeping is stripped before writing. A record that
-      // has been read back out of this collection carries firstSeen and
-      // lastSeen, and putting firstSeen in $set alongside $setOnInsert is a
-      // path conflict the server rejects - for the whole batch, not just the
-      // one record. Nothing writes a round-tripped record today; this keeps it
-      // that way by construction rather than by luck.
-      const { key, _id, firstSeen, lastSeen, ...rest } = item;
-      return {
-        updateOne: {
-          filter: { _id: key },
-          update: {
-            // Normalise outsideWindow to a boolean: a feed refresh must clear
-            // the flag a prior lookup set, once the CVE enters the window.
-            $set: { ...rest, outsideWindow: rest.outsideWindow === true, lastSeen: now },
-            // Kept from the first time we ever saw it, so history is real
-            // rather than a side effect of when the last refresh ran.
-            $setOnInsert: { firstSeen: now },
-          },
-          upsert: true,
-        },
-      };
-    });
+    const ops = items.slice(i, i + CHUNK).map((item) => upsertOp(item, now, { enrich }));
 
     const result = await col.bulkWrite(ops, { ordered: false });
     written += (result.upsertedCount ?? 0) + (result.modifiedCount ?? 0);
@@ -319,6 +393,24 @@ export function buildFilter(query = {}, { substring = false, mode } = {}) {
     and.push({ published: { $gte: new Date(Date.now() - days * 86_400_000).toISOString() } });
   }
 
+  // Absolute date ranges, because "Jenkins CVEs from 2024" cannot be said in
+  // days-ago. ISO strings compare correctly as strings, which is how the
+  // dates are stored.
+  for (const [param, field, op] of DATE_FILTERS) {
+    const iso = isoDate(query[param]);
+    if (iso) and.push({ [field]: { [op]: iso } });
+  }
+  const kevDays = int(query.kevAddedDays, 0);
+  if (kevDays > 0) {
+    and.push({ kevAdded: { $gte: new Date(Date.now() - kevDays * 86_400_000).toISOString() } });
+  }
+
+  const ecosystems = asList(query.ecosystem).map((e) => normalizeEcosystem(e)).filter(Boolean);
+  if (ecosystems.length) and.push({ 'packages.ecosystem': { $in: ecosystems } });
+
+  const minEpss = Number.parseFloat(query.minEpss);
+  if (Number.isFinite(minEpss)) and.push({ epss: { $gte: minEpss } });
+
   const term = String(query.q ?? '').trim();
   if (term) {
     // An identifier is matched exactly; anything else goes to the text index.
@@ -371,7 +463,13 @@ export function buildFilter(query = {}, { substring = false, mode } = {}) {
   // we know, not what is new, and excluding these there would mean a name
   // lookup could fetch records that the very next search could not see. So
   // the exclusion applies to browsing, not to searching.
-  if (!term) and.push({ outsideWindow: { $ne: true } });
+  //
+  // Browsing is opt-in now. The dashboard asks for `scope: 'window'`; every
+  // other caller - the MCP tools, the API with a filter - gets the whole
+  // corpus, so the same filter can no longer answer from two different data
+  // sets depending on whether a word was typed. That split is how
+  // list_exploited reported 138 exploited CVEs against CISA's 1,790.
+  if (query.scope === 'window' && !term) and.push({ outsideWindow: { $ne: true } });
 
   return and.length ? { $and: and } : {};
 }
@@ -391,8 +489,25 @@ const TERM_FIELDS = [
 
 const usesText = (filter) => Array.isArray(filter?.$and) && filter.$and.some((clause) => clause.$text);
 
+/** [query parameter, record field, comparison] for the absolute date filters. */
+export const DATE_FILTERS = [
+  ['publishedAfter', 'published', '$gte'],
+  ['publishedBefore', 'published', '$lt'],
+  ['kevAddedAfter', 'kevAdded', '$gte'],
+  ['kevAddedBefore', 'kevAdded', '$lt'],
+  ['modifiedAfter', 'modified', '$gte'],
+];
+
+/** A date parameter as a full ISO string, or null when it is not a date. */
+export function isoDate(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const t = Date.parse(String(value));
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
 const SORTS = {
   priority: { exploited: -1, score: -1, published: -1 },
+  kevAdded: { kevAdded: -1, score: -1 },
   newest: { published: -1 },
   updated: { modified: -1 },
   score: { score: -1 },
@@ -417,6 +532,24 @@ const ROW_PROJECTION = {
   'exploitation.weaponized': 1, 'exploitation.publicExploit': 1, 'exploitation.publicPoc': 1,
 };
 
+/**
+ * The sort a query runs with.
+ *
+ * A search the caller did not ask to sort is ranked by relevance first, then
+ * by the usual priority. The relevance key is named `relevance`, never
+ * `score`: the CVSS field is called `score`, and spreading the priority sort
+ * after `{ score: { $meta: 'textScore' } }` silently replaced relevance with
+ * CVSS - "nginx" opened with a WordPress plugin. MongoDB ignores the key name
+ * of a $meta sort, so the name only has to avoid colliding.
+ */
+export function sortFor(query = {}, filter = {}) {
+  const sortKey = SORTS[query.sort] ? query.sort : 'priority';
+  if (!SORTS[query.sort] && usesText(filter)) {
+    return { relevance: { $meta: 'textScore' }, ...SORTS.priority };
+  }
+  return SORTS[sortKey];
+}
+
 /** One page of records, plus how many matched. */
 export async function queryRecords(query = {}) {
   const col = await collection();
@@ -429,15 +562,11 @@ export async function queryRecords(query = {}) {
   // A search the caller did not ask to sort is ranked by relevance first, then
   // by the usual priority. Sorting a text search by severity alone is how
   // "apache struts rce" used to open with Log4j.
-  const explicitSort = Boolean(SORTS[query.sort]);
-  const sortFor = (filter) =>
-    !explicitSort && usesText(filter) ? { score: { $meta: 'textScore' }, ...SORTS.priority } : SORTS[sortKey];
-
   const run = async (filter) => {
     const [rows, total] = await Promise.all([
       col
         .find(filter, query.fields === 'row' ? { projection: ROW_PROJECTION } : {})
-        .sort(sortFor(filter))
+        .sort(sortFor(query, filter))
         .skip((page - 1) * limit)
         .limit(limit)
         .toArray(),

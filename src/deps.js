@@ -34,6 +34,7 @@ import { normalizeSeverity, severityRank } from './lib/severity.js';
 import { MATURITY, attachSignals } from './exploits.js';
 import { findRecordsByIds } from './store/cveStore.js';
 import { cached } from './lib/cache.js';
+import { compare as compareVersions, fixFor, planUpgrade } from './lib/versions.js';
 import {
   coordinateKey,
   getCachedQueries,
@@ -49,6 +50,13 @@ const OSV_VULN = 'https://api.osv.dev/v1/vulns/';
 const BATCH_SIZE = 1000;
 
 const CVE_ID = /^CVE-\d{4}-\d{4,}$/i;
+
+/**
+ * The version of extractVuln's output. Extracted advisories are cached in
+ * Mongo for hours; one written before ranges were kept cannot choose a
+ * branch's fix, so anything older than this shape is fetched again.
+ */
+const EXTRACT_SHAPE = 2;
 
 /* ---------- upstream ---------- */
 
@@ -106,21 +114,33 @@ function extractVuln(raw) {
     const ecosystem = entry?.package?.ecosystem;
     if (!name) continue;
 
+    // Only ranges over the ecosystem's own versions. A GIT range's events are
+    // commit hashes - reading them as versions is how Flask was told to
+    // "upgrade to 70f906c51ce4...". The order of events is kept: which fix
+    // applies depends on which introduced/fixed pair the installed version
+    // sits between.
+    const ranges = [];
     const fixed = [];
-    const introduced = [];
     for (const range of entry.ranges ?? []) {
-      for (const event of range.events ?? []) {
-        if (event?.fixed) fixed.push(event.fixed);
-        if (event?.introduced && event.introduced !== '0') introduced.push(event.introduced);
-      }
+      if (range?.type !== 'ECOSYSTEM' && range?.type !== 'SEMVER') continue;
+      const events = (range.events ?? [])
+        .map((e) => {
+          if (e?.introduced !== undefined) return { introduced: String(e.introduced) };
+          if (e?.fixed !== undefined) return { fixed: String(e.fixed) };
+          if (e?.last_affected !== undefined) return { last_affected: String(e.last_affected) };
+          return null;
+        })
+        .filter(Boolean);
+      if (!events.length) continue;
+      ranges.push({ type: range.type, events });
+      for (const e of events) if (e.fixed) fixed.push(e.fixed);
     }
-    if (fixed.length || introduced.length) {
-      affected.push({ name, ecosystem, fixed: [...new Set(fixed)], introduced: [...new Set(introduced)] });
-    }
+    if (ranges.length) affected.push({ name, ecosystem, fixed: [...new Set(fixed)], ranges });
   }
 
   return {
     id: raw.id,
+    shape: EXTRACT_SHAPE,
     aliases,
     summary: typeof raw?.summary === 'string' ? raw.summary.slice(0, 300) : undefined,
     // GitHub-sourced records carry a qualitative rating; others may not.
@@ -147,7 +167,7 @@ async function fetchVulnDetails(ids, { concurrency = 6 } = {}) {
         // Also memoised in-process for the life of a request burst, which
         // matters when several callers sweep overlapping lockfiles at once.
         const entry = await cached(
-          `ev_osv_vuln_${id}`,
+          `ev_osv_vuln2_${id}`,
           async () => extractVuln(await fetchJson(`${OSV_VULN}${encodeURIComponent(id)}`, { retries: 1 })),
           { ttlMs: 6 * 3_600_000, evictable: true },
         );
@@ -182,12 +202,23 @@ function canonicalId(vuln) {
   return CVE_ID.test(vuln.id) ? vuln.id.toUpperCase() : vuln.id;
 }
 
-function fixVersionsFor(vuln, pkg) {
+/** The advisory's entries for this exact package (name and ecosystem). */
+function entriesFor(vuln, pkg) {
   const lower = pkg.name.toLowerCase();
-  const match = vuln.affected?.find(
+  return (vuln.affected ?? []).filter(
     (a) => a.name?.toLowerCase() === lower && (!a.ecosystem || a.ecosystem === pkg.ecosystem),
   );
-  return match?.fixed ?? [];
+}
+
+/** Every version range this advisory states for the package. */
+function rangesFor(vuln, pkg) {
+  return entriesFor(vuln, pkg).flatMap((a) => a.ranges ?? []);
+}
+
+/** Every fixed version this advisory names for the package, ascending where readable. */
+function fixVersionsFor(vuln, pkg) {
+  const all = [...new Set(entriesFor(vuln, pkg).flatMap((a) => a.fixed ?? []))];
+  return all.sort((a, b) => compareVersions(pkg.ecosystem, a, b) ?? 0);
 }
 
 /**
@@ -217,6 +248,8 @@ function describe(pkg, osvIds, details, records, signals) {
     const record = records.get(id);
     const exploitation = signals.get(id);
     const fixed = fixVersionsFor(vuln, pkg);
+    const ranges = rangesFor(vuln, pkg);
+    const chosen = fixFor(pkg.ecosystem, pkg.version, ranges);
 
     const severity = record?.severity ?? normalizeSeverity(vuln.rating, null);
 
@@ -229,10 +262,15 @@ function describe(pkg, osvIds, details, records, signals) {
       cvss: record?.score ?? undefined,
       cvssVector: record?.vector ?? vuln.vector ?? undefined,
       epssPercent: record?.epss ?? undefined,
+      // The fix for the branch the installed version is on - for next@14.1.0
+      // that is 14.2.25, where the advisory's first-listed fix is 12.3.5.
+      fixedBy: chosen.fix ?? undefined,
+      ...(chosen.fix && !chosen.sameBranch ? { fixedByOtherBranch: true } : {}),
       fixedIn: fixed.length ? fixed : undefined,
       // No fix version in the advisory is itself the answer to "what do I
       // upgrade to", so it is said rather than left blank.
       noFixedVersion: fixed.length ? undefined : true,
+      ranges: ranges.length ? ranges : undefined,
       knownExploited: Boolean(record?.exploited || exploitation?.observed),
       exploitation: exploitation
         ? {
@@ -328,7 +366,11 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
   // Nothing to report and nothing answered: say so, do not imply safety.
   if (!osvOk && !idsByKey.size) {
     return {
-      error: `OSV.dev could not be reached, so nothing could be checked: ${osvError}`,
+      // A 4xx is OSV refusing the query, not OSV being down; saying "could not
+      // be reached" sent callers to retry something that would never work.
+      error: /\b4\d\d\b/.test(String(osvError))
+        ? `OSV.dev rejected the query, so nothing could be checked: ${osvError}`
+        : `OSV.dev could not be reached, so nothing could be checked: ${osvError}`,
       checked: 0,
       osv: { ok: false, error: osvError },
     };
@@ -348,7 +390,10 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     } catch {
       /* as above */
     }
-    if (stored) details = stored;
+    if (stored) {
+      for (const [id, value] of stored) if (value?.shape !== EXTRACT_SHAPE) stored.delete(id);
+      details = stored;
+    }
 
     const missing = capped.filter((id) => !details.has(id));
     if (missing.length) {
@@ -381,6 +426,7 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
 
   const vulnerable = [];
   const clean = [];
+  const notExploitable = [];
 
   for (let i = 0; i < coordinates.length; i += 1) {
     const pkg = coordinates[i];
@@ -393,10 +439,19 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       continue;
     }
 
-    let found = describe(pkg, osvIds, details, records, signals);
-    if (onlyExploitable) found = found.filter((v) => v.exploitation);
+    const all = describe(pkg, osvIds, details, records, signals);
+    // The upgrade has to clear every advisory, including the ones a caller
+    // asked not to be shown, or "upgrade to X" would leave known holes open.
+    const plan = planUpgrade(
+      pkg.ecosystem,
+      pkg.version,
+      all.map((v) => ({ id: v.id, ranges: v.ranges ?? [] })),
+    );
+    const found = (onlyExploitable ? all.filter((v) => v.exploitation) : all).map(({ ranges, ...v }) => v);
     if (!found.length) {
-      clean.push(`${pkg.name}@${pkg.version}`);
+      // Vulnerable, just not exploitably so: that is not "clean", and must
+      // never be reported as if it were.
+      (all.length ? notExploitable : clean).push(`${pkg.name}@${pkg.version}`);
       continue;
     }
 
@@ -405,8 +460,12 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       ecosystem: pkg.ecosystem,
       version: pkg.version,
       ...(pkg.approximate
-        ? { versionApproximate: true, versionNote: 'Coerced from a range specifier; paste a lockfile for exact versions.' }
+        ? { versionApproximate: true, versionNote: 'Coerced from a range specifier; give the installed version for an exact answer.' }
         : {}),
+      upgradeTo: plan.upgradeTo,
+      ...(plan.majorBump ? { majorBump: true } : {}),
+      ...(plan.unfixed.length ? { unfixed: plan.unfixed } : {}),
+      ...(plan.note ? { upgradeNote: plan.note } : {}),
       worstMaturity: found[0].exploitation?.maturity,
       vulnerabilities: found,
     });
@@ -423,18 +482,32 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
 
   /* 5. the worklist, which is the point of the whole thing */
 
+  // One row per vulnerable package, exploitable or not: what to move to, and
+  // what that buys. Only exploitable packages used to get any advice at all.
+  const upgrades = vulnerable.map((p) => ({
+    package: `${p.package}@${p.version}`,
+    ecosystem: p.ecosystem,
+    upgradeTo: p.upgradeTo,
+    ...(p.majorBump ? { majorBump: true } : {}),
+    fixes: p.vulnerabilities.length - (p.unfixed?.length ?? 0),
+    ...(p.unfixed?.length ? { unfixed: p.unfixed.length } : {}),
+    worstExploit: p.worstMaturity ?? 'none known',
+    ids: p.vulnerabilities.map((v) => v.id),
+  }));
+
   const patchFirst = exploitable.slice(0, 10).map((p) => {
     const worst = p.vulnerabilities[0];
     return {
       package: `${p.package}@${p.version}`,
-      upgradeTo: worst.fixedIn?.[0] ?? null,
+      upgradeTo: p.upgradeTo,
+      ...(p.majorBump ? { majorBump: true } : {}),
       because: worst.knownExploited
         ? `${worst.id} is being exploited in the wild (CISA KEV).`
         : `${worst.id} \u2014 exploit signals: ${worst.exploitation.evidence.join(', ')}.`,
     };
   });
 
-  const unknown = coordinates.length - vulnerable.length - clean.length;
+  const unknown = coordinates.length - vulnerable.length - clean.length - notExploitable.length;
 
   return {
     checked: coordinates.length,
@@ -443,10 +516,12 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     advisories: vulnerable.reduce((n, p) => n + p.vulnerabilities.length, 0),
     withKnownExploit: exploitable.length,
     cleanPackages: clean.length,
+    ...(notExploitable.length ? { notExploitable } : {}),
     ...(unknown > 0 ? { unknownPackages: unknown } : {}),
     // The whole reason to use this instead of `npm audit`: an ordered list of
     // what to do, ordered by what someone could actually run against you.
     ...(patchFirst.length ? { patchFirst } : {}),
+    ...(upgrades.length ? { upgrades } : {}),
     packages: vulnerable,
     ...(includeClean && clean.length ? { clean } : {}),
     osv: {

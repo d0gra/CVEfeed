@@ -25,6 +25,16 @@ function keepRecord(record) {
   return added >= Date.now() - config.kevDays * 86_400_000;
 }
 
+/** Published inside the window the dashboard lists, or with no date to judge by. */
+function isRecent(record) {
+  const days = Math.max(config.nvdDays, 30);
+  const published = Date.parse(record.published ?? '');
+  // An old CVE CISA added this week is news, whatever year it was published.
+  const kevAdded = Date.parse(record.kevAdded ?? '');
+  if (Number.isFinite(kevAdded) && kevAdded >= Date.now() - Math.max(config.kevDays, 1) * 86_400_000) return true;
+  return !Number.isFinite(published) || published >= Date.now() - days * 86_400_000;
+}
+
 /**
  * Does this process hold the credential a source names in `authEnv`?
  *
@@ -36,6 +46,9 @@ const authStateOf = (meta) => (meta.authEnv ? Boolean(process.env[meta.authEnv])
 /** Fetch every enabled source in parallel; one failure never fails the feed. */
 async function collect() {
   const sources = enabledSources();
+  // With a database the NVD fetch is incremental from the last complete
+  // window; without one there is nothing to resume, so it reads the window.
+  const nvdCheckpoint = mongoConfigured() ? await getMeta(NVD_CHECKPOINT).catch(() => null) : null;
 
   const results = await Promise.all(
     sources.map(async (source) => {
@@ -47,13 +60,20 @@ async function collect() {
       // one that decides whether a request is authenticated.
       const authenticated = authStateOf(source.meta);
       try {
-        const items = await source.fetchItems();
+        // A source may return its records alone, or with a checkpoint the
+        // next run resumes from (NVD's incremental window).
+        const fetched = await source.fetchItems(
+          source.meta.id === 'nvd' && nvdCheckpoint?.until ? { since: nvdCheckpoint.until } : undefined,
+        );
+        const items = Array.isArray(fetched) ? fetched : fetched.items;
+        const checkpoint = Array.isArray(fetched) ? null : fetched.checkpoint ?? null;
         // The refresh is the best evidence there is about a register, so it
         // votes in the same breaker the per-request lookups consult.
         recordCall(source.meta.id, true);
         return {
           meta: source.meta,
           items,
+          checkpoint,
           health: {
             ...source.meta,
             authenticated,
@@ -96,7 +116,23 @@ async function collect() {
     }
   }
 
-  const items = [...merged.values()].map(finalize).filter(keepRecord);
+  // In memory, an old KEV-only entry is dropped: memory is the budget. With a
+  // database it is kept as history - out of the dashboard's window, but there
+  // for every search and for list_exploited, which must see the whole catalog
+  // CISA publishes, not the last few months of it.
+  //
+  // The same goes for an old CVE that NVD merely re-analysed: the incremental
+  // fetch returns it because it was modified, and it belongs in the corpus,
+  // not on the dashboard as if it were new. A record already in the window
+  // stays there (outsideWindow only applies on insert, see upsertOp).
+  const stored = mongoConfigured();
+  const items = [...merged.values()]
+    .map(finalize)
+    .map((record) => {
+      if (!stored) return keepRecord(record) ? record : null;
+      return keepRecord(record) && isRecent(record) ? record : { ...record, outsideWindow: true };
+    })
+    .filter(Boolean);
 
   // Exploit signals are attached here rather than in finalize() because they
   // come from their own slow-moving index, which the feed must never wait on
@@ -121,6 +157,11 @@ async function collect() {
     // outage - keep the records in memory and serve from there. A database
     // problem must cost memory, never uptime; the app stays up, just heavier.
     if (written.ok) {
+      // Only now is the NVD window safe to move past: the records it covered
+      // have landed.
+      const nvd = results.find((r) => r.meta.id === 'nvd');
+      if (nvd?.checkpoint) await putMeta(NVD_CHECKPOINT, { until: nvd.checkpoint, records: nvd.items.length });
+      meta.kevScores = await sweepKevScores().catch((error) => ({ ok: false, error: error.message }));
       const summary = { ...meta, items: null, stored: true, fetched: items.length, written: written.written };
       // What every read-only web worker serves its metadata from. Written
       // after the records, so a worker never sees a summary describing
@@ -133,6 +174,37 @@ async function collect() {
 
   items.sort(comparators.priority);
   return { ...meta, items };
+}
+
+const NVD_CHECKPOINT = 'nvd-checkpoint';
+const KEV_SWEEP = 'nvd-kev-sweep';
+const KEV_SWEEP_EVERY_MS = 20 * 3_600_000;
+
+/**
+ * Give every KEV entry NVD's score, publication date and product names, once
+ * a day.
+ *
+ * KEV states that a CVE is exploited and nothing else, and most entries are
+ * far older than the fetch window, so on their own they carried no severity
+ * at all. This adds NVD's facts to them without replacing what is already
+ * known (`enrich`: title and prose stay as first written) and without
+ * pulling them into the dashboard's window.
+ */
+export async function sweepKevScores({ force = false } = {}) {
+  const last = await getMeta(KEV_SWEEP).catch(() => null);
+  const age = last?.savedAt ? Date.now() - new Date(last.savedAt).getTime() : Infinity;
+  if (!force && age < KEV_SWEEP_EVERY_MS) return { ok: true, skipped: true, lastRun: last.savedAt };
+
+  const nvdSource = enabledSources().find((s) => s.meta.id === 'nvd');
+  if (!nvdSource?.fetchKevScores) return { ok: false, error: 'NVD source unavailable' };
+
+  const raw = await nvdSource.fetchKevScores();
+  const merged = mergeAll([{ meta: nvdSource.meta, items: raw }]);
+  const records = [...merged.values()].map(finalize).map((r) => ({ ...r, outsideWindow: true }));
+  const written = await upsertRecords(records, { enrich: true });
+  const result = { ok: written.ok, records: records.length, written: written.written };
+  if (written.ok) await putMeta(KEV_SWEEP, result);
+  return result;
 }
 
 /** Observed beats weaponized beats a public exploit beats a PoC. */
@@ -150,6 +222,7 @@ export const comparators = {
   updated: (a, b) => String(b.modified ?? '').localeCompare(String(a.modified ?? '')),
   score: (a, b) => (b.score ?? -1) - (a.score ?? -1),
   epss: (a, b) => (b.epss ?? -1) - (a.epss ?? -1),
+  kevAdded: (a, b) => String(b.kevAdded ?? '').localeCompare(String(a.kevAdded ?? '')) || (b.score ?? -1) - (a.score ?? -1),
   severity: (a, b) => b.severityRank - a.severityRank || (b.score ?? -1) - (a.score ?? -1),
   exploitability: (a, b) => maturityOf(a) - maturityOf(b) || (b.epss ?? -1) - (a.epss ?? -1),
 };

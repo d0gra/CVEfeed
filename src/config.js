@@ -38,7 +38,8 @@ export const config = {
   // than the feed simply getting older while everything reports healthy.
   staleAfterMs: clamp(int(process.env.STALE_AFTER_MINUTES, 60), 5, 10080) * 60_000,
   nvdDays: clamp(int(process.env.NVD_DAYS, 7), 1, 120),
-  nvdMaxPages: clamp(int(process.env.NVD_MAX_PAGES, 2), 1, 10),
+  // Pages of 2,000. Ten covers a heavy week of NVD activity in one run.
+  nvdMaxPages: clamp(int(process.env.NVD_MAX_PAGES, 10), 1, 25),
   nvdApiKey: process.env.NVD_API_KEY || '',
   // KEV-only records older than this are dropped from the feed so the dashboard
   // shows current activity rather than the full historical catalog. 0 keeps all.

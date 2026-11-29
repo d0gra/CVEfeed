@@ -26,7 +26,11 @@ function normalize(entry) {
     score: null,
     scoreVersion: null,
     vector: null,
-    published: toIso(entry.dateAdded),
+    // The date CISA added an entry is not the date the CVE was published - a
+    // 2019 CVE added this week is not new. Emitting it as `published` made
+    // old CVEs read as this week's, so KEV states no publication date; NVD,
+    // CVE.org or GitHub supply the real one, and kev.dateAdded keeps CISA's.
+    published: null,
     modified: toIso(entry.dateAdded),
     url: `https://nvd.nist.gov/vuln/detail/${entry.cveID}`,
     vendor: entry.vendorProject ?? null,

@@ -472,7 +472,10 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
     skipped: parsed.skipped ?? [],
     detected,
     ecosystem: eco,
-    exactVersions: MANIFEST_TYPES[detected].exact,
+    // Exact only if the format is a lockfile *and* nothing had to be coerced:
+    // a requirements.txt line like "requests>=2.0" is a range, whatever the
+    // file's format usually holds.
+    exactVersions: MANIFEST_TYPES[detected].exact && !packages.some((p) => p.approximate),
     ...(truncated ? { truncated } : {}),
   };
 }

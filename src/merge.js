@@ -149,6 +149,9 @@ export function finalize(record) {
     ...rest,
     severity,
     severityRank: severityRank(severity),
+    // Top-level and indexed, because "what did CISA add this week" is a
+    // question about this date, not about publication.
+    kevAdded: rest.kev?.dateAdded ?? null,
     stack,
     vendors,
     products,
