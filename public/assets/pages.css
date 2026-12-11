@@ -130,6 +130,19 @@ a.cat-card:hover { border-color: var(--line-3); background: var(--raised); }
 .lost { padding: 40px 0 20px; }
 .lost-checks { margin-top: 20px; padding: 6px 18px; }
 
+@media (max-width: 640px) {
+  .callout { padding: 16px; }
+  .callout-crit, .callout-high { margin-top: 18px; }
+  .callout-head { font-size: 16px; }
+  .callout-top > .row, .callout-top > .btn2 { width: 100%; }
+  .cve-title { font-size: 20px; overflow-wrap: anywhere; }
+  .timeline { margin-top: 22px; }
+  .sticky-tabs { margin-top: 24px; }
+  .cvss-cell { padding: 10px 12px; }
+  .doc h1 { font-size: 22px; }
+  .lost { padding: 20px 0 10px; }
+}
+
 @media (max-width: 900px) {
   .callout-cards { grid-template-columns: 1fr; }
   .timeline { grid-template-columns: 1fr 1fr; row-gap: 18px; }

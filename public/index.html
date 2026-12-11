@@ -61,8 +61,9 @@
   </section>
 
   <div class="split">
-    <aside class="side" aria-label="Filters">
-      <div class="filters-head"><span>Filters</span><button type="button" id="reset">Reset</button></div>
+    <aside class="side filters" id="filters" aria-label="Filters">
+      <div class="filters-head"><span>Filters</span><button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters-body">Filters<span class="filters-count" id="filters-count"></span></button><button type="button" id="reset">Reset</button></div>
+      <div class="filters-body" id="filters-body">
       <div class="filter-group"><div class="lbl">Exploit evidence</div><div id="f-exploit"></div><div class="filter-note" id="exploit-note" hidden></div></div>
       <div class="filter-group"><div class="lbl">Severity</div><div id="f-severity"></div></div>
       <div class="filter-group" id="g-stack" hidden><div class="lbl">AI stack</div><div id="f-stack"></div><button type="button" class="filter-more" id="stack-more" hidden></button></div>
@@ -72,6 +73,7 @@
         <p id="ai-note-text"></p>
         <div class="more" id="ai-note-more">See them →</div>
       </a>
+      </div>
     </aside>
 
     <section id="results" aria-live="polite" aria-busy="true">

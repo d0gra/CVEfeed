@@ -471,6 +471,10 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 
 /* ---------- small screens ---------- */
 
+/* The filter toggle only exists on a phone, where the filters fold away. */
+.filters-toggle { display: none; }
+.filters-body { display: flex; flex-direction: column; gap: 22px; }
+
 @media (max-width: 1100px) {
   .search-trigger { width: 40px; padding: 0; justify-content: center; }
   .search-trigger span, .search-trigger .kbd { display: none; }
@@ -481,17 +485,110 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
   .shell-bar { padding: 0 16px; gap: 12px; }
   .shell-main { padding: 20px 16px 0; }
   .shell-footer-inner { padding: 20px 16px; }
-  .split { flex-direction: column; }
+  /* Stretch, not flex-start: a column sized to its content let wide tables
+     push the whole page sideways. */
+  .split { flex-direction: column; align-items: stretch; }
   .side, .side.right { width: 100%; position: static; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-title { font-size: 24px; }
   .feed-table .c-check, .feed-table .c-date { display: none; }
   .tablewrap { overflow-x: auto; }
+
+  /* Filters fold into one row above the results; a tap opens them. */
+  .side.filters { gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; }
+  .side.filters .filters-head { min-height: 44px; }
+  .side.filters .filters-head > span { display: none; }
+  .filters-toggle {
+    display: flex; align-items: center; gap: 8px; flex: 1; height: 44px; padding: 0;
+    background: none; border: 0; color: var(--text); font-weight: 600; font-size: 13px; cursor: pointer; text-align: left;
+  }
+  .filters-toggle::after {
+    content: ""; width: 6px; height: 6px; margin-left: 2px; border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint);
+    transform: translateY(-2px) rotate(45deg); transition: transform .15s;
+  }
+  .side.filters.open .filters-toggle::after { transform: translateY(1px) rotate(-135deg); }
+  .filters-count { font-weight: 400; color: var(--link); }
+  .side.filters:not(.open) .filters-body { display: none; }
+  .side.filters .filters-body { padding: 14px 0 16px; border-top: 1px solid var(--line); }
 }
 
-@media (max-width: 560px) {
-  .brand span { display: none; }
-  .feed-table .c-deadline { display: none; }
+@media (max-width: 640px) {
+  /* Header: logo, search and account on one row, the sections on a second
+     row that scrolls sideways, so every section stays one swipe away. */
+  .shell-bar { flex-wrap: wrap; height: auto; padding: 8px 16px 0; row-gap: 4px; column-gap: 10px; }
+  .brand { height: 40px; }
+  .nav {
+    order: 5; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 0 10px 6px;
+    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent);
+  }
+  .nav a { padding: 7px 10px; }
+
+  .shell-main { padding: 16px 16px 0; }
+  .shell-footer { margin-top: 40px; }
+  .shell-footer-inner { flex-direction: column; gap: 12px; }
+
+  .page-head { gap: 14px; }
+  .page-title { font-size: 22px; }
+  .page-sub { font-size: 14px; }
+  .crumbs { overflow-wrap: anywhere; }
+
+  /* Summary cards: one swipeable strip instead of a tall stack. */
+  .stats {
+    display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+    margin: 18px -16px 0; padding: 0 16px 2px; scroll-padding: 0 16px;
+  }
+  .stats::-webkit-scrollbar { display: none; }
+  .stat { flex: 0 0 46%; scroll-snap-align: start; padding: 12px 14px; }
+  .stat-value { font-size: 22px; }
+
+  .split { margin-top: 20px; gap: 16px; }
+  .sec { margin-top: 28px; }
+
+  /* Tabs scroll sideways rather than breaking onto a second line. */
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a, .tabs button { white-space: nowrap; flex: none; }
+  .list-bar { flex-direction: column; align-items: stretch; gap: 0; }
+  .list-bar .tabs { border-bottom: 1px solid var(--line); }
+  .list-tools { padding: 10px 0 0; justify-content: space-between; }
+  .showing #order-note { display: none; }
+
+  .in[type="search"] { width: 100% !important; max-width: none !important; }
+  .toast { left: 16px; right: 16px; transform: none; }
+
+  /* A table of CVEs becomes a list of cards: the score on the left, the
+     vulnerability across the top, every other column under it with its
+     heading as a label, two to a line. */
+  .t:has(.vid), .t:has(.vid) tbody { display: block; width: 100%; }
+  .t:has(.vid) thead { display: none; }
+  .t:has(.vid) tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px;
+    position: relative; padding: 14px 14px 14px 62px; border-bottom: 1px solid var(--line-soft);
+  }
+  .t:has(.vid) tbody tr:last-child { border-bottom: 0; }
+  .t:has(.vid) tbody tr:hover { background: var(--surface); }
+  .t:has(.vid) td { display: block; padding: 0; border: 0; min-width: 0; width: auto !important; background: none !important; text-align: left; }
+  .t:has(.vid) td:empty { display: none; }
+  .t:has(.vid) td:has(> .score) { position: absolute; left: 14px; top: 14px; }
+  .t:has(.vid) td:has(.vid) { grid-column: 1 / -1; }
+  .t:has(.vid) .vname { overflow-wrap: anywhere; }
+  .t:has(.vid) td[data-label]:not(:has(.vid)):not(:has(> .score))::before {
+    content: attr(data-label); display: block; margin-bottom: 5px;
+    font-size: 10.5px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
+  }
+  .t:has(.vid) td[data-label=""]::before { content: none !important; }
+  .t:has(.vid) tr.group-row { display: block; padding: 0; background: var(--surface); }
+  .t:has(.vid) td.group { padding: 8px 14px; }
+  .t:has(.vid) td .pill { display: inline-flex; width: auto; margin: 0 4px 4px 0; }
+  .t:has(.vid) td .pill + .pill { margin-top: 0; }
+  .feed-table:has(.vid) .c-deadline, .feed-table:has(.vid) .c-date { display: block; }
+  .feed-table .c-check { display: none !important; }
+}
+
+@media (max-width: 380px) {
+  .stat { flex-basis: 62%; }
+  .t:has(.vid) tr { grid-template-columns: minmax(0, 1fr); padding-left: 56px; }
+  .t:has(.vid) td:has(> .score) { left: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

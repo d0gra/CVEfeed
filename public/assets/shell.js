@@ -318,6 +318,44 @@
     return target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
   }
 
+  /* ---------- table labels for small screens ---------- */
+
+  // On a phone a CVE table turns each row into a card, and the column
+  // heading has to travel with its value. Copy each heading onto its cells
+  // as data-label; the stylesheet shows it only when the header is hidden.
+  function labelTables() {
+    var tables = document.querySelectorAll('table.t');
+    for (var i = 0; i < tables.length; i++) {
+      var table = tables[i];
+      if (!table.tHead || !table.tHead.rows.length) continue;
+      var labels = [];
+      var heads = table.tHead.rows[0].cells;
+      for (var h = 0; h < heads.length; h++) {
+        for (var span = 0; span < heads[h].colSpan; span++) labels.push(heads[h].textContent.trim());
+      }
+      for (var b = 0; b < table.tBodies.length; b++) {
+        var rows = table.tBodies[b].rows;
+        for (var r = 0; r < rows.length; r++) {
+          var col = 0;
+          var cells = rows[r].cells;
+          for (var c = 0; c < cells.length; c++) {
+            if (!cells[c].hasAttribute('data-label')) cells[c].setAttribute('data-label', cells[c].colSpan > 1 ? '' : (labels[col] || ''));
+            col += cells[c].colSpan;
+          }
+        }
+      }
+    }
+  }
+
+  var labelQueued = false;
+  function queueLabels() {
+    if (labelQueued) return;
+    labelQueued = true;
+    requestAnimationFrame(function () { labelQueued = false; labelTables(); });
+  }
+  labelTables();
+  if (window.MutationObserver) new MutationObserver(queueLabels).observe(document.body, { childList: true, subtree: true });
+
   document.addEventListener('keydown', function (event) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();

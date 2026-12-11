@@ -274,6 +274,8 @@ function renderFilters(stats) {
     checkRow({ group: 'source', value: s.id, label: s.label, count: stats?.bySource?.[s.id] ?? 0, checked: state.source.has(s.id) }),
   ).join('');
 
+  renderFilterCount();
+
   const stackExploited = stats?.stackExploited ?? 0;
   dom.aiNote.hidden = !stackExploited;
   if (stackExploited) {
@@ -284,6 +286,19 @@ function renderFilters(stats) {
 }
 
 /* ---------- the summary cards ---------- */
+
+/** On a phone the filters fold into one row; it says how many are on. */
+function renderFilterCount() {
+  const on = state.exploit.size + state.severity.size + state.source.size + state.stack.size + (state.stackOnly && !state.stack.size ? 1 : 0);
+  el('filters-count').textContent = on ? ` · ${on} on` : '';
+}
+
+el('filters-toggle').addEventListener('click', () => {
+  const panel = el('filters');
+  const open = !panel.classList.contains('open');
+  panel.classList.toggle('open', open);
+  el('filters-toggle').setAttribute('aria-expanded', String(open));
+});
 
 function setStat(id, value, note) {
   el(id).textContent = value;
