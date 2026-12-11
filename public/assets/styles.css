@@ -525,7 +525,7 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 
   .shell-main { padding: 16px 16px 0; }
   .shell-footer { margin-top: 40px; }
-  .shell-footer-inner { flex-direction: column; gap: 12px; }
+  .shell-footer-inner { flex-direction: column; flex-wrap: nowrap; gap: 12px; }
 
   .page-head { gap: 14px; }
   .page-title { font-size: 22px; }
@@ -548,7 +548,10 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a, .tabs button { white-space: nowrap; flex: none; }
-  .list-bar { flex-direction: column; align-items: stretch; gap: 0; }
+  /* nowrap: a wrapping column sizes its line to the widest child, so the
+     scrolling tabs would widen the whole bar past the screen. */
+  .list-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; }
+  .list-bar > * { min-width: 0; }
   .list-bar .tabs { border-bottom: 1px solid var(--line); }
   .list-tools { padding: 10px 0 0; justify-content: space-between; }
   .showing #order-note { display: none; }
