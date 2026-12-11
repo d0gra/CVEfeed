@@ -19,40 +19,54 @@ export const sessionHead = (supabaseUrl, assetVersion = '') =>
 
 export function signinPage({ canonical, assetVersion, supabaseUrl }) {
   const configured = Boolean(supabaseUrl);
-  const body = `<article class="doc signin-page">
-    <h1>Sign in to CVE Feed</h1>
-    ${
-      configured
-        ? `<p class="lede">One click with your GitHub account. New accounts can make 60 MCP calls an
-           hour, and you can see exactly what you've used once you're in.</p>
-        <button type="button" id="signin-github" class="install-btn signin-btn">
-          ${brandIcon('github')}<span>Continue with GitHub</span>
-        </button>
-        <p class="aside">We read your GitHub profile and email to identify your account, and
-           nothing else. No password is stored here.</p>
-        ${sessionHead(supabaseUrl, assetVersion)}
-        <script>
-        (function () {
-          var next = new URLSearchParams(window.location.search).get('next');
-          var target = window.CvefeedSession.safeNext(next);
-          /* Already signed in, or just arrived back from GitHub: go on. */
-          if (window.CvefeedSession.getToken()) { window.location.replace(target); return; }
-          document.getElementById('signin-github').addEventListener('click', function () {
-            window.CvefeedSession.signIn(target);
-          });
-        })();
-        </script>`
-        : `<p class="lede">Sign-in is not configured on this host.</p>`
-    }
-  </article>`;
+  const tick = '<span class="tick" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>';
+  const body = `<div class="solo-stack">
+    <div class="card solo-card signin-page">
+      <h1>Sign in to cvefeed</h1>
+      ${
+        configured
+          ? `<p class="muted">One click with GitHub. You can see exactly what you have used once you are in.</p>
+          <button type="button" id="signin-github" class="install-btn signin-btn">
+            ${brandIcon('github')}<span>Continue with GitHub</span>
+          </button>
+          <p class="small faint">We read your GitHub profile and email to identify your account, and
+             nothing else. No password is stored here.</p>
+          ${sessionHead(supabaseUrl, assetVersion)}
+          <script>
+          (function () {
+            var next = new URLSearchParams(window.location.search).get('next');
+            var target = window.CvefeedSession.safeNext(next);
+            /* Already signed in, or just arrived back from GitHub: go on. */
+            if (window.CvefeedSession.getToken()) { window.location.replace(target); return; }
+            document.getElementById('signin-github').addEventListener('click', function () {
+              window.CvefeedSession.signIn(target);
+            });
+          })();
+          </script>`
+          : '<p class="muted">Sign-in is not configured on this host.</p>'
+      }
+    </div>
+    <div class="solo-perks">
+      <div class="lbl">What a free account gets</div>
+      ${[
+        '60 MCP calls an hour, with the meter in view',
+        'Dependency checks for your lockfiles',
+        'API keys for CI and headless agents',
+        'Credit on the proofs of concept you submit',
+      ]
+        .map((t) => `<div class="row" style="gap:10px">${tick}${escapeHtml(t)}</div>`)
+        .join('')}
+    </div>
+  </div>`;
 
   return layout({
-    title: 'Sign in | CVE Feed',
-    description: 'Sign in to CVE Feed with GitHub to connect an AI agent over MCP.',
+    title: 'Sign in | cvefeed',
+    description: 'Sign in to cvefeed with GitHub to connect an AI agent over MCP.',
     canonical,
     body,
     noindex: true,
     assetVersion,
+    bare: true,
   });
 }
 

@@ -34,7 +34,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
     .join('');
 
   const body = `<article class="doc doc-wide">
-    <nav class="crumbs"><a href="/">Feed</a> <span>/</span> <span>Dependency check</span></nav>
+    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Dependency check</span></nav>
 
     <h1>Check what you actually ship</h1>
     <p class="lede">Paste a lockfile. Every package is resolved at its exact installed version
@@ -120,7 +120,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
   <script src="/assets/deps.js?v=${escapeHtml(assetVersion)}" type="module"></script>`;
 
   return layout({
-    title: 'Check your dependencies for exploitable vulnerabilities | CVE Feed',
+    title: 'Check your dependencies for exploitable vulnerabilities | cvefeed',
     description:
       'Paste a lockfile and get the vulnerabilities affecting your exact installed versions, ordered by whether a public exploit actually exists - not just by severity label. npm, PyPI, Go, crates.io, RubyGems, Packagist.',
     canonical,
@@ -128,7 +128,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
     current: '/dependencies',
     assetVersion,
     jsonLd: [
-      breadcrumbJsonLd(origin, [['Feed', '/'], ['Dependency check', '/dependencies']]),
+      breadcrumbJsonLd(origin, [['Triage', '/'], ['Dependency check', '/dependencies']]),
       {
         '@context': 'https://schema.org',
         '@type': 'WebApplication',

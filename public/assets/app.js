@@ -1,81 +1,96 @@
+/*
+ * The triage page: every record ranked by evidence that someone can exploit
+ * it, then by the date someone will ask about it.
+ *
+ * State lives in the URL so a filtered view can be shared or bookmarked; the
+ * table is rendered from /api/feed and each row links to the record's own
+ * page, where the detail lives.
+ */
+
 const SEVERITIES = [
-  { id: 'critical', label: 'Critical' },
-  { id: 'high', label: 'High' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'low', label: 'Low' },
-  { id: 'none', label: 'Unscored' },
+  { id: 'critical', label: 'Critical', color: 'var(--crit)' },
+  { id: 'high', label: 'High', color: 'var(--high)' },
+  { id: 'medium', label: 'Medium', color: 'var(--med)' },
+  { id: 'low', label: 'Low', color: 'var(--low)' },
+  { id: 'none', label: 'Unscored', color: 'var(--none)' },
 ];
 
-const SEV_SHORT = {
-  critical: 'crit',
-  high: 'high',
-  medium: 'med',
-  low: 'low',
-  none: 'n/s',
+const SOURCES = [
+  { id: 'nvd', label: 'NVD', short: 'NVD' },
+  { id: 'euvd', label: 'ENISA EUVD', short: 'EUVD' },
+  { id: 'github', label: 'GitHub Advisories', short: 'GHSA' },
+  { id: 'kev', label: 'CISA KEV', short: 'KEV' },
+  { id: 'cisa', label: 'CISA advisories', short: 'CISA' },
+];
+const SOURCE_SHORT = Object.fromEntries(SOURCES.map((s) => [s.id, s.short]));
+
+// Ordered by how directly each answers "could someone exploit this today".
+const EXPLOIT_SIGNALS = [
+  { id: 'observed', label: 'In the wild', key: 'observed', color: 'var(--crit)', title: 'Exploitation observed, per CISA KEV' },
+  { id: 'metasploit', label: 'Metasploit module', key: 'weaponized', color: 'var(--high)', title: 'A Metasploit module exists, so exploitation is point-and-click' },
+  { id: 'exploitdb', label: 'Exploit-DB', key: 'publicExploit', color: 'var(--high)', title: 'An exploit is archived and downloadable' },
+  { id: 'poc', label: 'Public PoC', key: 'publicPoc', color: 'var(--med)', title: 'Proof-of-concept code is published on GitHub' },
+  { id: 'nuclei', label: 'Nuclei template', key: 'scannable', color: 'var(--faint)', title: 'A detection template exists, so it is scanned for at scale' },
+];
+
+const TABS = {
+  priority: { sort: 'priority', exploited: false, note: 'Ordered by exploitation, then score, then date' },
+  kev: { sort: 'kevAdded', exploited: true, note: 'Exploited in the wild, newest on CISA KEV first' },
+  newest: { sort: 'newest', exploited: false, note: 'Newest first' },
+  updated: { sort: 'updated', exploited: false, note: 'Most recently changed first' },
+  epss: { sort: 'epss', exploited: false, note: 'Highest chance of exploitation in the next 30 days first' },
 };
 
-const SOURCE_LABELS = {
-  nvd: 'NVD',
-  kev: 'CISA KEV',
-  github: 'GitHub',
-  euvd: 'EUVD',
-  cisa: 'CISA Adv.',
-};
+const SORT_TO_TAB = { priority: 'priority', kevAdded: 'kev', newest: 'newest', updated: 'updated', epss: 'epss' };
+
+const DEFAULTS = { sort: 'priority', days: 7 };
+const STACK_VISIBLE = 3;
 
 const el = (id) => document.getElementById(id);
 
 const dom = {
-  stats: el('stats'),
-  sources: el('sources'),
+  sync: el('sync'),
+  syncText: el('sync-text'),
+  copyApi: el('copy-api'),
   feed: el('feed'),
   empty: el('empty'),
   emptyDeps: el('empty-deps'),
   emptyTerm: el('empty-term'),
-  listbox: el('q-listbox'),
-  comboStatus: el('q-status'),
   depOffer: el('dep-offer'),
   depOfferTerm: el('dep-offer-term'),
   depOfferEco: el('dep-offer-eco'),
   depOfferLink: el('dep-offer-link'),
   matchNote: el('match-note'),
   matchAll: el('match-all'),
-  skeletons: el('skeletons'),
+  notices: el('notices'),
   pager: el('pager'),
   results: el('results'),
-  resultsCount: el('results-count'),
-  resultsNote: el('results-note'),
-  q: el('q'),
-  clearQ: el('clear-q'),
-  sort: el('sort'),
+  tabs: el('tabs'),
   days: el('days'),
-  exploited: el('exploited'),
-  severityChips: el('severity-chips'),
-  sourceChips: el('source-chips'),
-  stackline: el('stackline'),
-  stackChips: el('stack-chips'),
-  stackOnly: el('stack-only'),
-  stackCounts: el('stack-counts'),
-  exploitline: el('exploitline'),
-  exploitChips: el('exploit-chips'),
+  chips: el('chips'),
+  orderNote: el('order-note'),
+  exportBtn: el('export'),
+  checkAll: el('check-all'),
+  fExploit: el('f-exploit'),
+  fSeverity: el('f-severity'),
+  fStack: el('f-stack'),
+  fSource: el('f-source'),
+  gStack: el('g-stack'),
+  stackMore: el('stack-more'),
   exploitNote: el('exploit-note'),
-  refresh: el('refresh'),
+  aiNote: el('ai-note'),
+  aiNoteText: el('ai-note-text'),
+  aiNoteMore: el('ai-note-more'),
   reset: el('reset'),
-  theme: el('theme-toggle'),
-  freshnessText: el('freshness-text'),
-  statusDot: el('status-dot'),
 };
 
 const state = {
   q: '',
   // Which matching stage to force. Empty means the server cascades from an
-  // exact name match down to prose; 'words' is the escape hatch that skips
-  // straight to the text search, for when an exact match has hidden what you
-  // were actually looking for.
+  // exact name match down to prose; 'words' skips straight to the text search.
   match: '',
-  // Newest first: a feed is read for what is new. Priority ordering is a
-  // click away in the sort control.
-  sort: 'newest',
-  days: 0,
+  sort: DEFAULTS.sort,
+  days: DEFAULTS.days,
   exploited: false,
   severity: new Set(),
   source: new Set(),
@@ -90,7 +105,8 @@ let lastPayload = null;
 let inFlight = null;
 let revalidateTimer = null;
 let stackCategories = [];
-const expanded = new Set();
+let stackExpanded = false;
+const selected = new Set();
 
 /* ---------- utilities ---------- */
 
@@ -99,32 +115,73 @@ const escapeHtml = (value) =>
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[ch]);
 
+const fmt = (n) => (Number.isFinite(n) ? n.toLocaleString('en-US') : '–');
+
 function relativeTime(iso) {
-  if (!iso) return 'unknown date';
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return 'unknown date';
-  const seconds = Math.round((Date.now() - then) / 1000);
-  if (seconds < 60) return 'just now';
-  const units = [
-    ['minute', 60], ['hour', 60], ['day', 24], ['month', 30.44], ['year', 12],
-  ];
-  let value = seconds / 60;
-  let unit = 'minute';
-  for (let i = 0; i < units.length - 1; i += 1) {
-    if (Math.abs(value) < units[i + 1][1]) { unit = units[i][0]; break; }
-    value /= units[i + 1][1];
-    unit = units[i + 1][0];
-  }
-  const rounded = Math.round(value);
-  return `${rounded} ${unit}${rounded === 1 ? '' : 's'} ago`;
+  const then = Date.parse(iso ?? '');
+  if (!Number.isFinite(then)) return 'at an unknown time';
+  const minutes = Math.round((Date.now() - then) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} days ago`;
 }
 
-const fullDate = (iso) => {
+const shortDate = (iso) => {
   const t = Date.parse(iso ?? '');
-  return Number.isFinite(t)
-    ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-    : '—';
+  if (!Number.isFinite(t)) return '–';
+  const d = new Date(t);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
 };
+
+const startOfDay = (t) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/** Whole days from today to a date: 0 today, 1 tomorrow, -3 three days ago. */
+function daysUntil(iso) {
+  const t = Date.parse(iso ?? '');
+  if (!Number.isFinite(t)) return null;
+  // KEV due dates are calendar dates; read them as local days.
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  const due = new Date(y, m - 1, d).getTime();
+  return Math.round((due - startOfDay(Date.now())) / 86_400_000);
+}
+
+/** The federal deadline as a word, in the risk colours. */
+export function deadlineHtml(item) {
+  const due = item.kev?.dueDate;
+  if (!due) return '<span class="due due-none">No deadline</span>';
+  const n = daysUntil(due);
+  if (n === null) return '<span class="due due-none">No deadline</span>';
+  if (n === 0) return '<span class="due due-crit"><span class="dot"></span>Due today</span>';
+  if (n === 1) return '<span class="due due-high"><span class="dot"></span>Due tomorrow</span>';
+  if (n > 1 && n <= 7) return `<span class="due due-high"><span class="dot"></span>Due in ${n} days</span>`;
+  if (n > 7) return `<span class="due due-past"><span class="dot"></span>Due ${escapeHtml(shortDate(due))}</span>`;
+  if (n >= -30) return `<span class="due due-crit"><span class="dot"></span>${-n} day${n === -1 ? '' : 's'} overdue</span>`;
+  return `<span class="due due-past"><span class="dot"></span>Past deadline</span>`;
+}
+
+/** Exploit evidence as at most two pills: the strongest, then what adds to it. */
+function exploitPills(item) {
+  const x = item.exploitation ?? {};
+  const pills = [];
+  if (item.exploited) pills.push('<span class="pill pill-crit"><span class="dot dot-crit"></span>In the wild</span>');
+  if (item.kev?.ransomware) pills.push('<span class="pill pill-crit">Ransomware use</span>');
+  if (x.weaponized) pills.push('<span class="pill pill-high"><span class="dot dot-high"></span>Metasploit</span>');
+  else if (x.publicExploit) pills.push('<span class="pill pill-high">Public exploit</span>');
+  else if (x.publicPoc) pills.push('<span class="pill pill-med">Proof of concept</span>');
+  if (x.scannable) pills.push('<span class="pill">Nuclei template</span>');
+  if (!pills.length) return '<span class="pill pill-quiet">None known</span>';
+  return pills.slice(0, 2).join('');
+}
+
+const epssText = (item) => (Number.isFinite(item.epss) && item.epss > 0 ? `EPSS ${item.epss >= 10 ? item.epss.toFixed(1) : item.epss.toFixed(2)}%` : '');
 
 /* ---------- URL state ---------- */
 
@@ -132,532 +189,314 @@ function readUrl() {
   const p = new URLSearchParams(location.search);
   state.q = p.get('q') ?? '';
   state.match = p.get('match') === 'words' ? 'words' : '';
-  state.sort = p.get('sort') ?? 'newest';
-  state.days = Number.parseInt(p.get('days') ?? '0', 10) || 0;
+  state.sort = p.get('sort') ?? DEFAULTS.sort;
+  const days = p.get('days');
+  state.days = days === null ? (state.q ? 0 : DEFAULTS.days) : Number.parseInt(days, 10) || 0;
   state.exploited = p.get('exploited') === '1';
   state.page = Math.max(Number.parseInt(p.get('page') ?? '1', 10) || 1, 1);
   state.severity = new Set((p.get('severity') ?? '').split(',').filter(Boolean));
   state.source = new Set((p.get('source') ?? '').split(',').filter(Boolean));
-
   const stack = (p.get('stack') ?? '').split(',').filter(Boolean);
   state.stackOnly = stack.includes('any');
   state.stack = new Set(stack.filter((v) => v !== 'any'));
   state.exploit = new Set((p.get('exploit') ?? '').split(',').filter(Boolean));
 }
 
-/** Categories are more specific than the master toggle, so they win. */
+/** Categories are more specific than "anything in the AI stack", so they win. */
 function stackParam() {
   if (state.stack.size) return [...state.stack].join(',');
   return state.stackOnly ? 'any' : '';
 }
 
-function writeUrl() {
+function params({ forApi = false } = {}) {
   const p = new URLSearchParams();
   if (state.q) p.set('q', state.q);
   if (state.match) p.set('match', state.match);
-  if (state.sort !== 'newest') p.set('sort', state.sort);
-  if (state.days) p.set('days', String(state.days));
+  if (forApi || state.sort !== DEFAULTS.sort) p.set('sort', state.sort);
+  const defaultDays = state.q ? 0 : DEFAULTS.days;
+  if (forApi ? state.days : state.days !== defaultDays) p.set('days', String(state.days));
   if (state.exploited) p.set('exploited', '1');
   if (state.severity.size) p.set('severity', [...state.severity].join(','));
   if (state.source.size) p.set('source', [...state.source].join(','));
   const stack = stackParam();
   if (stack) p.set('stack', stack);
   if (state.exploit.size) p.set('exploit', [...state.exploit].join(','));
-  if (state.page > 1) p.set('page', String(state.page));
-  const qs = p.toString();
+  if (forApi || state.page > 1) p.set('page', String(state.page));
+  if (forApi) p.set('limit', String(state.limit));
+  return p;
+}
+
+function writeUrl() {
+  const qs = params().toString();
   history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
 }
 
-/* ---------- rendering ---------- */
+/* ---------- the sidebar ---------- */
+
+function checkRow({ group, value, label, count, checked, swatch, title }) {
+  return `<label class="chk" data-empty="${count === 0}"${title ? ` title="${escapeHtml(title)}"` : ''}>
+    <span><input type="checkbox" data-group="${group}" value="${escapeHtml(value)}"${checked ? ' checked' : ''}>${
+      swatch ? `<span class="swatch" style="background:${swatch}"></span>` : ''
+    }${escapeHtml(label)}</span><span>${fmt(count)}</span></label>`;
+}
+
+function renderFilters(stats) {
+  const byExploit = stats?.byExploit ?? {};
+  dom.fExploit.innerHTML = EXPLOIT_SIGNALS.map((sig) =>
+    checkRow({ group: 'exploit', value: sig.id, label: sig.label, count: byExploit[sig.key] ?? 0, checked: state.exploit.has(sig.id), swatch: sig.color, title: sig.title }),
+  ).join('');
+
+  // A signal whose source did not answer is missing, not negative.
+  const down = (lastPayload?.exploitSources ?? []).filter((h) => !h.ok && h.id !== 'vulncheck');
+  dom.exploitNote.hidden = !down.length;
+  dom.exploitNote.textContent = down.length ? `${down.map((h) => h.name).join(', ')} unavailable: those signals are missing, not absent.` : '';
+
+  dom.fSeverity.innerHTML = SEVERITIES.map((sev) =>
+    checkRow({ group: 'severity', value: sev.id, label: sev.label, count: stats?.bySeverity?.[sev.id] ?? 0, checked: state.severity.has(sev.id), swatch: sev.color }),
+  ).join('');
+
+  if (stackCategories.length) {
+    dom.gStack.hidden = false;
+    const ordered = [...stackCategories].sort((a, b) => (stats?.byStack?.[b.id] ?? 0) - (stats?.byStack?.[a.id] ?? 0));
+    const shown = stackExpanded ? ordered : ordered.filter((c, i) => i < STACK_VISIBLE || state.stack.has(c.id));
+    dom.fStack.innerHTML =
+      checkRow({ group: 'stack-any', value: 'any', label: 'Anything in the AI stack', count: stats?.inStack ?? 0, checked: state.stackOnly && !state.stack.size }) +
+      shown.map((cat) =>
+        checkRow({ group: 'stack', value: cat.id, label: cat.name, count: stats?.byStack?.[cat.id] ?? 0, checked: state.stack.has(cat.id), title: cat.blurb }),
+      ).join('');
+    const hidden = ordered.length - shown.length;
+    dom.stackMore.hidden = !hidden && !stackExpanded;
+    dom.stackMore.textContent = stackExpanded ? 'Fewer categories' : `${hidden} more ${hidden === 1 ? 'category' : 'categories'}`;
+  }
+
+  const present = SOURCES.filter((s) => (lastPayload?.sources ?? []).some((x) => x.id === s.id) || stats?.bySource?.[s.id]);
+  dom.fSource.innerHTML = (present.length ? present : SOURCES).map((s) =>
+    checkRow({ group: 'source', value: s.id, label: s.label, count: stats?.bySource?.[s.id] ?? 0, checked: state.source.has(s.id) }),
+  ).join('');
+
+  const stackExploited = stats?.stackExploited ?? 0;
+  dom.aiNote.hidden = !stackExploited;
+  if (stackExploited) {
+    dom.aiNoteText.textContent = `${stackExploited} ${stackExploited === 1 ? 'record' : 'records'} in the AI and agent stack ${stackExploited === 1 ? 'is' : 'are'} on CISA's list of exploited vulnerabilities.`;
+    dom.aiNoteMore.textContent = `See ${stackExploited === 1 ? 'it' : `all ${stackExploited}`} →`;
+    dom.aiNote.href = '/?stack=any&exploit=observed';
+  }
+}
+
+/* ---------- the summary cards ---------- */
+
+function setStat(id, value, note) {
+  el(id).textContent = value;
+  el(`${id}-note`).textContent = note || ' ';
+}
+
+function renderStats(stats) {
+  const x = stats?.byExploit ?? {};
+  setStat('st-exploited', fmt(x.observed ?? stats?.exploited ?? 0), state.days ? `published in the last ${state.days === 1 ? '24 hours' : `${state.days} days`}` : 'in the records shown');
+  setStat('st-code', fmt(x.publicPoc ?? 0), [
+    x.weaponized ? `${fmt(x.weaponized)} Metasploit` : null,
+    x.publicExploit ? `${fmt(x.publicExploit)} Exploit-DB` : null,
+    x.scannable ? `${fmt(x.scannable)} Nuclei` : null,
+  ].filter(Boolean).join(' · '));
+  setStat('st-new', fmt(stats?.last24h ?? 0), `of ${fmt(stats?.total ?? 0)} shown`);
+  setStat('st-ai', fmt(stats?.inStack ?? 0), `${fmt(stats?.stackExploited ?? 0)} exploited in the wild`);
+}
 
 /**
- * An upstream error, short enough for a one-line notice.
- *
- * The recorded message is deliberately verbose - status, rate-limit numbers,
- * then the upstream's own sentence - because a log reader wants all of it.
- * A visitor wants the first clause without the URL.
+ * The deadline card asks a different question from the table - what is due
+ * this week whatever the filters say - so it has its own small query: the
+ * newest KEV additions, whose deadlines are the ones still ahead.
+ */
+async function loadDeadlines() {
+  try {
+    const response = await fetch('/api/feed?exploited=1&sort=kevAdded&limit=100');
+    if (!response.ok) return;
+    const { items = [] } = await response.json();
+    const due = items
+      .map((item) => ({ item, n: daysUntil(item.kev?.dueDate) }))
+      .filter(({ n }) => n !== null && n >= 0 && n <= 7)
+      .sort((a, b) => a.n - b.n);
+    const today = due.filter(({ n }) => n === 0);
+    const name = ({ item }) => item.product || item.vendor || item.cveId || item.id;
+    const note = today.length
+      ? `${today.length} due today: ${today.slice(0, 2).map(name).join(', ')}`
+      : due.length
+        ? `Next: ${name(due[0])}, ${due[0].n === 1 ? 'tomorrow' : `in ${due[0].n} days`}`
+        : 'Nothing due in the next 7 days';
+    setStat('st-due', fmt(due.length), note);
+  } catch {
+    setStat('st-due', '–', 'Could not load deadlines');
+  }
+}
+
+/* ---------- the table ---------- */
+
+const idOf = (item) => item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
+
+function rowHtml(item) {
+  const id = idOf(item);
+  const sev = item.severity ?? 'none';
+  const score = item.score != null ? Number(item.score).toFixed(1) : '–';
+  const name = [item.vendor, item.product].filter(Boolean).join(' ') || item.stack?.subjects?.join(', ') || '';
+  const stack = item.stack?.categories?.length
+    ? `<span class="pill pill-ai sm" style="margin-left:6px" title="${escapeHtml((item.stack.categoryNames ?? []).join(', '))}">AI · ${escapeHtml((item.stack.labels ?? item.stack.subjects ?? []).slice(0, 1).join(''))}</span>`
+    : '';
+  const epss = epssText(item);
+  const flags = [item.kind === 'advisory' ? 'Advisory' : null, item.outsideWindow ? 'Looked up at the source' : null].filter(Boolean);
+
+  return `<tr data-key="${escapeHtml(item.key ?? id)}">
+    <td class="c-check"><input type="checkbox" data-select="${escapeHtml(item.key ?? id)}" aria-label="Select ${escapeHtml(id)}"${selected.has(item.key ?? id) ? ' checked' : ''}></td>
+    <td class="c-score"><span class="score s-${escapeHtml(sev)}">${escapeHtml(score)}</span></td>
+    <td>
+      <a class="vid" href="/cve/${encodeURIComponent(id)}">${escapeHtml(id)}</a>
+      ${name ? `<div class="vname">${escapeHtml(name)}${stack}</div>` : stack ? `<div class="vname">${stack}</div>` : ''}
+      <div class="vdesc clip">${escapeHtml(item.title || item.description || '')}</div>
+      ${flags.length ? `<div class="cell-note">${escapeHtml(flags.join(' · '))}</div>` : ''}
+    </td>
+    <td class="c-exploit">${exploitPills(item)}</td>
+    <td class="c-deadline">${deadlineHtml(item)}${epss ? `<div class="cell-note">${escapeHtml(epss)}</div>` : ''}</td>
+    <td class="c-date"><span title="${escapeHtml(item.published ?? '')}">${escapeHtml(shortDate(item.published))}</span><div class="cell-note">${escapeHtml((item.sourceIds ?? []).map((s) => SOURCE_SHORT[s] ?? s).join(' · '))}</div></td>
+  </tr>`;
+}
+
+function skeletonRows(n = 8) {
+  return Array.from({ length: n }, () =>
+    '<tr class="skel-row"><td class="c-check"></td><td><div class="skel" style="width:28px"></div></td><td><div class="skel" style="width:40%"></div><div class="skel w60"></div></td><td><div class="skel" style="width:90px"></div></td><td class="c-deadline"><div class="skel" style="width:70px"></div></td><td class="c-date"><div class="skel" style="width:50px"></div></td></tr>',
+  ).join('');
+}
+
+/* ---------- chips, tabs, notices ---------- */
+
+function renderControls() {
+  const tab = state.exploited && state.sort === 'kevAdded' ? 'kev' : SORT_TO_TAB[state.sort] ?? '';
+  dom.tabs.querySelectorAll('[data-tab]').forEach((b) => {
+    b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  });
+  dom.days.querySelectorAll('[data-days]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.days) === state.days));
+  });
+  dom.orderNote.textContent = TABS[tab]?.note ?? `Ordered by ${state.sort}`;
+
+  const chips = [];
+  const chip = (label, value, clear) =>
+    chips.push(`<span class="chip">${escapeHtml(label)} <b>${escapeHtml(value)}</b><button type="button" data-clear="${clear}" aria-label="Remove ${escapeHtml(label)} filter">×</button></span>`);
+
+  if (state.q) chip('Search', state.q, 'q');
+  if (state.exploit.size) chip('Exploit', EXPLOIT_SIGNALS.filter((s) => state.exploit.has(s.id)).map((s) => s.label).join(', '), 'exploit');
+  if (state.severity.size) chip('Severity', SEVERITIES.filter((s) => state.severity.has(s.id)).map((s) => s.label).join(', '), 'severity');
+  if (state.stack.size) chip('AI stack', stackCategories.filter((c) => state.stack.has(c.id)).map((c) => c.name).join(', ') || [...state.stack].join(', '), 'stack');
+  else if (state.stackOnly) chip('AI stack', 'Any', 'stack');
+  if (state.source.size) chip('Source', SOURCES.filter((s) => state.source.has(s.id)).map((s) => s.short).join(', '), 'source');
+  if (state.exploited && state.sort !== 'kevAdded') chip('Exploited', 'Yes', 'exploited');
+  if (state.days) chip('Published', state.days === 1 ? 'last 24 hours' : `last ${state.days} days`, 'days');
+
+  dom.chips.innerHTML = chips.length
+    ? `${chips.join(' ')} <button type="button" class="link" data-clear="all" style="background:none;border:0;color:var(--link);cursor:pointer;font-size:12px">Clear all</button>`
+    : '<span>everything</span>';
+  dom.chips.style.display = 'inline-flex';
+  dom.chips.style.flexWrap = 'wrap';
+  dom.chips.style.gap = '8px';
+  dom.chips.style.alignItems = 'center';
+}
+
+/**
+ * An upstream error, short enough for a one-line notice: the first clause,
+ * without the URL.
  */
 function sourceReason(error) {
   if (!error) return 'unknown error';
   const withoutUrl = String(error).replace(/\s+for\s+https?:\/\/\S+/g, '');
-  return withoutUrl.split(' - ').slice(0, 2).join(' — ').trim().slice(0, 120);
+  return withoutUrl.split(' - ').slice(0, 2).join(': ').trim().slice(0, 120);
 }
 
-function renderSources(sources = []) {
-  dom.sources.innerHTML = sources
-    .map((s) => {
-      const title = s.ok
-        ? `${escapeHtml(s.label)} — ${s.count} records in ${s.durationMs}ms`
-        : `${escapeHtml(s.label)} — unavailable: ${escapeHtml(s.error ?? 'error')}`;
-      return `<span class="src" data-ok="${s.ok}" title="${title}">
-        <b>${escapeHtml(s.name)}</b><i>${s.ok ? s.count : 'down'}</i>
-      </span>`;
-    })
-    .join('');
-}
-
-function renderStats(stats) {
-  const figures = [
-    { label: 'Tracked', value: stats.total },
-    { label: 'Exploited', value: stats.exploited, filter: 'exploited' },
-    { label: 'Critical', value: stats.bySeverity.critical ?? 0, filter: 'critical' },
-    { label: 'High', value: stats.bySeverity.high ?? 0, filter: 'high' },
-    { label: 'New today', value: stats.last24h },
-    {
-      label: 'Mean CVSS',
-      value: Number.isFinite(stats.averageScore) ? stats.averageScore.toFixed(1) : '—',
-    },
-  ];
-
-  dom.stats.innerHTML = figures
-    .map((f) => {
-      const active =
-        f.filter === 'exploited' ? state.exploited : f.filter ? state.severity.has(f.filter) : false;
-      const tag = f.filter ? 'button' : 'div';
-      const attrs = f.filter
-        ? ` type="button" data-filter="${f.filter}" aria-pressed="${active}"`
-        : '';
-      return `<${tag} class="figure"${attrs}>
-        <span class="figure-value">${escapeHtml(
-          typeof f.value === 'number' ? f.value.toLocaleString() : f.value,
-        )}</span>
-        <span class="figure-label">${f.label}</span>
-      </${tag}>`;
-    })
-    .join('');
-}
-
-function renderChips(stats) {
-  dom.severityChips.innerHTML = SEVERITIES.map((sev) => {
-    const count = stats?.bySeverity?.[sev.id] ?? 0;
-    return `<button type="button" class="chip" style="--tone:var(--${sev.id})"
-      data-severity="${sev.id}" data-empty="${count === 0}"
-      aria-pressed="${state.severity.has(sev.id)}">${sev.label}<b>${count}</b></button>`;
-  }).join('');
-
-  const sourceIds = Object.keys(SOURCE_LABELS).filter(
-    (id) => (lastPayload?.sources ?? []).some((s) => s.id === id),
-  );
-  dom.sourceChips.innerHTML = sourceIds
-    .map((id) => {
-      const count = stats?.bySource?.[id] ?? 0;
-      return `<button type="button" class="chip" data-source="${id}" data-empty="${count === 0}"
-        aria-pressed="${state.source.has(id)}">${escapeHtml(SOURCE_LABELS[id])}<b>${count}</b></button>`;
-    })
-    .join('');
-
-  renderStackChips(stats);
-  renderExploitChips(stats);
-}
-
-// Ordered by how directly each answers "could someone exploit this today".
-const EXPLOIT_SIGNALS = [
-  { id: 'observed', label: 'In the wild', key: 'observed', title: 'Exploitation observed, per CISA KEV' },
-  { id: 'metasploit', label: 'Metasploit', key: 'weaponized', title: 'A Metasploit module exists, so exploitation is point-and-click' },
-  { id: 'exploitdb', label: 'Exploit-DB', key: 'publicExploit', title: 'An exploit is archived and downloadable' },
-  { id: 'poc', label: 'Public PoC', key: 'publicPoc', title: 'Proof-of-concept code is published on GitHub' },
-  { id: 'nuclei', label: 'Scanned for', key: 'scannable', title: 'A Nuclei detection template exists, so it is scanned for at scale' },
-];
-
-function renderExploitChips(stats) {
-  const counts = stats?.byExploit;
-  if (!counts) return;
-  dom.exploitline.hidden = false;
-
-  dom.exploitChips.innerHTML = EXPLOIT_SIGNALS.map((sig) => {
-    const count = counts[sig.key] ?? 0;
-    return `<button type="button" class="chip" data-exploit="${sig.id}" data-empty="${count === 0}"
-      title="${escapeHtml(sig.title)}"
-      aria-pressed="${state.exploit.has(sig.id)}">${escapeHtml(sig.label)}<b>${count}</b></button>`;
-  }).join('');
-
-  // A signal whose source did not answer is missing, not negative, and saying
-  // so is the difference between "nothing found" and "we did not look".
-  const down = (lastPayload?.exploitSources ?? []).filter((h) => !h.ok && h.id !== 'vulncheck');
-  dom.exploitNote.textContent = down.length
-    ? `${down.map((h) => h.name).join(', ')} unavailable — those signals are missing, not absent`
-    : '';
-}
-
-function renderStackChips(stats) {
-  if (!stackCategories.length) return;
-  dom.stackline.hidden = false;
-
-  const total = stats?.inStack ?? 0;
-  const exploited = stats?.stackExploited ?? 0;
-  dom.stackOnly.checked = state.stackOnly && !state.stack.size;
-
-  // One phrase rather than a count hanging off the toggle, which read as
-  // "Only 62" and, once the exploited filter was on, "Only 4 - 4 exploited".
-  const parts = [`${total.toLocaleString()} tracked`];
-  // Saying "4 exploited" beside a list already filtered to exploited records
-  // tells the reader nothing they cannot see.
-  if (exploited > 0 && !state.exploited) {
-    parts.push(
-      `<button type="button" class="stack-exploited" data-stack-exploited>${exploited} exploited</button>`,
-    );
-  }
-  dom.stackCounts.innerHTML = total === 0 ? '' : parts.join(' <span class="dot">·</span> ');
-
-  dom.stackChips.innerHTML = stackCategories
-    .map((cat) => {
-      const count = stats?.byStack?.[cat.id] ?? 0;
-      return `<button type="button" class="chip" data-stack="${cat.id}" data-empty="${count === 0}"
-        title="${escapeHtml(cat.blurb)}"
-        aria-pressed="${state.stack.has(cat.id)}">${escapeHtml(cat.name)}<b>${count}</b></button>`;
-    })
-    .join('');
-}
-
-// The CVE ID leads every row, prominent and monospace: it is the key a
-// researcher copies, searches and cross-references, so it is the anchor the eye
-// should land on first, not the descriptive title. Threat signals sit beside
-// it; the title and metadata follow as context.
-function identLine(item, id = item.cveId ?? item.id) {
-  // Plain text so it selects and drags like text, with a glyph to copy in one
-  // click.
-  const bits = [`<span class="id">${escapeHtml(id)}${copyButton('', id, 'icon', `Copy ${id}`)}</span>`];
-  bits.push(...badges(item));
-  return bits.join('');
-}
-
-// Quiet supporting metadata: when it was published, what it affects, its class.
-function contextLine(item) {
-  const bits = [`<span title="${escapeHtml(fullDate(item.published))}">${relativeTime(item.published)}</span>`];
-  const subject = [item.vendor, item.product].filter(Boolean).join(' \u00b7 ');
-  if (subject) bits.push(`<span>${escapeHtml(subject)}</span>`);
-  if (item.cwes?.length) bits.push(`<span>${escapeHtml(item.cwes.slice(0, 2).join(', '))}</span>`);
-  return bits.join('');
-}
-
-/** A summary that survives being pasted into a ticket or a chat. */
-function markdownFor(item, id) {
-  const lines = [`## ${id} - ${item.title}`, ''];
-
-  const facts = [
-    item.score != null ? `**CVSS** ${item.score} (${item.severity}${item.scoreVersion ? `, v${item.scoreVersion}` : ''})` : '**CVSS** unscored',
-    Number.isFinite(item.epss) ? `**EPSS** ${item.epss}%` : null,
-    item.exploited ? '**Known exploited** yes (CISA KEV)' : null,
-    item.kev?.dueDate ? `**Federal deadline** ${fullDate(item.kev.dueDate)}` : null,
-    item.published ? `**Published** ${fullDate(item.published)}` : null,
-    item.stack?.subjects?.length ? `**AI stack** ${item.stack.subjects.join(', ')}` : null,
-  ].filter(Boolean);
-  lines.push(facts.join('  \n'), '');
-
-  if (item.description) lines.push(item.description, '');
-  if (item.vector) lines.push(`\`${item.vector}\``, '');
-
-  const refs = (item.references ?? []).filter((r) => r.url).slice(0, 6);
-  if (refs.length) {
-    lines.push('### References', ...refs.map((r) => `- ${r.url}`), '');
-  }
-
-  lines.push(`Source: ${location.origin}/cve/${encodeURIComponent(id)}`);
-  return lines.join('\n');
-}
-
-/** A click-to-copy control. The label is what you see, the value what you get. */
-function copyButton(label, value, extraClass = '', title = 'Copy') {
-  return `<button type="button" class="copy ${extraClass}" data-copy="${escapeHtml(value)}"
-    title="${escapeHtml(title)}"><span class="copy-label">${escapeHtml(label)}</span></button>`;
-}
-
-function badges(item) {
-  const out = [];
-  // Order matters: the loudest "act on this now" signal first.
-  if (item.exploited) out.push('<span class="flag flag-kev">Exploited</span>');
-  if (item.kev?.ransomware) out.push('<span class="flag flag-ransom">Ransomware</span>');
-  // Only worth a badge when it says something "Exploited" does not.
-  if (!item.exploited && item.exploitation && item.exploitation.maturity !== 'none') {
-    const label = item.exploitation.weaponized
-      ? 'Metasploit'
-      : item.exploitation.publicExploit
-        ? 'Exploit published'
-        : 'PoC published';
-    out.push(`<span class="flag flag-exploit" title="${escapeHtml(item.exploitation.evidence.join(', '))}">${label}</span>`);
-  }
-  // EPSS is a core prioritisation metric, so show it whenever it is known, not
-  // only above a threshold.
-  if (Number.isFinite(item.epss) && item.epss >= 0.1) {
-    out.push(`<span class="flag flag-epss" title="EPSS: probability of exploitation in the next 30 days">EPSS ${item.epss.toFixed(1)}%</span>`);
-  }
-  if (item.kind === 'advisory') out.push('<span class="flag flag-quiet">Advisory</span>');
-  if (item.outsideWindow) out.push('<span class="flag flag-quiet">Looked up</span>');
-  // Name the affected project rather than the category: "vLLM" says more at a
-  // glance than "Inference & serving", and the category is a click away.
-  if (item.stack?.categories?.length) {
-    const label = (item.stack.labels ?? item.stack.subjects).slice(0, 2).join(', ');
-    const title = item.stack.categoryNames.join(', ');
-    out.push(`<span class="flag flag-stack" title="${escapeHtml(title)}">${escapeHtml(label)}</span>`);
-  }
-  return out;
-}
-
-function detailHtml(item, id = item.cveId ?? item.id) {
-  const blocks = [];
-
-  // The actions people reach for: a shareable link, and something pasteable
-  // into a ticket without reformatting. The full page is where community PoCs
-  // live and where one can be submitted, so link there explicitly.
-  const cveUrl = `/cve/${encodeURIComponent(id)}`;
-  blocks.push(`<div class="detail-actions">
-    <a class="detail-link" href="${cveUrl}">Open full page · submit a PoC →</a>
-    ${copyButton('Copy link', `${location.origin}${cveUrl}`, 'quiet', 'Copy a permalink to this advisory')}
-    ${copyButton('Copy as Markdown', markdownFor(item, id), 'quiet', 'Copy a summary ready to paste into a ticket')}
-  </div>`);
-
-  if (item.description) {
-    blocks.push(`<p class="lede">${escapeHtml(item.description)}</p>`);
-  }
-
-  if (item.kev) {
-    const terms = [
-      item.kev.dateAdded ? `Catalogued ${fullDate(item.kev.dateAdded)}` : null,
-      item.kev.dueDate ? `Federal deadline ${fullDate(item.kev.dueDate)}` : null,
-      item.kev.ransomware ? 'Used in ransomware campaigns' : null,
-    ].filter(Boolean);
-
-    blocks.push(`<div class="kev">
-      <h4>Known exploited</h4>
-      ${terms.length ? `<p class="terms">${terms.map(escapeHtml).join(' · ')}</p>` : ''}
-      ${item.kev.requiredAction ? `<p>${escapeHtml(item.kev.requiredAction)}</p>` : ''}
-    </div>`);
-  }
-
-  if (item.exploitation) {
-    const links = item.exploitation.links ?? [];
-    blocks.push(`<div class="block"><h4>Exploit availability</h4>
-      <p class="exploit-evidence">${item.exploitation.evidence
-        .map((e) => `<span>${escapeHtml(e)}</span>`)
-        .join('')}</p>
-      ${
-        links.length
-          ? `<ul class="exploit-links">${links
-              .map(
-                (l) =>
-                  `<li><span class="exploit-src">${escapeHtml(l.source)}</span>
-                   <a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
-                     l.label ?? l.url,
-                   )}</a></li>`,
-              )
-              .join('')}</ul>`
-          : ''
-      }
-      ${
-        item.exploitation.scannable
-          ? '<p class="terms">A detection template exists, so this is scanned for across the internet at scale.</p>'
-          : ''
-      }</div>`);
-  }
-
-  const facts = [
-    ['CVSS', item.score !== null ? `${item.score} · v${escapeHtml(item.scoreVersion ?? '?')}` : 'Unscored'],
-    ['EPSS', Number.isFinite(item.epss) ? `${item.epss}%` : '—'],
-    ['Published', fullDate(item.published)],
-    ['Updated', fullDate(item.modified)],
-    item.cwes?.length ? ['Weakness', escapeHtml(item.cwes.join(', '))] : null,
-    item.assigner ? ['Assigner', escapeHtml(item.assigner)] : null,
-  ].filter(Boolean);
-
-  blocks.push(`<div class="block"><h4>Assessment</h4><dl class="facts">${facts
-    .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
-    .join('')}</dl></div>`);
-
-  if (item.vector) {
-    blocks.push(`<div class="block"><h4>Vector</h4>${copyButton(
-      item.vector,
-      item.vector,
-      'vector',
-      'Copy the CVSS vector',
-    )}</div>`);
-  }
-
-  const links = Object.entries(item.links ?? {}).filter(([, url]) => url);
-  if (links.length) {
-    blocks.push(`<div class="block"><h4>At the source</h4><div class="outlinks">${links
-      .map(
-        ([id, url]) =>
-          `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
-            SOURCE_LABELS[id] ?? id,
-          )}</a>`,
-      )
-      .join('')}</div></div>`);
-  }
-
-  const refs = (item.references ?? []).filter((r) => r.url).slice(0, 6);
-  if (refs.length) {
-    const all = refs.map((r) => r.url).join('\n');
-    blocks.push(`<div class="block">
-      <h4>References ${refs.length > 1 ? copyButton('copy all', all, 'quiet tiny', 'Copy every reference URL') : ''}</h4>
-      <ul class="refs">${refs
-        .map(
-          (r) =>
-            `<li>${copyButton('', r.url, 'icon', 'Copy this URL')}<a href="${escapeHtml(
-              r.url,
-            )}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.url)}</a></li>`,
-        )
-        .join('')}</ul></div>`);
-  }
-
-  return blocks.join('');
-}
-
-function cardHtml(item) {
-  const sev = item.severity ?? 'none';
-  const isOpen = expanded.has(item.key);
-  const score = item.score !== null && item.score !== undefined ? item.score.toFixed(1) : '\u2014';
-  const id = item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
-
-  // The toggle covers the row through a stretched pseudo-element rather than
-  // by wrapping it: text inside a button cannot be selected, and the ID is the
-  // thing people most often want to copy.
-  return `<li class="entry" data-open="${isOpen}" data-key="${escapeHtml(item.key)}">
-    <div class="entry-head">
-      <span class="mark" style="--tone:var(--${sev === 'none' ? 'unscored' : sev})">
-        <span class="mark-score">${score}</span>
-        <span class="mark-sev">${escapeHtml(SEV_SHORT[sev] ?? sev)}</span>
-      </span>
-      <span class="entry-body">
-        <span class="entry-ident">${identLine(item, id)}</span>
-        <h3 class="entry-title">
-          <button type="button" class="entry-toggle" aria-expanded="${isOpen}">${escapeHtml(item.title)}</button>
-        </h3>
-        <span class="entry-meta">${contextLine(item)}</span>
-      </span>
-      <span class="entry-sources">${(item.sourceIds ?? [])
-        .map((sid) => escapeHtml(SOURCE_LABELS[sid] ?? sid))
-        .join(' \u00b7 ')}</span>
-    </div>
-    ${isOpen ? `<div class="detail">${detailHtml(item, id)}</div>` : ''}
-  </li>`;
-}
-
-function renderPager(meta) {
-  if (meta.pages <= 1) {
-    dom.pager.hidden = true;
-    return;
-  }
-  dom.pager.hidden = false;
-  dom.pager.innerHTML = `
-    <button type="button" class="quiet" data-page="${meta.page - 1}" ${meta.page <= 1 ? 'disabled' : ''}>← Previous</button>
-    <span class="pager-info">${meta.page} / ${meta.pages}</span>
-    <button type="button" class="quiet" data-page="${meta.page + 1}" ${meta.page >= meta.pages ? 'disabled' : ''}>Next →</button>`;
-}
-
-function renderBanner(meta) {
-  document.querySelectorAll('.notice').forEach((n) => n.remove());
-
+function renderNotices(meta) {
   const notes = [];
-
-  // A CVE resolved outside the feed window is worth saying out loud.
   if (meta?.lookup?.sources) {
     const answered = meta.lookup.sources.filter((s) => s.ok && s.count > 0).map((s) => s.name);
-    notes.push({
-      kind: 'found',
-      text: answered.length
-        ? `Outside the current window — looked up at ${answered.join(', ')}.`
-        : 'Outside the current window — looked up at the source.',
-    });
+    notes.push({ kind: 'found', text: answered.length ? `Outside the current window, so looked up at ${answered.join(', ')}.` : 'Outside the current window, so looked up at the source.' });
   } else if (meta?.lookup?.error) {
     notes.push({ kind: 'error', text: `Direct lookup failed: ${meta.lookup.error}` });
   }
-
   if (meta?.revalidating) {
-    notes.push({
-      kind: 'warn',
-      text: `Showing the snapshot from ${relativeTime(meta.generatedAt)} while a refresh runs in the background.`,
-    });
+    notes.push({ kind: 'warn', text: `Showing the snapshot from ${relativeTime(meta.generatedAt)} while a refresh runs.` });
   } else if (meta?.stale) {
-    notes.push({ kind: 'error', text: 'Showing the last good snapshot — refreshing from upstream failed.' });
+    notes.push({ kind: 'error', text: 'Showing the last good snapshot: refreshing from upstream failed.' });
   }
-
   const offline = (lastPayload?.sources ?? []).filter((s) => !s.ok);
   if (offline.length) {
-    notes.push({
-      kind: 'warn',
-      // With the reason, not just the name. "Unavailable: GitHub Advisories"
-      // reads as an outage at GitHub; "rate limit 0/60 remaining" says it is
-      // this deployment's budget, which is a different thing to go and fix.
-      text: `Unavailable: ${offline.map((s) => `${s.name} (${sourceReason(s.error)})`).join('; ')}.`,
-    });
+    notes.push({ kind: 'warn', text: `Unavailable: ${offline.map((s) => `${s.name} (${sourceReason(s.error)})`).join('; ')}.` });
   }
+  dom.notices.innerHTML = notes.map((n) => `<div class="notice" data-kind="${n.kind}">${escapeHtml(n.text)}</div>`).join('');
+}
 
-  for (const note of notes.reverse()) {
-    const el = document.createElement('div');
-    el.className = 'notice';
-    el.dataset.kind = note.kind;
-    el.textContent = note.text;
-    dom.results.prepend(el);
-  }
+function renderSync(payload) {
+  const meta = payload?.meta ?? {};
+  const sources = payload?.sources ?? [];
+  const ok = sources.filter((s) => s.ok).length;
+  const stateName = meta.revalidating ? 'refreshing' : meta.stale ? 'stale' : ok < sources.length ? 'warn' : 'ok';
+  dom.sync.dataset.state = stateName;
+  const when = relativeTime(meta.generatedAt);
+  dom.syncText.textContent = !sources.length
+    ? `Updated ${when}`
+    : ok === sources.length
+      ? `All ${sources.length} sources synced ${when}`
+      : `${ok} of ${sources.length} sources synced ${when}`;
+  dom.sync.title = sources.map((s) => `${s.name}: ${s.ok ? `${s.count} records` : `unavailable (${sourceReason(s.error)})`}`).join('\n');
+}
+
+function renderPager(meta) {
+  const from = meta.total ? (meta.page - 1) * meta.limit + 1 : 0;
+  const to = Math.min((meta.page - 1) * meta.limit + (lastPayload?.items?.length ?? 0), meta.total);
+  const match = meta.matchedBy === 'exact' ? ' · exact name match' : meta.matchedBy === 'substring' ? ' · partial-word match' : '';
+  const summary = meta.total
+    ? `Showing ${fmt(from)}–${fmt(to)} of ${fmt(meta.total)}${match}`
+    : `Nothing matching, of ${fmt(meta.totalUnfiltered ?? 0)} in the window`;
+  dom.pager.innerHTML = `<span>${summary}</span>${
+    meta.pages > 1
+      ? `<div class="row" style="gap:6px"><button type="button" class="btn2 sm" data-page="${meta.page - 1}"${meta.page <= 1 ? ' disabled' : ''}>Previous</button><span class="mono" style="padding:0 6px">${meta.page} / ${meta.pages}</span><button type="button" class="btn2 sm" data-page="${meta.page + 1}"${meta.page >= meta.pages ? ' disabled' : ''}>Next</button></div>`
+      : ''
+  }`;
 }
 
 function renderFeed(payload) {
   const { items, meta, stats } = payload;
 
   renderStats(stats);
-  renderChips(stats);
-  renderSources(payload.sources);
-  renderBanner(meta);
+  renderFilters(stats);
+  renderControls();
+  renderNotices(meta);
+  renderSync(payload);
 
-  dom.skeletons.innerHTML = '';
-  dom.feed.innerHTML = items.map(cardHtml).join('');
+  dom.feed.innerHTML = items.map(rowHtml).join('');
   dom.empty.hidden = items.length > 0;
+  dom.checkAll.checked = items.length > 0 && items.every((i) => selected.has(i.key ?? idOf(i)));
 
-  const term = (meta.q ?? dom.q.value ?? '').trim();
+  const term = (meta.q ?? state.q ?? '').trim();
 
-  // The server decided whether this term actually names a package, because
-  // that is where the vocabulary lives. Shown whether or not there were
-  // results: "three advisories mention lodash" and "which version am I on"
-  // are different questions, and only one of them this page can answer.
+  // The server decided whether this term names a package, because that is
+  // where the vocabulary lives.
   const hint = meta.packageHint;
-  if (dom.depOffer) {
-    dom.depOffer.hidden = !hint;
-    if (hint) {
-      dom.depOfferTerm.textContent = hint.term;
-      dom.depOfferEco.textContent = hint.ecosystems?.length ? ` on ${hint.ecosystems.join(' and ')}` : '';
-      const params = new URLSearchParams({ pkg: hint.term });
-      if (hint.ecosystems?.length === 1) params.set('eco', hint.ecosystems[0]);
-      dom.depOfferLink.href = `/dependencies?${params}`;
-    }
+  dom.depOffer.hidden = !hint;
+  if (hint) {
+    dom.depOfferTerm.textContent = hint.term;
+    dom.depOfferEco.textContent = hint.ecosystems?.length ? ` on ${hint.ecosystems.join(' and ')}` : '';
+    const p = new URLSearchParams({ pkg: hint.term });
+    if (hint.ecosystems?.length === 1) p.set('eco', hint.ecosystems[0]);
+    dom.depOfferLink.href = `/dependencies?${p}`;
   }
 
-  // An exact name match hides the wider text results, which is the point but
-  // is also invisible unless we say so - and with names only appearing on
-  // records as they are re-ingested, it can hide older ones for no reason the
-  // visitor could guess at.
-  if (dom.matchNote) dom.matchNote.hidden = meta.matchedBy !== 'exact';
+  // An exact name match hides the wider text results; say so.
+  dom.matchNote.hidden = meta.matchedBy !== 'exact';
 
-  // A term that found nothing and looks like a package name is almost always
-  // someone asking "is this dependency vulnerable", which this feed's window
-  // cannot answer and a search cannot answer at all - it has no versions. So
-  // point at the check that can rather than leaving them at "nothing matches".
-  // Suppressed when the offer above is already saying it.
-  if (dom.emptyDeps) {
-    const looksLikePackage = term.length > 1 && /^[@a-z0-9][a-z0-9._/@-]*$/i.test(term) && !/^(CVE|GHSA|EUVD)-/i.test(term);
-    const show = items.length === 0 && looksLikePackage && !hint;
-    dom.emptyDeps.hidden = !show;
-    if (show && dom.emptyTerm) dom.emptyTerm.textContent = term;
-  }
-
-  const from = (meta.page - 1) * meta.limit + 1;
-  const to = (meta.page - 1) * meta.limit + items.length;
-  const noun = meta.total === 1 ? 'disclosure' : 'disclosures';
-
-  dom.resultsCount.textContent = meta.total
-    ? `${meta.total.toLocaleString()} ${noun}`
-    : 'Nothing matching';
-  dom.resultsNote.textContent = meta.total
-    ? `Showing ${from}–${to} · ${meta.sort}${meta.matchedBy === 'exact' ? ' · exact name match' : meta.matchedBy === 'substring' ? ' · partial-word match' : ''}`
-    : `${meta.totalUnfiltered.toLocaleString()} in the window`;
+  const looksLikePackage = term.length > 1 && /^[@a-z0-9][a-z0-9._/@-]*$/i.test(term) && !/^(CVE|GHSA|EUVD)-/i.test(term);
+  const showDeps = items.length === 0 && looksLikePackage && !hint;
+  dom.emptyDeps.hidden = !showDeps;
+  if (showDeps) dom.emptyTerm.textContent = term;
 
   renderPager(meta);
   dom.results.setAttribute('aria-busy', 'false');
 
-  dom.statusDot.dataset.state = meta.revalidating ? 'refreshing' : meta.stale ? 'stale' : 'ok';
-  dom.freshnessText.textContent = `Updated ${relativeTime(meta.generatedAt)}`;
-
-  // A background refresh lands in well under a minute, so check back rather
-  // than leaving the visitor on the old snapshot until the next poll.
+  // A background refresh lands in well under a minute; check back.
   clearTimeout(revalidateTimer);
   if (meta.revalidating) {
     revalidateTimer = setTimeout(() => {
@@ -668,39 +507,20 @@ function renderFeed(payload) {
 
 /* ---------- data ---------- */
 
-function buildQuery() {
-  const p = new URLSearchParams();
-  if (state.q) p.set('q', state.q);
-  if (state.match) p.set('match', state.match);
-  p.set('sort', state.sort);
-  if (state.days) p.set('days', String(state.days));
-  if (state.exploited) p.set('exploited', '1');
-  if (state.severity.size) p.set('severity', [...state.severity].join(','));
-  if (state.source.size) p.set('source', [...state.source].join(','));
-  const stack = stackParam();
-  if (stack) p.set('stack', stack);
-  if (state.exploit.size) p.set('exploit', [...state.exploit].join(','));
-  p.set('page', String(state.page));
-  p.set('limit', String(state.limit));
-  return p.toString();
-}
-
 async function load({ showSkeletons = false } = {}) {
   if (inFlight) inFlight.abort();
   const controller = new AbortController();
   inFlight = controller;
 
   dom.results.setAttribute('aria-busy', 'true');
+  renderControls();
   if (showSkeletons) {
-    dom.feed.innerHTML = '';
+    dom.feed.innerHTML = skeletonRows();
     dom.empty.hidden = true;
-    dom.skeletons.innerHTML = '<div class="skel"></div>'.repeat(7);
-    dom.statusDot.dataset.state = 'loading';
-    dom.freshnessText.textContent = 'Fetching';
   }
 
   try {
-    const response = await fetch(`/api/feed?${buildQuery()}`, { signal: controller.signal });
+    const response = await fetch(`/api/feed?${params({ forApi: true })}`, { signal: controller.signal });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.detail ?? body.error ?? `Request failed (${response.status})`);
@@ -709,19 +529,12 @@ async function load({ showSkeletons = false } = {}) {
     renderFeed(lastPayload);
   } catch (error) {
     if (error.name === 'AbortError') return;
-    dom.skeletons.innerHTML = '';
-    dom.statusDot.dataset.state = 'error';
-    dom.freshnessText.textContent = 'Unavailable';
-    dom.resultsCount.textContent = 'Could not load';
-    dom.resultsNote.textContent = '';
     dom.feed.innerHTML = '';
     dom.empty.hidden = true;
-    document.querySelectorAll('.notice').forEach((n) => n.remove());
-    const note = document.createElement('div');
-    note.className = 'notice';
-    note.dataset.kind = 'error';
-    note.textContent = `${error.message}. The upstream registers may be rate-limiting; it will retry.`;
-    dom.results.prepend(note);
+    dom.sync.dataset.state = 'error';
+    dom.syncText.textContent = 'Unavailable';
+    dom.pager.innerHTML = '';
+    dom.notices.innerHTML = `<div class="notice" data-kind="error">${escapeHtml(error.message)}. The upstream registers may be rate-limiting; it will retry.</div>`;
   } finally {
     if (inFlight === controller) inFlight = null;
   }
@@ -729,346 +542,83 @@ async function load({ showSkeletons = false } = {}) {
 
 /* ---------- interaction ---------- */
 
-const debounce = (fn, ms) => {
-  let timer;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  };
-};
-
 function apply({ resetPage = true } = {}) {
   if (resetPage) state.page = 1;
   writeUrl();
   load();
 }
 
-function toggleSet(set, value) {
-  if (set.has(value)) set.delete(value);
-  else set.add(value);
+function toggle(set, value, on) {
+  if (on) set.add(value);
+  else set.delete(value);
 }
 
-dom.q.addEventListener('input', debounce(() => {
-  state.q = dom.q.value.trim();
-  // A new term starts fresh: the escape hatch applied to the previous one.
-  state.match = '';
-  dom.clearQ.hidden = !dom.q.value;
-  apply();
-}, 280));
-
-/* ---------- the search suggestions ----------
- *
- * An ARIA 1.2 combobox, which has one rule that is easy to get wrong and
- * invisible when you do: DOM focus never leaves the input. The active option
- * is conveyed only by aria-activedescendant, so typing keeps working and
- * screen readers announce the option without the caret moving. Calling
- * .focus() on an option would break both.
- *
- * Kept in this file rather than its own module on purpose. index.html loads
- * app.js with a ?v= cache-busting stamp, and a bare `import './suggest.js'`
- * would be fetched without it - so a deploy could serve a stale suggestions
- * module against a fresh app.
- */
-let comboItems = [];
-let comboActive = -1;
-let comboInFlight = null;
-
-function closeCombo() {
-  comboItems = [];
-  comboActive = -1;
-  if (!dom.listbox) return;
-  dom.listbox.hidden = true;
-  dom.listbox.replaceChildren();
-  dom.q.setAttribute('aria-expanded', 'false');
-  dom.q.removeAttribute('aria-activedescendant');
-}
-
-const KIND_LABEL = { package: 'package', vendor: 'vendor', product: 'product', subject: 'project' };
-
-function paintCombo() {
-  dom.listbox.replaceChildren();
-
-  comboItems.forEach((item, index) => {
-    const li = document.createElement('li');
-    li.id = `q-opt-${index}`;
-    li.className = 'combo-option';
-    li.setAttribute('role', 'option');
-    li.setAttribute('aria-selected', String(index === comboActive));
-    li.dataset.value = item.value;
-
-    const name = document.createElement('span');
-    name.className = 'combo-name';
-    name.textContent = item.label ?? item.value;
-    li.append(name);
-
-    const meta = document.createElement('span');
-    meta.className = 'combo-meta';
-    meta.textContent = [KIND_LABEL[item.kind] ?? item.kind, item.ecosystem, item.count ? `${item.count}` : null]
-      .filter(Boolean)
-      .join(' \u00b7 ');
-    li.append(meta);
-
-    if (index === comboActive) li.classList.add('is-active');
-    dom.listbox.append(li);
-  });
-
-  const open = comboItems.length > 0;
-  dom.listbox.hidden = !open;
-  dom.q.setAttribute('aria-expanded', String(open));
-  if (comboActive >= 0) dom.q.setAttribute('aria-activedescendant', `q-opt-${comboActive}`);
-  else dom.q.removeAttribute('aria-activedescendant');
-
-  // Listbox contents changing is not announced on its own.
-  if (dom.comboStatus) {
-    dom.comboStatus.textContent = open
-      ? `${comboItems.length} suggestion${comboItems.length === 1 ? '' : 's'}`
-      : '';
-  }
-}
-
-function moveCombo(delta) {
-  if (!comboItems.length) return;
-  comboActive = (comboActive + delta + comboItems.length) % comboItems.length;
-  paintCombo();
-}
-
-function commitCombo(value) {
-  dom.q.value = value;
-  state.q = value;
-  state.match = '';
-  dom.clearQ.hidden = false;
-  closeCombo();
-  apply();
-}
-
-// Faster than the 280ms feed debounce: a typeahead has to feel immediate, and
-// the request behind it is a prefix filter over a cached array.
-const fetchSuggestions = debounce(async () => {
-  const term = dom.q.value.trim();
-  if (term.length < 2) {
-    closeCombo();
-    return;
-  }
-
-  if (comboInFlight) comboInFlight.abort();
-  const controller = new AbortController();
-  comboInFlight = controller;
-
-  try {
-    const response = await fetch(`/api/suggest?q=${encodeURIComponent(term)}`, { signal: controller.signal });
-    if (!response.ok) return;
-    const data = await response.json();
-    // The box may have moved on while this was in flight.
-    if (dom.q.value.trim() !== term) return;
-    comboItems = data.suggestions ?? [];
-    comboActive = -1;
-    paintCombo();
-  } catch {
-    // A failed suggestion is a non-event; the search box still works.
-  } finally {
-    if (comboInFlight === controller) comboInFlight = null;
-  }
-}, 120);
-
-if (dom.listbox) {
-  dom.q.addEventListener('input', fetchSuggestions);
-
-  dom.q.addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      if (!comboItems.length) fetchSuggestions();
-      else moveCombo(1);
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      moveCombo(-1);
-      return;
-    }
-    if (event.key === 'Enter' && comboActive >= 0) {
-      event.preventDefault();
-      commitCombo(comboItems[comboActive].value);
-      return;
-    }
-    if (event.key === 'Escape' && !dom.listbox.hidden) {
-      // Close the list but keep focus and the text. The global Escape handler
-      // blurs the box, so this must stop it reaching that one - otherwise a
-      // single press both closes the list and drops you out of the field.
-      event.preventDefault();
-      event.stopPropagation();
-      closeCombo();
-      return;
-    }
-    // Tab commits nothing and leaves: never trap the keyboard.
-    if (event.key === 'Tab') closeCombo();
-  });
-
-  // pointerdown + preventDefault so the input does not blur out from under
-  // the click before it registers.
-  dom.listbox.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('[data-value]')) event.preventDefault();
-  });
-  dom.listbox.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-value]');
-    if (option) commitCombo(option.dataset.value);
-  });
-
-  dom.q.addEventListener('blur', () => {
-    // Let a click on an option land first.
-    setTimeout(closeCombo, 120);
-  });
-}
-
-if (dom.matchAll) {
-  dom.matchAll.addEventListener('click', (event) => {
-    event.preventDefault();
-    state.match = 'words';
-    apply();
-  });
-}
-
-dom.clearQ.addEventListener('click', () => {
-  dom.q.value = '';
-  state.q = '';
-  dom.clearQ.hidden = true;
-  dom.q.focus();
-  apply();
-});
-
-dom.sort.addEventListener('change', () => { state.sort = dom.sort.value; apply(); });
-dom.days.addEventListener('change', () => { state.days = Number(dom.days.value); apply(); });
-dom.exploited.addEventListener('change', () => { state.exploited = dom.exploited.checked; apply(); });
-
-dom.severityChips.addEventListener('click', (event) => {
-  const chip = event.target.closest('[data-severity]');
-  if (!chip) return;
-  toggleSet(state.severity, chip.dataset.severity);
-  apply();
-});
-
-dom.sourceChips.addEventListener('click', (event) => {
-  const chip = event.target.closest('[data-source]');
-  if (!chip) return;
-  toggleSet(state.source, chip.dataset.source);
-  apply();
-});
-
-dom.stackChips.addEventListener('click', (event) => {
-  const chip = event.target.closest('[data-stack]');
-  if (!chip) return;
-  // Picking a category is a narrower statement than "only the AI stack".
-  state.stackOnly = false;
-  toggleSet(state.stack, chip.dataset.stack);
-  apply();
-});
-
-dom.exploitChips.addEventListener('click', (event) => {
-  const chip = event.target.closest('[data-exploit]');
-  if (!chip) return;
-  toggleSet(state.exploit, chip.dataset.exploit);
-  apply();
-});
-
-dom.stackCounts.addEventListener('click', (event) => {
-  if (!event.target.closest('[data-stack-exploited]')) return;
-  state.exploited = true;
-  if (!state.stack.size) state.stackOnly = true;
-  syncControls();
-  apply();
-});
-
-dom.stackOnly.addEventListener('change', () => {
-  state.stackOnly = dom.stackOnly.checked;
-  if (state.stackOnly) state.stack.clear();
-  apply();
-});
-
-dom.stats.addEventListener('click', (event) => {
-  const tile = event.target.closest('[data-filter]');
-  if (!tile) return;
-  const filter = tile.dataset.filter;
-  if (filter === 'exploited') {
-    state.exploited = !state.exploited;
-    dom.exploited.checked = state.exploited;
-  } else {
-    toggleSet(state.severity, filter);
+document.querySelector('.side').addEventListener('change', (event) => {
+  const box = event.target.closest('input[data-group]');
+  if (!box) return;
+  const { group } = box.dataset;
+  if (group === 'exploit') toggle(state.exploit, box.value, box.checked);
+  else if (group === 'severity') toggle(state.severity, box.value, box.checked);
+  else if (group === 'source') toggle(state.source, box.value, box.checked);
+  else if (group === 'stack') {
+    state.stackOnly = false;
+    toggle(state.stack, box.value, box.checked);
+  } else if (group === 'stack-any') {
+    state.stackOnly = box.checked;
+    if (box.checked) state.stack.clear();
   }
   apply();
 });
 
-/**
- * navigator.clipboard needs a secure context, which a plain-HTTP deployment is
- * not, so fall back to the old selection trick rather than silently failing.
- */
-async function copyText(value) {
-  try {
-    await navigator.clipboard.writeText(value);
-    return true;
-  } catch {
-    try {
-      const scratch = document.createElement('textarea');
-      scratch.value = value;
-      scratch.setAttribute('readonly', '');
-      scratch.style.cssText = 'position:fixed;top:-1000px;opacity:0';
-      document.body.appendChild(scratch);
-      scratch.select();
-      const ok = document.execCommand('copy');
-      scratch.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
+dom.stackMore.addEventListener('click', () => {
+  stackExpanded = !stackExpanded;
+  renderFilters(lastPayload?.stats);
+});
 
-document.addEventListener('click', async (event) => {
-  const button = event.target.closest('[data-copy]');
+dom.tabs.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-tab]');
   if (!button) return;
-  // Copying must never also toggle the row it sits in.
-  event.preventDefault();
-  event.stopPropagation();
-
-  const ok = await copyText(button.dataset.copy);
-  button.dataset.copied = ok ? 'yes' : 'failed';
-  clearTimeout(button._copyTimer);
-  button._copyTimer = setTimeout(() => delete button.dataset.copied, 1400);
+  const tab = TABS[button.dataset.tab];
+  state.sort = tab.sort;
+  state.exploited = tab.exploited;
+  apply();
 });
 
-dom.feed.addEventListener('click', (event) => {
-  const head = event.target.closest('.entry-head');
-  if (!head) return;
+dom.days.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-days]');
+  if (!button) return;
+  state.days = Number(button.dataset.days);
+  apply();
+});
 
-  // A copy control is handled on its own; stopPropagation cannot be relied on
-  // for it, because this listener sits closer to the button than that one does
-  // and therefore runs first.
-  if (event.target.closest('[data-copy]')) return;
-  // Finishing a text selection inside the row should leave the row alone -
-  // people drag across the ID and the vendor to copy them.
-  if (window.getSelection()?.toString()) return;
-  // Links in the meta line are their own business.
-  if (event.target.closest('a')) return;
+dom.chips.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-clear]');
+  if (!button) return;
+  const what = button.dataset.clear;
+  if (what === 'q' || what === 'all') { state.q = ''; state.match = ''; }
+  if (what === 'exploit' || what === 'all') state.exploit.clear();
+  if (what === 'severity' || what === 'all') state.severity.clear();
+  if (what === 'stack' || what === 'all') { state.stack.clear(); state.stackOnly = false; }
+  if (what === 'source' || what === 'all') state.source.clear();
+  if (what === 'exploited' || what === 'all') state.exploited = false;
+  if (what === 'days') state.days = 0;
+  if (what === 'all') state.days = DEFAULTS.days;
+  apply();
+});
 
-  const card = head.closest('.entry');
-  const key = card.dataset.key;
-  const item = lastPayload?.items.find((candidate) => candidate.key === key);
-  if (!item) return;
+dom.matchAll.addEventListener('click', (event) => {
+  event.preventDefault();
+  state.match = 'words';
+  apply();
+});
 
-  const toggle = head.querySelector('.entry-toggle');
-
-  if (expanded.has(key)) {
-    expanded.delete(key);
-    card.dataset.open = 'false';
-    toggle?.setAttribute('aria-expanded', 'false');
-    card.querySelector('.detail')?.remove();
-  } else {
-    expanded.add(key);
-    card.dataset.open = 'true';
-    toggle?.setAttribute('aria-expanded', 'true');
-    const detail = document.createElement('div');
-    detail.className = 'detail';
-    detail.innerHTML = detailHtml(item);
-    card.append(detail);
-  }
+dom.reset.addEventListener('click', () => {
+  Object.assign(state, { q: '', match: '', sort: DEFAULTS.sort, days: DEFAULTS.days, exploited: false, stackOnly: false });
+  state.severity.clear();
+  state.source.clear();
+  state.stack.clear();
+  state.exploit.clear();
+  apply();
 });
 
 dom.pager.addEventListener('click', (event) => {
@@ -1080,67 +630,54 @@ dom.pager.addEventListener('click', (event) => {
   dom.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
-dom.refresh.addEventListener('click', async () => {
-  dom.refresh.disabled = true;
-  await load({ showSkeletons: true });
-  dom.refresh.disabled = false;
+dom.feed.addEventListener('change', (event) => {
+  const box = event.target.closest('[data-select]');
+  if (!box) return;
+  toggle(selected, box.dataset.select, box.checked);
+  dom.exportBtn.textContent = selected.size ? `Export ${selected.size} as CSV` : 'Export CSV';
 });
 
-dom.reset.addEventListener('click', () => {
-  state.q = '';
-  state.match = '';
-  state.sort = 'priority';
-  state.days = 0;
-  state.exploited = false;
-  state.severity.clear();
-  state.source.clear();
-  state.stack.clear();
-  state.stackOnly = false;
-  state.exploit.clear();
-  syncControls();
-  apply();
+dom.checkAll.addEventListener('change', () => {
+  for (const item of lastPayload?.items ?? []) toggle(selected, item.key ?? idOf(item), dom.checkAll.checked);
+  dom.feed.querySelectorAll('[data-select]').forEach((b) => { b.checked = dom.checkAll.checked; });
+  dom.exportBtn.textContent = selected.size ? `Export ${selected.size} as CSV` : 'Export CSV';
 });
 
-function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  // The label names the mode the button switches to, not the current one.
-  dom.theme.textContent = theme === 'dark' ? 'Light' : 'Dark';
-}
-
-dom.theme.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem('cvefeed-theme', next); } catch { /* private mode */ }
+/** The rows on screen, or the ones ticked, as a CSV a spreadsheet will open. */
+dom.exportBtn.addEventListener('click', () => {
+  const items = (lastPayload?.items ?? []).filter((i) => !selected.size || selected.has(i.key ?? idOf(i)));
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const header = ['id', 'score', 'severity', 'vendor', 'product', 'title', 'exploited', 'ransomware', 'exploit_maturity', 'kev_due', 'epss_percent', 'published', 'sources', 'url'];
+  const rows = items.map((i) => [
+    idOf(i), i.score, i.severity, i.vendor, i.product, i.title, i.exploited ? 'yes' : 'no', i.kev?.ransomware ? 'yes' : 'no',
+    i.exploitation?.maturity ?? 'none', i.kev?.dueDate ?? '', Number.isFinite(i.epss) ? i.epss : '', i.published ?? '',
+    (i.sourceIds ?? []).join(' '), `${location.origin}/cve/${encodeURIComponent(idOf(i))}`,
+  ].map(cell).join(','));
+  const blob = new Blob([[header.join(','), ...rows].join('\n')], { type: 'text/csv' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `cvefeed-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
 
-document.addEventListener('keydown', (event) => {
-  if (event.key === '/' && document.activeElement !== dom.q) {
-    event.preventDefault();
-    dom.q.focus();
-  }
-  if (event.key === 'Escape' && document.activeElement === dom.q) dom.q.blur();
+dom.copyApi.addEventListener('click', async () => {
+  const p = params({ forApi: true });
+  p.delete('page');
+  const command = `curl "${location.origin}/api/feed?${p}"`;
+  const shell = window.CvefeedShell;
+  const ok = shell ? await shell.copyText(command) : false;
+  if (ok) shell.toast('API query copied');
+  dom.copyApi.dataset.copied = ok ? 'yes' : 'failed';
+  setTimeout(() => delete dom.copyApi.dataset.copied, 1400);
 });
-
-function syncControls() {
-  dom.q.value = state.q;
-  dom.clearQ.hidden = !state.q;
-  closeCombo();
-  dom.sort.value = state.sort;
-  dom.days.value = String(state.days);
-  dom.exploited.checked = state.exploited;
-  dom.stackOnly.checked = state.stackOnly && !state.stack.size;
-}
 
 /* ---------- boot ---------- */
 
-try {
-  applyTheme(localStorage.getItem('cvefeed-theme') || 'dark');
-} catch {
-  applyTheme('dark');
-}
-
-// Load the facet definitions before the first render so the row appears with
-// the page rather than popping in, and so the UI never hardcodes the taxonomy.
+// The facet definitions come from the server, so the page never hardcodes
+// the taxonomy.
 async function loadStackFacets() {
   try {
     const response = await fetch('/api/stack');
@@ -1152,55 +689,20 @@ async function loadStackFacets() {
 }
 
 readUrl();
-syncControls();
+renderControls();
+dom.feed.innerHTML = skeletonRows();
 await loadStackFacets();
-renderChips(null);
+renderFilters(null);
 load({ showSkeletons: true });
+loadDeadlines();
 
-// Keep the relative timestamps honest, and pick up new server-side data.
+// Keep the freshness line honest, and pick up new server-side data.
 setInterval(() => {
-  if (lastPayload?.meta?.generatedAt) {
-    dom.freshnessText.textContent = `Updated ${relativeTime(lastPayload.meta.generatedAt)}`;
-  }
+  if (lastPayload) renderSync(lastPayload);
 }, 30_000);
 
 setInterval(() => {
-  if (document.visibilityState === 'visible' && !inFlight) load();
+  if (document.visibilityState !== 'visible' || inFlight) return;
+  load();
+  loadDeadlines();
 }, 5 * 60_000);
-
-// Ambient "an agent is continuously hunting for the newest threats" indicator.
-// Cosmetic: it cycles status lines and, when the feed has loaded, name-drops
-// real CVE ids and source names so it reads as live triage rather than filler.
-(function threatScanner() {
-  const el = document.getElementById('threatscan-text');
-  if (!el) return;
-
-  const sources = ['NVD', 'CISA KEV', 'GitHub Advisories', 'EUVD', 'CISA advisories'];
-  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const latestIds = () =>
-    (lastPayload?.items ?? [])
-      .slice(0, 8)
-      .map((i) => i.cveId || i.id)
-      .filter(Boolean);
-
-  function nextLine() {
-    const ids = latestIds();
-    const lines = [
-      `Scanning ${pick(sources)} for new disclosures…`,
-      'Correlating EPSS and exploit signals…',
-      `Watching ${sources.length} registers · newest first`,
-      'Checking CISA KEV for active exploitation…',
-    ];
-    if (ids.length) {
-      lines.push(`Triaging ${pick(ids)}…`, `New: ${pick(ids)} · assessing severity…`);
-      const exploited = (lastPayload?.items ?? []).find((i) => i.exploited);
-      if (exploited) lines.push(`${exploited.cveId || exploited.id} flagged exploited · prioritising`);
-    }
-    return pick(lines);
-  }
-
-  el.textContent = nextLine();
-  setInterval(() => {
-    if (document.visibilityState === 'visible') el.textContent = nextLine();
-  }, 2800);
-})();

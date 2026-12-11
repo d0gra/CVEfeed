@@ -1,180 +1,147 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CVE Feed</title>
-<meta name="description" content="A reading view of current vulnerability disclosures, drawn from NVD, CISA, GitHub and ENISA, with a dedicated facet for the AI and agent stack.">
+<title>cvefeed: what to patch first</title>
+<meta name="description" content="Every new CVE from NVD, CISA, GitHub and ENISA, ranked by evidence that someone can exploit it, with a dedicated view of the AI and agent stack.">
 <link rel="canonical" href="__SITE_URL__/">
 <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="CVE Feed">
-<meta property="og:title" content="CVE Feed - current vulnerability disclosures">
-<meta property="og:description" content="Five public registers merged into one feed, with a dedicated view of the AI and agent stack. Readable by people and by agents over MCP.">
+<meta property="og:site_name" content="cvefeed">
+<meta property="og:title" content="cvefeed: what to patch first">
+<meta property="og:description" content="Five public registers merged into one feed and ranked by exploit evidence, with a dedicated view of the AI and agent stack. Readable by people and by agents over MCP.">
 <meta property="og:url" content="__SITE_URL__/">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="CVE Feed - current vulnerability disclosures">
-<meta name="twitter:description" content="Five public registers merged into one feed, with a dedicated view of the AI and agent stack.">
-<meta name="color-scheme" content="dark light">
+<meta name="twitter:title" content="cvefeed: what to patch first">
+<meta name="twitter:description" content="Five public registers merged into one feed and ranked by exploit evidence, with a dedicated view of the AI and agent stack.">
+<meta name="color-scheme" content="dark">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#0c0d10">
+<meta name="theme-color" content="#0A0B0D">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/assets/styles.css?v=__ASSET_VERSION__">
 </head>
 <body>
 <a class="skip" href="#results">Skip to results</a>
 
-<header class="masthead">
-  <div class="masthead-row">
-    <h1 class="wordmark">CVE <em>Feed</em></h1>
-
-    <div class="masthead-tools">
-      <span class="freshness" id="freshness" aria-live="polite">
-        <span class="pip" id="status-dot"></span>
-        <span id="freshness-text">Loading</span>
-      </span>
-      <button type="button" id="refresh" class="quiet">Refresh</button>
-      <button type="button" id="theme-toggle" class="quiet" aria-label="Toggle colour theme">Light</button>
-    </div>
-  </div>
-
-  <p class="standfirst">
-    Current vulnerability disclosures, drawn together from five public registers
-    and ordered by what warrants attention first, with the AI and agent stack
-    called out separately.
-  </p>
-  <p class="crosslinks">
-    <a href="/ai-stack">Browse the AI stack</a>
-    <a href="/exploited">What is being exploited</a>
-    <a href="/dependencies">Check your dependencies</a>
-    <a href="/mcp">Arm your agent</a>
-    <a href="/earn">Earn by submitting a PoC</a>
-  </p>
-
-  <div class="sourceline" id="sources" aria-label="Source status"></div>
-
-  <div class="threatscan" id="threatscan" aria-hidden="true">
-    <span class="threatscan-dot"></span>
-    <span class="threatscan-text" id="threatscan-text">Scanning for the newest threats…</span>
+<!-- The shared header. src/pages/layout.js renders the same markup for every
+     other page; keep the two in step. -->
+<header class="shell-header">
+  <div class="shell-bar">
+    <a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="5" fill="none" stroke="#7C9CFF" stroke-width="1.5"/><path d="M6 14l3-6 3 4 2-3 2 5" fill="none" stroke="#7C9CFF" stroke-width="1.5" stroke-linejoin="round"/></svg><span>cvefeed</span></a>
+    <nav class="nav" aria-label="Sections"><a href="/" aria-current="page">Triage</a><a href="/exploited">Exploited</a><a href="/ai-stack">AI stack</a><a href="/vendor">Directory</a><a href="/dependencies">Dependency check</a><a href="/earn">Research</a><a href="/mcp">API &amp; MCP</a></nav>
+    <div class="shell-spacer"></div>
+    <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.5"/></svg><span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
+    <div class="account-slot" data-account><a class="btn" style="height:34px" href="/signin">Sign in</a></div>
   </div>
 </header>
 
-<main>
-  <section class="summary" id="stats" aria-label="Summary"></section>
-
-  <section class="filters" aria-label="Filters">
-    <div class="searchline">
-      <div class="combo">
-        <input type="search" id="q" placeholder="Search by CVE, package, vendor or keyword" autocomplete="off"
-               aria-label="Search" role="combobox" aria-expanded="false" aria-controls="q-listbox"
-               aria-autocomplete="list" aria-haspopup="listbox">
-        <ul class="combo-list" id="q-listbox" role="listbox" aria-label="Search suggestions" hidden></ul>
-      </div>
-      <button type="button" id="clear-q" class="quiet" hidden>Clear</button>
+<main class="shell-main">
+  <div class="page-head">
+    <div>
+      <h1 class="page-title">What to patch first</h1>
+      <p class="page-sub">Every new CVE from NVD, CISA, GitHub and ENISA, ranked by evidence that someone can exploit it, then by the date someone will ask you about it.</p>
     </div>
-    <span id="q-status" class="sr-only" role="status" aria-live="polite"></span>
-
-    <div class="stackline" id="stackline" hidden>
-      <span class="stack-label">AI&nbsp;stack</span>
-      <label class="toggle">
-        <input type="checkbox" id="stack-only">
-        <span>Only</span>
-      </label>
-      <span class="stack-counts" id="stack-counts"></span>
-      <span class="rule" aria-hidden="true"></span>
-      <div class="facet" id="stack-chips" role="group" aria-label="AI stack category"></div>
+    <div class="page-actions">
+      <span class="sync" id="sync" data-state="loading" aria-live="polite" title=""><span class="dot"></span><span id="sync-text">Loading</span></span>
+      <button type="button" class="btn2" id="copy-api">Copy API query</button>
     </div>
+  </div>
 
-    <div class="exploitline" id="exploitline" hidden>
-      <span class="exploit-label">Exploit</span>
-      <div class="facet" id="exploit-chips" role="group" aria-label="Exploit availability"></div>
-      <span class="exploit-note" id="exploit-note"></span>
-    </div>
-
-    <div class="filterline">
-      <div class="facet" id="severity-chips" role="group" aria-label="Severity"></div>
-      <span class="rule" aria-hidden="true"></span>
-      <label class="toggle">
-        <input type="checkbox" id="exploited">
-        <span>Exploited</span>
-      </label>
-      <span class="rule" aria-hidden="true"></span>
-      <div class="facet" id="source-chips" role="group" aria-label="Source"></div>
-      <span class="spacer"></span>
-      <div class="controls-right">
-      <select id="sort" aria-label="Sort order">
-        <option value="newest">Newest</option>
-        <option value="priority">Priority</option>
-        <option value="updated">Updated</option>
-        <option value="score">CVSS</option>
-        <option value="epss">EPSS</option>
-        <option value="exploitability">Exploitability</option>
-        <option value="severity">Severity</option>
-      </select>
-      <select id="days" aria-label="Time window">
-        <option value="0">All dates</option>
-        <option value="1">24 hours</option>
-        <option value="3">3 days</option>
-        <option value="7">7 days</option>
-        <option value="30">30 days</option>
-      </select>
-      <button type="button" class="quiet" id="reset">Reset</button>
-      </div>
-    </div>
+  <section class="stats" id="stats" aria-label="Summary">
+    <a class="stat" href="/exploited"><div class="stat-label">Federal deadline this week</div><div class="stat-value v-crit" id="st-due">–</div><div class="stat-note" id="st-due-note">&nbsp;</div></a>
+    <a class="stat" href="/exploited"><div class="stat-label">Exploited in the wild</div><div class="stat-value v-crit" id="st-exploited">–</div><div class="stat-note" id="st-exploited-note">&nbsp;</div></a>
+    <div class="stat"><div class="stat-label">Public exploit code</div><div class="stat-value v-high" id="st-code">–</div><div class="stat-note" id="st-code-note">&nbsp;</div></div>
+    <div class="stat"><div class="stat-label">New in the last 24 hours</div><div class="stat-value" id="st-new">–</div><div class="stat-note" id="st-new-note">&nbsp;</div></div>
+    <a class="stat" href="/ai-stack"><div class="stat-label">AI and agent stack</div><div class="stat-value v-ai" id="st-ai">–</div><div class="stat-note" id="st-ai-note">&nbsp;</div></a>
   </section>
 
-  <section id="results" aria-live="polite" aria-busy="true">
-    <div class="results-head">
-      <h2 id="results-count">Loading</h2>
-      <p id="results-note"></p>
-    </div>
+  <div class="split">
+    <aside class="side" aria-label="Filters">
+      <div class="filters-head"><span>Filters</span><button type="button" id="reset">Reset</button></div>
+      <div class="filter-group"><div class="lbl">Exploit evidence</div><div id="f-exploit"></div><div class="filter-note" id="exploit-note" hidden></div></div>
+      <div class="filter-group"><div class="lbl">Severity</div><div id="f-severity"></div></div>
+      <div class="filter-group" id="g-stack" hidden><div class="lbl">AI stack</div><div id="f-stack"></div><button type="button" class="filter-more" id="stack-more" hidden></button></div>
+      <div class="filter-group"><div class="lbl">Source</div><div id="f-source"></div></div>
+      <a class="ai-note" href="/ai-stack" id="ai-note" hidden>
+        <div class="ai-note-head">Exploited in the AI stack</div>
+        <p id="ai-note-text"></p>
+        <div class="more" id="ai-note-more">See them →</div>
+      </a>
+    </aside>
 
-    <!-- Shown when the term names a package. Deliberately NOT class="notice":
-         renderBanner clears every .notice on each render. -->
-    <div class="offer" id="dep-offer" hidden>
-      <p><strong id="dep-offer-term"></strong> is a package name<span id="dep-offer-eco"></span>.
-      This search finds advisories that <em>mention</em> it &mdash; it cannot tell which version you run.
-      <a id="dep-offer-link" href="/dependencies">Check it by version instead &rarr;</a></p>
-    </div>
+    <section id="results" aria-live="polite" aria-busy="true">
+      <div class="list-bar">
+        <div class="tabs" id="tabs" role="tablist" aria-label="Order">
+          <button type="button" role="tab" data-tab="priority">Priority</button>
+          <button type="button" role="tab" data-tab="kev">Newly exploited</button>
+          <button type="button" role="tab" data-tab="newest">Newest</button>
+          <button type="button" role="tab" data-tab="updated">Recently updated</button>
+          <button type="button" role="tab" data-tab="epss">Highest EPSS</button>
+        </div>
+        <div class="list-tools">
+          <div class="seg" id="days" role="group" aria-label="Time window">
+            <button type="button" data-days="1">24h</button><button type="button" data-days="7">7d</button><button type="button" data-days="30">30d</button><button type="button" data-days="0">All</button>
+          </div>
+          <button type="button" class="btn2 sm" id="export">Export CSV</button>
+        </div>
+      </div>
 
-    <!-- Shown when an exact name match has hidden the wider text results. -->
-    <p class="match-note" id="match-note" hidden>
-      Matched a package or vendor name exactly.
-      <a href="#" id="match-all">Search all advisory text instead</a>
-    </p>
+      <div class="showing" id="showing">
+        <span>Showing</span>
+        <span id="chips"></span>
+        <span class="spacer"></span>
+        <span id="order-note"></span>
+      </div>
 
-    <ol class="feed" id="feed"></ol>
+      <div class="notices" id="notices"></div>
 
-    <div class="empty" id="empty" hidden>
-      <p class="empty-lead">Nothing matches.</p>
-      <p>Widen the date range, or search a CVE identifier directly — those are looked up at the source even when they fall outside the current window.</p>
-      <p id="empty-deps" hidden>Looking for a package? This feed covers current disclosures, so an
-      older advisory against <strong id="empty-term"></strong> may not be in it — and a search
-      cannot tell which <em>version</em> is affected anyway.
-      <a href="/dependencies">Check it by version instead</a>.</p>
-    </div>
+      <!-- Shown when the term names a package. -->
+      <div class="caveat info" id="dep-offer" hidden style="margin-bottom:12px">
+        <strong id="dep-offer-term"></strong> is a package name<span id="dep-offer-eco"></span>.
+        This search finds advisories that mention it; it cannot tell which version you run.
+        <a id="dep-offer-link" href="/dependencies">Check it by version instead →</a>
+      </div>
 
-    <div class="skeletons" id="skeletons"></div>
-    <nav class="pager" id="pager" aria-label="Pagination" hidden></nav>
-  </section>
+      <!-- Shown when an exact name match has hidden the wider text results. -->
+      <div class="caveat info" id="match-note" hidden style="margin-bottom:12px">
+        Matched a package or vendor name exactly. <a href="#" id="match-all">Search all advisory text instead</a>
+      </div>
+
+      <div class="tablewrap">
+        <table class="t feed-table">
+          <thead><tr>
+            <th class="c-check"><input type="checkbox" id="check-all" aria-label="Select every row on this page"></th>
+            <th>Score</th><th>Vulnerability</th><th>Exploit</th><th class="c-deadline">Deadline</th><th class="c-date">Published</th>
+          </tr></thead>
+          <tbody id="feed"></tbody>
+        </table>
+      </div>
+
+      <div class="empty-box" id="empty" hidden style="margin-top:12px">
+        <strong>Nothing matches</strong>
+        <p>Widen the time window, or search a CVE ID directly: those are looked up at the source even when they fall outside the window.</p>
+        <p id="empty-deps" hidden>Looking for a package? A search cannot tell which version of
+        <strong id="empty-term"></strong> you run. <a href="/dependencies">Check it by version instead</a>.</p>
+      </div>
+
+      <div class="pager" id="pager"></div>
+    </section>
+  </div>
 </main>
 
-<footer class="colophon">
-  <p>
-    Compiled from
-    <a href="https://nvd.nist.gov/" rel="noopener noreferrer" target="_blank">NVD</a>,
-    <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" rel="noopener noreferrer" target="_blank">CISA KEV</a>,
-    <a href="https://www.cisa.gov/news-events/cybersecurity-advisories" rel="noopener noreferrer" target="_blank">CISA advisories</a>,
-    <a href="https://github.com/advisories" rel="noopener noreferrer" target="_blank">GitHub</a>
-    and <a href="https://euvd.enisa.europa.eu/" rel="noopener noreferrer" target="_blank">ENISA</a>.
-  </p>
-  <p class="quiet-text">Served from a short-lived cache. Confirm against the source advisory before you act on anything here.</p>
+<footer class="shell-footer">
+  <div class="shell-footer-inner">
+    <span>Data from NVD, CISA KEV, CISA advisories, GitHub Advisories and ENISA EUVD. Check the source advisory before you act.</span>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+  </div>
 </footer>
 
+<script src="/assets/shell.js?v=__ASSET_VERSION__" defer></script>
 <script src="/assets/app.js?v=__ASSET_VERSION__" type="module"></script>
 </body>
 </html>

@@ -208,7 +208,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     </section>`;
 
   const body = `<article class="doc agents-page">
-    <nav class="crumbs"><a href="/">Feed</a> <span>/</span> <span>For agents</span></nav>
+    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>For agents</span></nav>
 
     <h1>Connect your agent</h1>
     <p class="lede">Live vulnerability and exploit intelligence for any MCP client: what landed
@@ -388,9 +388,9 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
   </script>`;
 
   return layout({
-    title: 'Connect your agent | CVE Feed',
+    title: 'Connect your agent | cvefeed',
     description:
-      'Add CVE Feed to VS Code, Cursor, Claude, Codex, OpenClaw, Hermes and more: live ' +
+      'Add cvefeed to VS Code, Cursor, Claude, Codex, OpenClaw, Hermes and more: live ' +
       'vulnerability and exploit intelligence over MCP, plus a dependency check by exact version. ' +
       (gated ? 'Free; sign in with GitHub.' : 'No account, no API key.'),
     canonical,
@@ -398,11 +398,11 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     current: '/mcp',
     assetVersion,
     jsonLd: [
-      breadcrumbJsonLd(origin, [['Feed', '/'], ['For agents', '/mcp']]),
+      breadcrumbJsonLd(origin, [['Triage', '/'], ['For agents', '/mcp']]),
       {
         '@context': 'https://schema.org',
         '@type': 'SoftwareApplication',
-        name: 'CVE Feed MCP server',
+        name: 'cvefeed MCP server',
         applicationCategory: 'DeveloperApplication',
         operatingSystem: 'Any',
         url: canonical,

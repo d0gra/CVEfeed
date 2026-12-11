@@ -28,13 +28,13 @@ import { brandIcon } from './brandIcons.js';
 export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publishableKey }) {
   const configured = Boolean(supabaseUrl && publishableKey);
 
-  const body = `<article class="doc">
-    <nav class="crumbs"><a href="/">Feed</a> <span>/</span> <span>Authorize</span></nav>
-    <h1>Authorize an application</h1>
+  const body = `<div class="solo-stack"><article class="doc card solo-card">
+    <div class="lbl">An application wants to use cvefeed as you</div>
+    <h1 style="margin-top:8px">Authorize an application</h1>
 
     ${
       configured
-        ? `<p class="lede">An application is asking to use CVE Feed on your behalf. Check what it is
+        ? `<p class="lede">An application is asking to use cvefeed on your behalf. Check what it is
            and what it wants before you allow it.</p>
 
         <div id="oc-signin" hidden>
@@ -52,9 +52,9 @@ export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publish
             <summary>Exactly what the server said</summary>
             <pre id="oc-payload"></pre>
           </details>
-          <div class="mod-auth">
-            <button type="button" id="oc-approve" class="poc-btn">Allow</button>
-            <button type="button" id="oc-deny" class="poc-btn">Deny</button>
+          <div class="row" style="gap:8px;justify-content:flex-end;margin-top:16px">
+            <button type="button" id="oc-deny" class="btn2">Deny</button>
+            <button type="button" id="oc-approve" class="btn">Allow</button>
           </div>
           <p class="oc-note">Allowing lets this application read vulnerability data as you, within
              your rate limit. You can revoke it later, and denying sends it away with nothing.</p>
@@ -65,7 +65,7 @@ export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publish
            <code>SUPABASE_PUBLISHABLE_KEY</code> in the environment to enable the OAuth
            consent flow.</p>`
     }
-  </article>
+  </article></div>
 
   ${
     configured
@@ -223,12 +223,13 @@ export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publish
   }`;
 
   return layout({
-    title: 'Authorize an application - CVE Feed',
-    description: 'Review and approve an application asking to use CVE Feed on your behalf.',
+    title: 'Authorize an application - cvefeed',
+    description: 'Review and approve an application asking to use cvefeed on your behalf.',
     canonical,
     body,
     noindex: true,
     assetVersion,
+    bare: true,
   });
 }
 

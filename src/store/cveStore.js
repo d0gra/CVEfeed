@@ -530,6 +530,11 @@ const ROW_PROJECTION = {
   cveId: 1, ghsaId: 1, advisoryId: 1, id: 1, title: 1, severity: 1, score: 1,
   published: 1, exploited: 1, stack: 1, 'exploitation.maturity': 1,
   'exploitation.weaponized': 1, 'exploitation.publicExploit': 1, 'exploitation.publicPoc': 1,
+  // The deadline, ransomware and EPSS columns of the exploited and AI-stack
+  // tables, and the vendor line under each ID. Small scalars, so the
+  // projection still leaves the heavy fields behind.
+  'exploitation.scannable': 1, 'kev.dueDate': 1, 'kev.dateAdded': 1, 'kev.ransomware': 1,
+  epss: 1, vendor: 1, product: 1, vendors: 1, sourceIds: 1,
 };
 
 /**
@@ -848,7 +853,8 @@ export async function recordsForName(kind, value, { limit = 60 } = {}) {
           cveId: 1, ghsaId: 1, advisoryId: 1, title: 1, severity: 1, score: 1,
           published: 1, exploited: 1, 'exploitation.maturity': 1,
           'exploitation.weaponized': 1, 'exploitation.publicExploit': 1,
-          'exploitation.publicPoc': 1, vendors: 1, products: 1, packages: 1,
+          'exploitation.publicPoc': 1, 'exploitation.scannable': 1, vendors: 1, products: 1, packages: 1,
+          vendor: 1, product: 1, epss: 1, 'kev.dueDate': 1, 'kev.ransomware': 1, stack: 1,
         },
       })
       .sort(SORTS.priority)

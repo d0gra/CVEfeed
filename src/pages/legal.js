@@ -16,13 +16,13 @@ export function termsPage({ origin, canonical, assetVersion }) {
     .map((t) => `<li>${escapeHtml(t)}</li>`)
     .join('');
 
-  const body = `<article class="doc">
-    <nav class="crumbs"><a href="/">Feed</a> <span>/</span> <span>Terms</span></nav>
+  const body = `<div class="split" style="margin-top:0"><article class="doc main-col">
+    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Terms</span></nav>
     <h1>Submission &amp; use terms</h1>
     <p class="lede">These terms cover community proofs of concept — submitting them, and using the ones
     shown here. Plain-language summary first; it is not legal advice.</p>
 
-    <section class="block">
+    <section class="block" id="what-you-may-submit">
       <h2>What you may submit</h2>
       <p>Proofs of concept for <strong>publicly disclosed</strong> vulnerabilities only — ones that
       already have a published CVE. Text only; there are no file uploads. By submitting, you confirm each
@@ -32,7 +32,7 @@ export function termsPage({ origin, canonical, assetVersion }) {
       rejected for any reason. We may remove anything at any time.</p>
     </section>
 
-    <section class="block">
+    <section class="block" id="licensing-of-your-contribution">
       <h2>Licensing of your contribution</h2>
       <p>You choose how your PoC may be reused. The options are:</p>
       <ul class="term-list">${licenses}</ul>
@@ -40,7 +40,7 @@ export function termsPage({ origin, canonical, assetVersion }) {
       under the licence you pick, and to remove it.</p>
     </section>
 
-    <section class="block">
+    <section class="block" id="what-we-store-and-privacy">
       <h2>What we store, and privacy</h2>
       <p>We store the submission and a one-way hash of your network address for abuse prevention — not
       the address itself. A contact you provide is <strong>kept private</strong> for moderation or credit
@@ -61,29 +61,31 @@ export function termsPage({ origin, canonical, assetVersion }) {
       without warranty; you are responsible for how you use it.</p>
     </section>
 
-    <section class="block">
+    <section class="block" id="earning-and-what-this-is-not">
       <h2>Earning, and what this is not</h2>
       <p>This platform does not buy, sell, or broker exploits, and does not pay for submissions. For
       legitimate ways to be paid for vulnerability research, see <a href="/earn">earning</a>.</p>
     </section>
 
-    <section class="block">
+    <section class="block" id="removal">
       <h2>Removal</h2>
       <p>If you are an affected vendor or the author and want a submission removed, or you believe content
       here infringes your rights or breaches these terms, contact the site operator and it will be
       reviewed promptly.</p>
     </section>
-  </article>`;
+  </article>
+  <aside class="side right terms-toc"><div class="card card-pad"><div class="lbl">On this page</div><nav class="toc"><a href="#what-you-may-submit">What you may submit</a><a href="#licensing-of-your-contribution">Licensing of your contribution</a><a href="#what-we-store-and-privacy">What we store, and privacy</a><a href="#earning-and-what-this-is-not">Earning, and what this is not</a><a href="#removal">Removal</a></nav></div>
+    <div class="card card-pad"><div class="lbl">Related</div><nav class="toc"><a href="/earn">Getting paid for research</a><a href="/mcp">API &amp; MCP</a></nav></div></aside></div>`;
 
   return layout({
-    title: 'Submission & use terms | CVE Feed',
+    title: 'Submission & use terms | cvefeed',
     description:
       'Terms for submitting and using community proofs of concept: published-CVE only, text only, reviewed before publication, authorised use only.',
     canonical,
     body,
     current: '',
     assetVersion,
-    jsonLd: [breadcrumbJsonLd(origin, [['Feed', '/'], ['Terms', '/terms']])],
+    jsonLd: [breadcrumbJsonLd(origin, [['Triage', '/'], ['Terms', '/terms']])],
   });
 }
 

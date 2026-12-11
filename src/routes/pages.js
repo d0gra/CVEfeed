@@ -173,11 +173,18 @@ router.get('/cve/:id', async (req, res, next) => {
 router.get('/ai-stack', async (req, res, next) => {
   try {
     const origin = originFor(req);
-    const { stats } = await queryFeed({ limit: 1 });
+    const [{ stats }, inStack, exploitedInStack] = await Promise.all([
+      queryFeed({ limit: 1 }),
+      queryFeed({ stack: 'any', limit: 1, sort: 'newest', fields: 'row' }),
+      queryFeed({ stack: 'any', exploited: '1', limit: 50, sort: 'priority', fields: 'row', scope: 'window' }),
+    ]);
     html(
       res,
       stackIndexPage({
         stats,
+        stackStats: inStack.stats,
+        newest: inStack.items[0] ?? null,
+        exploitedItems: exploitedInStack.items,
         exploited: stats.stackExploited,
         origin,
         canonical: `${origin}/ai-stack`,
@@ -196,12 +203,17 @@ router.get('/ai-stack/:category', async (req, res, next) => {
 
   try {
     const origin = originFor(req);
-    const { items } = await queryFeed({ stack: category.id, limit: 200, sort: 'newest', fields: 'row', scope: 'window' });
+    const [{ items, stats }, all] = await Promise.all([
+      queryFeed({ stack: category.id, limit: 200, sort: 'newest', fields: 'row', scope: 'window' }),
+      queryFeed({ limit: 1 }),
+    ]);
     html(
       res,
       stackCategoryPage({
         category,
         items,
+        stats,
+        byStack: all.stats?.byStack ?? {},
         origin,
         canonical: `${origin}/ai-stack/${category.id}`,
         assetVersion,

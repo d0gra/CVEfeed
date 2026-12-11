@@ -24,7 +24,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
   const configured = Boolean(supabaseUrl && publishableKey);
 
   const body = `<article class="doc wide">
-    <nav class="crumbs"><a href="/">Feed</a> <span>/</span> <span>Gateway</span></nav>
+    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Gateway</span></nav>
     <h1>MCP gateway</h1>
 
     ${
@@ -347,7 +347,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
   }`;
 
   return layout({
-    title: 'MCP gateway - CVE Feed',
+    title: 'MCP gateway - cvefeed',
     description: 'Administration and observability for the MCP gateway.',
     canonical,
     body,

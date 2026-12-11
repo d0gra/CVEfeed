@@ -64,7 +64,11 @@ function normalize(advisory) {
   const packages = [...new Set(coordinates.map((c) => c.name))];
   const ecosystems = [...new Set(coordinates.map((c) => c.ecosystem).filter(Boolean))];
 
-  const epss = Number(advisory.epss?.percentage);
+  // GitHub reports EPSS as a probability (0.0099); EUVD and every page here
+  // use a percentage (0.99). Converted once, here, so a merged record never
+  // carries both units.
+  const epssRaw = Number(advisory.epss?.percentage);
+  const epss = Number.isFinite(epssRaw) ? Math.round(epssRaw * 100 * 1000) / 1000 : NaN;
 
   return {
     id: advisory.cve_id || advisory.ghsa_id,
