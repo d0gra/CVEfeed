@@ -211,11 +211,14 @@ export async function sweepKevScores({ force = false } = {}) {
 const maturityOf = (item) => (item.exploitation ? item.exploitation.maturityRank : 99);
 
 export const comparators = {
-  // Operational triage order. How reachable an exploit is now outranks the
-  // score: a 7.5 with a Metasploit module is a worse afternoon than a 9.8
-  // nobody has written anything for.
+  // Operational triage order, and the same one the database applies
+  // (SORTS.priority in store/cveStore.js), so the default view does not change
+  // meaning when the store is down. Exploited first; among those the newest on
+  // CISA KEV, whose federal deadline is nearest; then score, then recency.
+  // Ordering by exploit maturity lives in the "exploitability" sort.
   priority: (a, b) =>
-    maturityOf(a) - maturityOf(b) ||
+    Number(Boolean(b.exploited)) - Number(Boolean(a.exploited)) ||
+    String(b.kevAdded ?? '').localeCompare(String(a.kevAdded ?? '')) ||
     (b.score ?? -1) - (a.score ?? -1) ||
     String(b.published ?? '').localeCompare(String(a.published ?? '')),
   newest: (a, b) => String(b.published ?? '').localeCompare(String(a.published ?? '')),

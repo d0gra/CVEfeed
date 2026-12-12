@@ -69,14 +69,14 @@ export function stackIndexPage({ stats, stackStats, newest, exploitedItems = [],
 
   const body = `
   ${pageHead({
-    crumbs: [['Triage', '/'], ['AI stack']],
+    crumbs: [['Feed', '/feed'], ['AI stack']],
     title: 'AI and agent stack',
-    sub: 'Inference servers, agent frameworks, MCP servers, vector stores, MLOps and model runtimes: young code shipping fast, tracked from the same five registers.',
+    sub: 'Inference servers, agent frameworks, MCP servers, vector stores, MLOps and model runtimes: young code shipping fast, and the part of your stack attackers are watching most closely.',
     actions: copyButton('Copy API query', `curl "${origin}/api/feed?stack=any&days=0"`, 'API query copied'),
   })}
   ${statCards([
     ['Disclosures in the window', fmt(total), `across ${STACK_CATEGORIES.length} categories`],
-    ['Exploited in the wild', fmt(exploited ?? 0), 'all on CISA KEV', 'crit', '/?stack=any&exploit=observed&days=0'],
+    ['Exploited in the wild', fmt(exploited ?? 0), 'all on CISA KEV', 'crit', '/feed?stack=any&exploit=observed&days=0'],
     ['Critical', fmt(critical), 'CVSS 9.0 or higher', critical ? 'high' : ''],
     ['Newest', newest ? shortDate(newest.published) || '–' : '–', newest ? truncate(newest.title ?? '', 48) : 'Nothing yet', '', newest ? `/cve/${encodeURIComponent(idOf(newest))}` : ''],
   ])}
@@ -110,20 +110,22 @@ export function stackIndexPage({ stats, stackStats, newest, exploitedItems = [],
   return layout({
     title: 'AI and agent stack vulnerabilities | cvefeed',
     description:
-      'Current CVEs affecting inference servers, agent frameworks, MCP servers, vector stores and MLOps platforms, merged from NVD, CISA KEV, GitHub Advisories and EUVD.',
+      'Current CVEs in inference servers, agent frameworks, MCP servers, vector stores and MLOps platforms, ranked by evidence of exploitation.',
     canonical,
     body,
     current: '/ai-stack',
     assetVersion,
-    jsonLd: [breadcrumbJsonLd(origin, [['Triage', '/'], ['AI stack', '/ai-stack']])],
+    jsonLd: [breadcrumbJsonLd(origin, [['Feed', '/feed'], ['AI stack', '/ai-stack']])],
   });
 }
 
 export function stackCategoryPage({ category, items, stats, byStack = {}, origin, canonical, assetVersion }) {
-  const exploited = items.filter((i) => i.exploited).length;
-  const critical = items.filter(isCritical).length;
+  // Counted over the category's whole window, not just the rows listed: the
+  // table stops at 200, and a card should not change meaning past that.
+  const exploited = stats?.exploited ?? items.filter((i) => i.exploited).length;
+  const critical = stats?.bySeverity?.critical ?? items.filter(isCritical).length;
   const week = items.filter(thisWeek).length;
-  const disclosed = byStack[category.id] ?? stats?.total ?? items.length;
+  const disclosed = stats?.total ?? byStack[category.id] ?? items.length;
 
   const rows = items
     .map(
@@ -138,7 +140,7 @@ export function stackCategoryPage({ category, items, stats, byStack = {}, origin
 
   const body = `
   ${pageHead({
-    crumbs: [['Triage', '/'], ['AI stack', '/ai-stack'], [category.name]],
+    crumbs: [['Feed', '/feed'], ['AI stack', '/ai-stack'], [category.name]],
     title: escapeHtml(category.name),
     sub: `${escapeHtml(category.blurb)}. Every record links through to the merged CVE.`,
     actions: copyButton('Copy API query', `curl "${origin}/api/feed?stack=${category.id}&days=0"`, 'API query copied'),
@@ -171,14 +173,14 @@ export function stackCategoryPage({ category, items, stats, byStack = {}, origin
         ${LIST_SCRIPT}`
       : '<div class="empty-box"><strong>Nothing disclosed in this category right now</strong><p>That is a statement about the current window, not about the software.</p></div>'
   }
-  <p class="small faint" style="margin-top:16px"><a href="/?stack=${encodeURIComponent(category.id)}">Open this in triage</a> to filter further, or query it with <code class="inline">search_cves</code> over <a href="/mcp">MCP</a>.</p>`;
+  <p class="small faint" style="margin-top:16px"><a href="/feed?stack=${encodeURIComponent(category.id)}">Open this in the feed</a> to filter further, or query it with <code class="inline">search_cves</code> over <a href="/mcp">MCP</a>.</p>`;
 
   return layout({
     title: `${category.name} CVEs | cvefeed`,
     // Never lowercase the category name: it turns "MCP & tool servers" into
     // "mcp & tool servers".
     description: truncate(
-      `Current CVEs affecting ${category.name}: ${category.blurb}. ${items.length} disclosed now, merged from NVD, CISA KEV, GitHub Advisories and EUVD.`,
+      `Current CVEs affecting ${category.name}: ${category.blurb}. ${items.length} disclosed now, ranked by evidence of exploitation.`,
       158,
     ),
     canonical,
@@ -186,7 +188,7 @@ export function stackCategoryPage({ category, items, stats, byStack = {}, origin
     current: '/ai-stack',
     assetVersion,
     jsonLd: [
-      breadcrumbJsonLd(origin, [['Triage', '/'], ['AI stack', '/ai-stack'], [category.name, `/ai-stack/${category.id}`]]),
+      breadcrumbJsonLd(origin, [['Feed', '/feed'], ['AI stack', '/ai-stack'], [category.name, `/ai-stack/${category.id}`]]),
       listJsonLd(`${category.name} vulnerabilities`, items),
     ],
   });
@@ -255,7 +257,7 @@ export function exploitedPage({ items, origin, canonical, assetVersion, inStack 
 
   const body = `
   ${pageHead({
-    crumbs: [['Triage', '/'], ['Exploited']],
+    crumbs: [['Feed', '/feed'], ['Exploited']],
     title: 'Exploited in the wild',
     sub: "Every CVE in CISA's Known Exploited Vulnerabilities catalog for the current window, ordered by the federal deadline: the date an auditor will ask about.",
     actions: `${copyButton('Subscribe via API', `curl "${origin}/api/feed?exploited=1&sort=kevAdded&days=0"`, 'API query copied')}<button type="button" class="btn2" data-list-export="cvefeed-exploited">Export CSV</button>`,
@@ -288,15 +290,15 @@ export function exploitedPage({ items, origin, canonical, assetVersion, inStack 
             ${LIST_SCRIPT}`
           : '<div class="empty-box"><strong>Nothing in the current window</strong><p>CISA has not added anything recently.</p></div>'
       }
-      <p class="small faint" style="margin-top:16px">Absence from this list means exploitation has not been observed, not that a vulnerability is safe. <a href="/">Triage</a> has everything else.</p>
+      <p class="small faint" style="margin-top:16px">Absence from this list means exploitation has not been observed, not that a vulnerability is safe. <a href="/feed">Feed</a> has everything else.</p>
     </section>
     <aside class="side right">
       ${barCard('Most exploited vendors', topVendors)}
       ${barCard('Severity of what is exploited', [
-        ['Critical', sev('critical'), '/?exploit=observed&severity=critical&days=0', 'var(--crit)'],
-        ['High', sev('high'), '/?exploit=observed&severity=high&days=0', 'var(--high)'],
-        ['Medium', sev('medium'), '/?exploit=observed&severity=medium&days=0', 'var(--med)'],
-        ['Low', sev('low'), '/?exploit=observed&severity=low&days=0', 'var(--low)'],
+        ['Critical', sev('critical'), '/feed?exploit=observed&severity=critical&days=0', 'var(--crit)'],
+        ['High', sev('high'), '/feed?exploit=observed&severity=high&days=0', 'var(--high)'],
+        ['Medium', sev('medium'), '/feed?exploit=observed&severity=medium&days=0', 'var(--med)'],
+        ['Low', sev('low'), '/feed?exploit=observed&severity=low&days=0', 'var(--low)'],
       ].filter(([, n]) => n))}
       ${barCard('Exploit code also public', [
         ['Metasploit', x('weaponized'), '', 'var(--high)'],
@@ -310,13 +312,13 @@ export function exploitedPage({ items, origin, canonical, assetVersion, inStack 
   return layout({
     title: 'Actively exploited vulnerabilities | cvefeed',
     description:
-      'Vulnerabilities confirmed exploited in the wild, drawn from the CISA KEV catalog, with CVSS, EPSS and affected products merged from five public registers.',
+      'Vulnerabilities confirmed exploited in the wild, from the CISA KEV catalog, ordered by federal remediation deadline, with exploit code, CVSS and EPSS.',
     canonical,
     body,
     current: '/exploited',
     assetVersion,
     jsonLd: [
-      breadcrumbJsonLd(origin, [['Triage', '/'], ['Exploited', '/exploited']]),
+      breadcrumbJsonLd(origin, [['Feed', '/feed'], ['Exploited', '/exploited']]),
       listJsonLd('Actively exploited vulnerabilities', items),
     ],
   });
@@ -337,7 +339,7 @@ export function missingPage({ canonical, assetVersion, path }) {
       <p class="page-sub">No page at <code class="inline">${escapeHtml(path)}</code>. If you were after a vulnerability, a vendor or a package, search for it.</p>
       <div class="row" style="gap:10px;margin-top:20px;flex-wrap:wrap">
         <button type="button" class="btn" data-palette-open>Search</button>
-        <a class="btn2" href="/">Triage</a>
+        <a class="btn2" href="/feed">Back to the feed</a>
         <a class="btn2" href="/exploited">Exploited</a>
         <a class="btn2" href="/ai-stack">AI stack</a>
         <a class="btn2" href="/mcp">API &amp; MCP</a>

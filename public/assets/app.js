@@ -34,7 +34,7 @@ const EXPLOIT_SIGNALS = [
 ];
 
 const TABS = {
-  priority: { sort: 'priority', exploited: false, note: 'Ordered by exploitation, then score, then date' },
+  priority: { sort: 'priority', exploited: false, note: 'Exploited first, newest on CISA KEV first, then score, then date' },
   kev: { sort: 'kevAdded', exploited: true, note: 'Exploited in the wild, newest on CISA KEV first' },
   newest: { sort: 'newest', exploited: false, note: 'Newest first' },
   updated: { sort: 'updated', exploited: false, note: 'Most recently changed first' },
@@ -49,8 +49,6 @@ const STACK_VISIBLE = 3;
 const el = (id) => document.getElementById(id);
 
 const dom = {
-  sync: el('sync'),
-  syncText: el('sync-text'),
   copyApi: el('copy-api'),
   feed: el('feed'),
   empty: el('empty'),
@@ -74,7 +72,6 @@ const dom = {
   fExploit: el('f-exploit'),
   fSeverity: el('f-severity'),
   fStack: el('f-stack'),
-  fSource: el('f-source'),
   gStack: el('g-stack'),
   stackMore: el('stack-more'),
   exploitNote: el('exploit-note'),
@@ -269,11 +266,6 @@ function renderFilters(stats) {
     dom.stackMore.textContent = stackExpanded ? 'Fewer categories' : `${hidden} more ${hidden === 1 ? 'category' : 'categories'}`;
   }
 
-  const present = SOURCES.filter((s) => (lastPayload?.sources ?? []).some((x) => x.id === s.id) || stats?.bySource?.[s.id]);
-  dom.fSource.innerHTML = (present.length ? present : SOURCES).map((s) =>
-    checkRow({ group: 'source', value: s.id, label: s.label, count: stats?.bySource?.[s.id] ?? 0, checked: state.source.has(s.id) }),
-  ).join('');
-
   renderFilterCount();
 
   const stackExploited = stats?.stackExploited ?? 0;
@@ -281,7 +273,7 @@ function renderFilters(stats) {
   if (stackExploited) {
     dom.aiNoteText.textContent = `${stackExploited} ${stackExploited === 1 ? 'record' : 'records'} in the AI and agent stack ${stackExploited === 1 ? 'is' : 'are'} on CISA's list of exploited vulnerabilities.`;
     dom.aiNoteMore.textContent = `See ${stackExploited === 1 ? 'it' : `all ${stackExploited}`} →`;
-    dom.aiNote.href = '/?stack=any&exploit=observed';
+    dom.aiNote.href = '/feed?stack=any&exploit=observed';
   }
 }
 
@@ -444,21 +436,6 @@ function renderNotices(meta) {
   dom.notices.innerHTML = notes.map((n) => `<div class="notice" data-kind="${n.kind}">${escapeHtml(n.text)}</div>`).join('');
 }
 
-function renderSync(payload) {
-  const meta = payload?.meta ?? {};
-  const sources = payload?.sources ?? [];
-  const ok = sources.filter((s) => s.ok).length;
-  const stateName = meta.revalidating ? 'refreshing' : meta.stale ? 'stale' : ok < sources.length ? 'warn' : 'ok';
-  dom.sync.dataset.state = stateName;
-  const when = relativeTime(meta.generatedAt);
-  dom.syncText.textContent = !sources.length
-    ? `Updated ${when}`
-    : ok === sources.length
-      ? `All ${sources.length} sources synced ${when}`
-      : `${ok} of ${sources.length} sources synced ${when}`;
-  dom.sync.title = sources.map((s) => `${s.name}: ${s.ok ? `${s.count} records` : `unavailable (${sourceReason(s.error)})`}`).join('\n');
-}
-
 function renderPager(meta) {
   const from = meta.total ? (meta.page - 1) * meta.limit + 1 : 0;
   const to = Math.min((meta.page - 1) * meta.limit + (lastPayload?.items?.length ?? 0), meta.total);
@@ -480,7 +457,6 @@ function renderFeed(payload) {
   renderFilters(stats);
   renderControls();
   renderNotices(meta);
-  renderSync(payload);
 
   dom.feed.innerHTML = items.map(rowHtml).join('');
   dom.empty.hidden = items.length > 0;
@@ -546,8 +522,6 @@ async function load({ showSkeletons = false } = {}) {
     if (error.name === 'AbortError') return;
     dom.feed.innerHTML = '';
     dom.empty.hidden = true;
-    dom.sync.dataset.state = 'error';
-    dom.syncText.textContent = 'Unavailable';
     dom.pager.innerHTML = '';
     dom.notices.innerHTML = `<div class="notice" data-kind="error">${escapeHtml(error.message)}. The upstream registers may be rate-limiting; it will retry.</div>`;
   } finally {
@@ -574,7 +548,6 @@ document.querySelector('.side').addEventListener('change', (event) => {
   const { group } = box.dataset;
   if (group === 'exploit') toggle(state.exploit, box.value, box.checked);
   else if (group === 'severity') toggle(state.severity, box.value, box.checked);
-  else if (group === 'source') toggle(state.source, box.value, box.checked);
   else if (group === 'stack') {
     state.stackOnly = false;
     toggle(state.stack, box.value, box.checked);
@@ -710,11 +683,6 @@ await loadStackFacets();
 renderFilters(null);
 load({ showSkeletons: true });
 loadDeadlines();
-
-// Keep the freshness line honest, and pick up new server-side data.
-setInterval(() => {
-  if (lastPayload) renderSync(lastPayload);
-}, 30_000);
 
 setInterval(() => {
   if (document.visibilityState !== 'visible' || inFlight) return;

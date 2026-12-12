@@ -233,5 +233,69 @@ const check = (name, cond, extra = '') => {
   check('a nickname passed as an id points at research, not "not in the window"', nick.isError && /research_vulnerability/.test(nick.content[0].text));
 }
 
+/* ---------- priority: a 10.0 whose deadline passed in October outranked one due today ---------- */
+{
+  const keys = Object.keys(sortFor({}, buildFilter({})));
+  check('priority sorts exploited, then newest on KEV, then score', keys.join() === 'exploited,kevAdded,score,published', keys.join());
+
+  const { comparators } = await import('../src/aggregate.js');
+  const old10 = { id: 'old', exploited: true, kevAdded: '2026-10-29', score: 10, published: '2026-10-13' };
+  const dueToday = { id: 'today', exploited: true, kevAdded: '2026-12-09', score: 9.8, published: '2026-12-08' };
+  const unexploited = { id: 'none', exploited: false, kevAdded: null, score: 10, published: '2026-12-11' };
+  const order = [unexploited, old10, dueToday].sort(comparators.priority).map((i) => i.id).join();
+  check('the in-memory fallback orders the same way', order === 'today,old,none', order);
+}
+
+/* ---------- hubs: /package/lodash was a bare "no record for this identifier" ---------- */
+{
+  const { hubMissingPage } = await import('../src/pages/hubs.js');
+  const match = { cveId: 'CVE-2021-23337', title: 'Command injection in lodash template', score: 7.2, severity: 'high', exploited: false };
+  const page = hubMissingPage({ kind: 'package', name: 'lodash', matches: [match], total: 0, origin: 'https://x.test', canonical: 'https://x.test/package/lodash' });
+  check('a package with no hub lists the records that mention it', page.includes('CVE-2021-23337'));
+  check('and offers a version check for it', page.includes('/dependencies?pkg=lodash'));
+  check('and does not call the name an identifier', !/identifier/.test(page));
+  check('and stays out of the index', /noindex/.test(page));
+
+  const vendor = hubMissingPage({ kind: 'vendor', name: 'Acme', matches: [], total: 1, origin: 'https://x.test', canonical: 'https://x.test/vendor/acme' });
+  check('a vendor with one record says why there is no page', /Only one lists Acme/.test(vendor) && !vendor.includes('/dependencies?pkg='));
+}
+
+/* ---------- AI stack: "14 exploited" in a card above a table of 6 ---------- */
+{
+  const { stackCategoryPage } = await import('../src/pages/landing.js');
+  const { STACK_CATEGORIES } = await import('../src/stack.js');
+  const page = stackCategoryPage({
+    category: STACK_CATEGORIES[0],
+    items: [],
+    stats: { total: 37, exploited: 2, bySeverity: { critical: 5 } },
+    byStack: { [STACK_CATEGORIES[0].id]: 999 },
+    origin: 'https://x.test',
+    canonical: 'https://x.test/ai-stack/x',
+  });
+  const value = (label) => page.match(new RegExp(`${label}</div>\\s*<div class="stat-value[^"]*">([^<]+)<`))?.[1];
+  check('a category counts its own window, not the all-time tab count', value('Disclosed') === '37', value('Disclosed'));
+  check('exploited and critical cover the whole window, not only listed rows', value('Exploited in the wild') === '2' && value('Critical') === '5');
+}
+
+/* ---------- the product page at /, and the feed at /feed ---------- */
+{
+  const { homePage, HOME_FAQ } = await import('../src/pages/home.js');
+  const { NAV } = await import('../src/pages/layout.js');
+  const row = { cveId: 'CVE-2026-142748', vendor: 'Microsoft', product: '.NET Framework', title: 'Code injection', score: 9.8, severity: 'critical', exploited: true, kev: { dueDate: '2026-12-12' } };
+  const needs = { cveId: 'CVE-2026-139934', vendor: 'Microsoft', product: 'Azure API Management', score: 9.8, severity: 'critical', exploited: true };
+  const page = homePage({ week: { exploited: 8 }, all: { total: 42920 }, top: [row], exploitedTotal: 176, needsPoc: [needs], needsPocTotal: 29, generatedAt: '2026-12-12T06:00:00Z', origin: 'https://x.test', canonical: 'https://x.test/', assetVersion: 'v1' });
+  const { TOOLS } = await import('../src/pages/agents.js');
+  check('the MCP section gives the working endpoint and every real tool', page.includes('https://x.test/mcp') && page.includes('claude mcp add --transport http cvefeed') && TOOLS.every(([name]) => page.includes(`<code>${name}</code>`)));
+  check('researchers are sent straight to the submit form of an exploited CVE with no public code', page.includes('href="/cve/CVE-2026-139934#poc-submit"') && page.includes('29 of the 176'));
+  check('the home page sends people to the feed', page.includes('href="/feed"'));
+  check('its numbers are the ones it was given', page.includes('42,920') && page.includes('All 176 exploited'));
+  check('it shows the live top of the feed, linked to each record', page.includes('href="/cve/CVE-2026-142748"') && page.includes('06:00 UTC'));
+  check('every screenshot has alt text', [...page.matchAll(/<img\b[^>]*>/g)].every((m) => /\balt="[^"]+"/.test(m[0])));
+  check('it carries a share image and FAQ data', page.includes('https://x.test/og.png') && page.includes('"FAQPage"') && HOME_FAQ.length > 3);
+  check('the feed tab points at /feed', NAV[0][0] === '/feed');
+  const empty = homePage({ origin: 'https://x.test', canonical: 'https://x.test/' });
+  check('with no live data it still renders, without an empty table or zero counts', !empty.includes('hm-live"') && !/\b0 (of|vulnerabilities)/.test(empty) && empty.includes('<h1') && empty.includes('/exploited'));
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

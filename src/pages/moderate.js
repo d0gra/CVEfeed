@@ -10,7 +10,7 @@ import { escapeHtml, layout } from './layout.js';
 
 export function moderatePage({ canonical, assetVersion, enabled }) {
   const body = `<article class="doc">
-    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Moderate</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Moderate</span></nav>
     <h1>Review submissions</h1>
 
     ${

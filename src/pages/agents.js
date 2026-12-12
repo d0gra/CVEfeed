@@ -35,7 +35,7 @@ import config from '../config.js';
 
 const SERVER_NAME = 'cvefeed';
 
-const TOOLS = [
+export const TOOLS = [
   ['check_dependencies', 'Paste a lockfile; get the vulnerable packages at their exact versions, ordered by whether exploit code exists.'],
   ['search_cves', 'Filter by severity, CVSS, EPSS, exploitation, exploit maturity, AI-stack component, recency or text.'],
   ['get_cve', 'One advisory in full, with exploit links and community PoCs. Unseen CVEs are fetched live.'],
@@ -45,6 +45,9 @@ const TOOLS = [
   ['research_vulnerability', 'Looks up a nickname or anything too new for the registers on the web, so the model can find the CVE IDs.'],
   ['account', 'Who you are signed in as, and what is left of your hourly allowance.'],
 ];
+
+/** The address an agent is pointed at: the gateway once there is one. */
+export const mcpEndpoint = (origin) => config.mcpGatewayUrl || `${origin}/mcp`;
 
 const base64Json = (value) => encodeURIComponent(Buffer.from(JSON.stringify(value)).toString('base64'));
 
@@ -149,7 +152,7 @@ function installSection(endpoint) {
 export function agentsPage({ origin, canonical, assetVersion, stats }) {
   // The endpoint is the gateway once there is one. This page is the thing an
   // agent is pointed at, so it must name the address that actually works.
-  const endpoint = config.mcpGatewayUrl || `${origin}/mcp`;
+  const endpoint = mcpEndpoint(origin);
   // Sign-in exists only where there is a gateway and a Supabase project to
   // sign in to. A self-hosted copy has neither, and shows the buttons plainly.
   const gated = Boolean(config.mcpGatewayUrl && config.supabaseUrl);
@@ -208,7 +211,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     </section>`;
 
   const body = `<article class="doc agents-page">
-    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>For agents</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>For agents</span></nav>
 
     <h1>Connect your agent</h1>
     <p class="lede">Live vulnerability and exploit intelligence for any MCP client: what landed
@@ -390,15 +393,15 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
   return layout({
     title: 'Connect your agent | cvefeed',
     description:
-      'Add cvefeed to VS Code, Cursor, Claude, Codex, OpenClaw, Hermes and more: live ' +
-      'vulnerability and exploit intelligence over MCP, plus a dependency check by exact version. ' +
+      'Add cvefeed to VS Code, Cursor, Claude or Codex: live vulnerability and exploit ' +
+      'intelligence over MCP, and a dependency check. ' +
       (gated ? 'Free; sign in with GitHub.' : 'No account, no API key.'),
     canonical,
     body,
     current: '/mcp',
     assetVersion,
     jsonLd: [
-      breadcrumbJsonLd(origin, [['Triage', '/'], ['For agents', '/mcp']]),
+      breadcrumbJsonLd(origin, [['Feed', '/feed'], ['For agents', '/mcp']]),
       {
         '@context': 'https://schema.org',
         '@type': 'SoftwareApplication',
@@ -407,7 +410,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         operatingSystem: 'Any',
         url: canonical,
         description:
-          'Model Context Protocol server exposing merged CVE data from NVD, CISA KEV, GitHub Advisories, EUVD and CISA advisories, enriched with exploit availability and a version-aware dependency check, with an AI and agent stack filter.',
+          'Model Context Protocol server exposing CVE data ranked by exploitation, enriched with exploit availability and a version-aware dependency check, with an AI and agent stack filter.',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       },
     ],

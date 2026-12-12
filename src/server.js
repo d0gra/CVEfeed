@@ -48,7 +48,10 @@ function buildIndexHtml() {
     .replaceAll('__ASSET_VERSION__', version)
     // Relative canonicals are legal; absolute ones are what crawlers and link
     // previews agree on, so SITE_URL is stamped in when it is configured.
-    .replaceAll('__SITE_URL__', config.siteUrl);
+    // Without SITE_URL the placeholder stays, and sendIndex fills it from the
+    // request: a relative canonical is legal, but crawlers and link previews
+    // only agree on absolute ones.
+    .replaceAll('__SITE_URL__', config.siteUrl || '__SITE_URL__');
 }
 
 export function createApp() {
@@ -84,21 +87,31 @@ export function createApp() {
 
   // Built once at boot; a deploy restarts the process and re-stamps it.
   let indexHtml = buildIndexHtml();
-  const sendIndex = (_req, res) => {
+  const sendIndex = (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
-    res.send(indexHtml);
+    res.send(indexHtml.includes('__SITE_URL__') ? indexHtml.replaceAll('__SITE_URL__', `${req.protocol}://${req.get('host')}`) : indexHtml);
   };
 
   if (process.env.NODE_ENV !== 'production') {
     // Pick up edits without a restart while developing.
     app.use((req, _res, next) => {
-      if (req.path === '/' || req.path === '/index.html') indexHtml = buildIndexHtml();
+      if (req.path === '/feed' || req.path === '/index.html') indexHtml = buildIndexHtml();
       next();
     });
   }
 
-  app.get('/', sendIndex);
+  // The feed lives at /feed; / is the product page (routes/pages.js). Links
+  // made before the move all carried their filters in the query string
+  // (/?q=log4j, /?exploit=observed, the site search template), so / with a
+  // query is still the feed, permanently moved.
+  app.get('/feed', sendIndex);
+  app.get('/index.html', (_req, res) => res.redirect(301, '/feed'));
+  app.get('/', (req, res, next) => {
+    const qs = req.originalUrl.indexOf('?');
+    if (qs === -1 || qs === req.originalUrl.length - 1) return next();
+    res.redirect(301, `/feed${req.originalUrl.slice(qs)}`);
+  });
 
   app.get('/healthz', async (_req, res) => {
     const external = readOnly();

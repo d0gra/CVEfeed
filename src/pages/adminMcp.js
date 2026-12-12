@@ -24,7 +24,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
   const configured = Boolean(supabaseUrl && publishableKey);
 
   const body = `<article class="doc wide">
-    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Gateway</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Gateway</span></nav>
     <h1>MCP gateway</h1>
 
     ${

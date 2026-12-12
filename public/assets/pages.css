@@ -173,16 +173,36 @@ a.cat-card:hover { border-color: var(--line-3); background: var(--raised); }
 .poc-code { max-height: 420px; overflow: auto; }
 .poc-code code { white-space: pre-wrap; word-break: break-word; }
 
-/* --- the ambient "agent reviewing" indicator --- */
-.agent-scan { display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-faint); font-family: var(--mono); }
-.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: agent-pulse 1.4s ease-in-out infinite; }
-.agent-text { opacity: 0.85; transition: opacity 0.3s; }
-@keyframes agent-pulse { 0%,100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.1); } }
-@media (prefers-reduced-motion: reduce) { .agent-dot { animation: none; } }
-
 /* --- submit form --- */
-.poc-submit { margin-top: 26px; border-top: 1px solid var(--hair); padding-top: 18px; }
-.poc-submit > summary { cursor: pointer; font-size: 14px; color: var(--accent-ink); font-weight: 500; }
+/* The way in: a card with a reason and a button, not a disclosure triangle. */
+.poc-submit {
+  margin-top: 16px; border: 1px solid rgba(124, 156, 255, .35); border-radius: 12px;
+  background: linear-gradient(0deg, rgba(124, 156, 255, .06), rgba(124, 156, 255, .06)), var(--surface);
+  scroll-margin-top: 120px;
+}
+.poc-submit > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 14px; padding: 16px 18px;
+}
+.poc-submit > summary::-webkit-details-marker { display: none; }
+.poc-submit-icon {
+  flex: none; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center;
+  color: var(--accent); background: rgba(124, 156, 255, .12);
+}
+.poc-submit-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.poc-submit-copy strong { font-weight: 600; font-size: 14px; color: var(--text); }
+.poc-submit-copy span { font-size: 13px; color: var(--muted); }
+.poc-submit[open] .poc-submit-cta { display: none; }
+.poc-submit[open] > summary { border-bottom: 1px solid var(--line); }
+.poc-submit > :not(summary) { margin-left: 18px; margin-right: 18px; }
+.poc-submit .poc-form { padding-bottom: 18px; }
+/* The smaller entry points elsewhere on the CVE page. */
+.poc-cta { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap;
+  margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line-3); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.poc-cta strong { color: var(--text); font-weight: 500; }
+@media (max-width: 640px) {
+  .poc-submit > summary { flex-wrap: wrap; }
+  .poc-submit-cta { width: 100%; }
+}
 .poc-legal { font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; margin: 14px 0 18px; }
 .poc-form { display: grid; gap: 16px; max-width: 640px; }
 .field { display: grid; gap: 6px; }
@@ -639,3 +659,115 @@ button.quiet { background: none; border: 0; color: var(--link); cursor: pointer;
 .toc a:last-child { border-bottom: 0; }
 .toc a:hover { color: var(--text); }
 .terms-toc { position: sticky; top: 76px; }
+
+/* ---------- home: the product page at / ----------
+   Plain on purpose: type, the app's own components and hairlines. */
+
+.hm { max-width: 1180px; margin: 0 auto; }
+.hm-title { font-size: clamp(32px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -.026em; font-weight: 600; color: var(--text); text-wrap: balance; }
+.hm-h2 { font-size: 24px; line-height: 1.2; letter-spacing: -.015em; font-weight: 600; color: var(--text); }
+.hm-lede { font-size: 17px; line-height: 1.6; color: var(--muted); margin-top: 20px; max-width: 52ch; }
+.hm-body { font-size: 15px; line-height: 1.65; color: var(--muted); margin-top: 12px; max-width: 60ch; }
+.hm-body code { font: 13px var(--mono); color: var(--text-2); }
+.hm-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 28px; }
+.hm-btn { height: 40px; padding: 0 16px; font-size: 14px; }
+.hm-text-link { font-size: 14px; margin-left: 8px; }
+
+/* Hero: what it is on the left, the product working on the right. */
+.hm-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; padding: 40px 0 8px; }
+.hm-live { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.hm-live-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.hm-live-head h2 { font-size: 13px; font-weight: 500; color: var(--text); }
+.hm-live-head h2 .faint { font-weight: 400; margin-left: 4px; }
+.hm-live-head a { font-size: 13px; white-space: nowrap; }
+.hm-live .tablewrap { border: 0; border-radius: 0; }
+.hm-live-table .vdesc { display: none; }
+
+/* Sections sit on hairlines, the way the app separates its own. */
+.hm-screens, .hm-agent, .hm-research, .hm-faq { margin-top: 88px; padding-top: 40px; border-top: 1px solid var(--line); }
+.hm-section-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+.hm-tabs { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line-3); border-radius: 8px; background: var(--surface); overflow-x: auto; scrollbar-width: none; }
+.hm-tabs::-webkit-scrollbar { display: none; }
+.hm-tabs button {
+  height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: none; cursor: pointer; white-space: nowrap;
+  font: 500 13px var(--sans); color: var(--muted);
+}
+.hm-tabs button:hover { color: var(--text); }
+.hm-tabs button[aria-selected="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-3); }
+.hm-panel-text { font-size: 15px; line-height: 1.6; color: var(--muted); margin: 20px 0 18px; max-width: 72ch; }
+.hm-shot { display: block; width: 100%; height: auto; border: 1px solid var(--line-3); border-radius: 10px; }
+
+/* The two things only cvefeed does get the room a headline feature gets. */
+.hm-intro { max-width: 720px; }
+.hm-intro .hm-body { font-size: 16px; margin-top: 14px; }
+.hm-hero-note { margin-top: 22px; font-size: 14px; color: var(--muted); }
+
+.hm-agent-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: stretch; margin-top: 32px; }
+.hm-connect { display: flex; flex-direction: column; gap: 16px; }
+.hm-field-lbl { display: block; font-size: 12px; font-weight: 500; color: var(--faint); margin-bottom: 6px; }
+.hm-field-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-3); border-radius: 8px; background: var(--surface); }
+.hm-field-row code { flex: 1; min-width: 0; font: 12.5px var(--mono); color: var(--text); white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.hm-field-row code::-webkit-scrollbar { display: none; }
+.hm-field-row .btn2 { flex: none; height: 28px; padding: 0 10px; font-size: 12px; }
+.hm-note { font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.hm-connect .hm-actions { margin-top: 0; }
+.hm-agent-grid .hm-transcript { height: 100%; }
+
+.hm-tools { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.hm-tools li { padding: 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.hm-tools li:nth-child(4n) { border-right: 0; }
+.hm-tools li:nth-last-child(-n + 4) { border-bottom: 0; }
+.hm-tools code { display: block; font: 500 12.5px var(--mono); color: var(--link); }
+.hm-tools span { display: block; margin-top: 6px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+
+.hm-research-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 32px; align-items: start; margin-top: 32px; }
+.hm-submit { font-size: 13px; font-weight: 500; }
+.hm-needs-table td:has(.hm-submit) { vertical-align: middle; }
+.hm-live-empty { padding: 20px; }
+.hm-live-empty .hm-body { margin: 0; }
+.hm-live-empty .hm-actions { margin-top: 14px; }
+.hm-terms { margin: 0; display: flex; flex-direction: column; }
+.hm-terms > div { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.hm-terms > div:first-child { padding-top: 0; }
+.hm-terms > div:last-child { border-bottom: 0; }
+.hm-terms dt { font-size: 14px; font-weight: 500; color: var(--text); }
+.hm-terms dd { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.hm-terms code { font: 12.5px var(--mono); color: var(--text-2); }
+.hm-aside { margin-top: 28px; font-size: 14px; color: var(--muted); }
+.hm-transcript {
+  margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  font: 13px/1.8 var(--mono); color: var(--text-2); overflow-x: auto; white-space: pre;
+}
+.t-dim { color: var(--faint); } .t-acc { color: var(--link); } .t-ok { color: var(--low); }
+.t-crit { color: var(--crit-text); } .t-high { color: var(--high); }
+
+.hm-faq dl { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 56px; margin: 28px 0 0; }
+.hm-faq dt { font-size: 15px; font-weight: 500; color: var(--text); }
+.hm-faq dd { margin: 8px 0 0; font-size: 14.5px; line-height: 1.65; color: var(--muted); }
+
+@media (max-width: 960px) {
+  .hm-hero, .hm-agent-grid, .hm-research-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .hm-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-tools li:nth-child(n) { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .hm-tools li:nth-child(2n) { border-right: 0; }
+  .hm-tools li:nth-last-child(-n + 2) { border-bottom: 0; }
+  .hm-faq dl { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .hm-hero { padding-top: 12px; }
+  .hm-screens, .hm-agent, .hm-research, .hm-faq { margin-top: 56px; padding-top: 28px; }
+  .hm-tabs { max-width: 100%; }
+  .hm-tools { grid-template-columns: 1fr; }
+  .hm-tools li:nth-child(n) { border-right: 0; border-bottom: 1px solid var(--line); }
+  .hm-tools li:last-child { border-bottom: 0; }
+  .hm-transcript { font-size: 11.5px; padding: 16px; }
+  .hm-btn { flex: 1; justify-content: center; }
+  /* The live list stays a list on a phone: one line per vulnerability, the
+     deadline on the right, no labelled cards. */
+  .hm-live-table tr { grid-template-columns: minmax(0, 1fr) auto !important; gap: 4px 12px !important; padding: 12px 14px 12px 58px !important; }
+  .hm-live-table td:has(.vid) { grid-column: 1 !important; }
+  .hm-live-table td:nth-child(3) { display: none !important; }
+  .hm-live-table td:last-child { grid-column: 2; grid-row: 1; align-self: start; }
+  .hm-live-table td::before { content: none !important; }
+  .hm-live-head { flex-wrap: wrap; }
+}

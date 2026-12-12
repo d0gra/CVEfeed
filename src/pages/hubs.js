@@ -31,7 +31,7 @@ const KINDS = {
     // What the page claims to be about, in the words people search with.
     heading: (name) => `${name} vulnerabilities`,
     lede: (name) =>
-      `Every vulnerability this feed holds for ${name}, merged from five public registers and ordered by what warrants attention first — exploited in the wild, then CVSS, then recency.`,
+      `Every vulnerability this feed holds for ${name}, ordered by what warrants attention first — exploited in the wild, newest on CISA KEV first, then CVSS, then recency.`,
   },
   product: {
     path: 'product',
@@ -104,7 +104,7 @@ export function hubPage({ kind, name, items, total, origin, canonical, assetVers
   const apiQuery = `curl "${origin}/api/feed?q=${encodeURIComponent(name)}&days=0"`;
 
   const body = `
-  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Triage</a><span>/</span><a href="/${spec.path}">Directory</a><span>/</span><span>${escapeHtml(name)}</span></nav>
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/feed">Feed</a><span>/</span><a href="/${spec.path}">${spec.label}s</a><span>/</span><span>${escapeHtml(name)}</span></nav>
   <div class="row" style="gap:16px;align-items:flex-start">
     <span class="hub-mark" aria-hidden="true">${escapeHtml(initial)}</span>
     <div class="grow">${pageHead({
@@ -151,7 +151,7 @@ export function hubPage({ kind, name, items, total, origin, canonical, assetVers
       }
       ${
         total > items.length
-          ? `<p class="small faint" style="margin-top:12px">These are the ${fmt(items.length)} that warrant attention first, of ${fmt(total)}. <a href="/?q=${slugFor(name)}&amp;days=0">Search triage for ${escapeHtml(name)}</a> for the rest.</p>`
+          ? `<p class="small faint" style="margin-top:12px">These are the ${fmt(items.length)} that warrant attention first, of ${fmt(total)}. <a href="/feed?q=${slugFor(name)}&amp;days=0">Search the feed for ${escapeHtml(name)}</a> for the rest.</p>`
           : ''
       }
       <div class="caveat info" style="margin-top:20px">This feed accumulates forward from the day it started storing records, and a name search that finds nothing here is also looked up at the registers directly. It is a reading view, not a substitute for the vendor's own advisory, and absence from this page is not a statement that ${escapeHtml(name)} is free of vulnerabilities.</div>
@@ -182,7 +182,7 @@ export function hubPage({ kind, name, items, total, origin, canonical, assetVers
       `${total} known ${name} ${total === 1 ? 'vulnerability' : 'vulnerabilities'}` +
         `${exploited ? `, ${exploited} actively exploited` : ''}` +
         `${withCode ? `, ${withCode} with public exploit code` : ''}. ` +
-        'Merged from NVD, CISA KEV, GitHub Advisories, EUVD and CISA advisories, with exploit availability on every record.',
+        'Ranked by exploitation, with exploit availability, CVSS and EPSS on every record.',
       158,
     ),
     canonical,
@@ -191,8 +191,8 @@ export function hubPage({ kind, name, items, total, origin, canonical, assetVers
     assetVersion,
     jsonLd: [
       breadcrumbJsonLd(origin, [
-        ['Triage', '/'],
-        [spec.label, `/${spec.path}`],
+        ['Feed', '/feed'],
+        [`${spec.label}s`, `/${spec.path}`],
         [name, hubPath(kind, name)],
       ]),
       {
@@ -208,6 +208,83 @@ export function hubPage({ kind, name, items, total, origin, canonical, assetVers
         })),
       },
     ],
+  });
+}
+
+/**
+ * A name with no hub of its own.
+ *
+ * Hubs need two records that carry the name as a structured field, and most
+ * records only have one source's fields: lodash has twenty NVD records and no
+ * package coordinates on any of them. A bare "no record for this identifier"
+ * was wrong for a name and left the visitor nowhere, so this lists what does
+ * mention it and, for a package, points at the check that can actually
+ * answer. Served as a 404 and noindex: there is still no page here to rank.
+ */
+export function hubMissingPage({ kind, name, matches = [], total = 0, origin, canonical, assetVersion }) {
+  const spec = KINDS[kind];
+  const what = spec.label.toLowerCase();
+  const n = matches.length;
+  const pkgQuery = new URLSearchParams({ pkg: name }).toString();
+  const searchHref = `/feed?${new URLSearchParams({ q: name, days: '0' })}`;
+
+  const why =
+    total === 1
+      ? `A ${what} gets a page once two or more records list it as the ${what}. Only one lists ${escapeHtml(name)}.`
+      : `A ${what} gets a page once two or more records list it as the ${what}. None list ${escapeHtml(name)} that way.`;
+  const lede = n
+    ? `${why} ${n === 1 ? 'One record mentions' : `${fmt(n)} records mention`} it, below.`
+    : `${why} Nothing in the feed mentions it either.`;
+
+  const rows = matches
+    .map(
+      (item, i) => `<tr ${rowData(item, { order: i })}>
+        <td>${scoreCell(item)}</td>
+        <td>${vulnCell(item)}</td>
+        <td>${evidencePill(item)}</td>
+        <td>${exploitPills(item, { inWild: false })}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const versionCard =
+    kind === 'package'
+      ? `<div class="card card-pad"><div class="lbl">Check a version</div>
+          <p class="small muted" style="margin:8px 0 12px">The dependency check asks OSV.dev for every advisory against ${escapeHtml(name)}, not only the ones in this feed, and orders them by exploit code.</p>
+          <a class="btn" href="/dependencies?${pkgQuery}">Check ${escapeHtml(name)} by version</a></div>`
+      : '';
+
+  const body = `
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/feed">Feed</a><span>/</span><a href="/${spec.path}">${spec.label}s</a><span>/</span><span>${escapeHtml(name)}</span></nav>
+  ${pageHead({
+    title: n ? `${escapeHtml(name)} has records, but no ${what} page` : `No ${what} page for ${escapeHtml(name)}`,
+    sub: lede,
+  })}
+  <div class="split" style="margin-top:24px">
+    <section>
+      ${
+        n
+          ? `<div class="sec-head"><h2 class="sec-title">Records that mention ${escapeHtml(name)}</h2><a class="small" href="${searchHref}">Search all →</a></div>
+             <div class="tablewrap scroll"><table class="t" data-list data-sort="priority" data-step="30"><thead><tr><th>Score</th><th>Vulnerability</th><th>Evidence</th><th>Exploit code</th></tr></thead><tbody>${rows}</tbody></table></div>`
+          : `<div class="empty-box"><strong>Nothing mentions ${escapeHtml(name)}</strong><p>Check the spelling, or search the feed for part of the name.</p></div>`
+      }
+      <div class="row" style="gap:10px;margin-top:20px;flex-wrap:wrap">
+        <a class="btn2" href="${searchHref}">Search the feed</a>
+        <a class="btn2" href="/${spec.path}">All ${escapeHtml(spec.plural)}</a>
+      </div>
+    </section>
+    ${versionCard ? `<aside class="side right">${versionCard}</aside>` : ''}
+  </div>
+  ${n ? LIST_SCRIPT : ''}`;
+
+  return layout({
+    title: `${name}: no ${what} page | cvefeed`,
+    description: `${name} has no ${what} page on cvefeed. Records that mention it, and how to check it.`,
+    canonical,
+    body,
+    noindex: true,
+    current: '/vendor',
+    assetVersion,
   });
 }
 
@@ -228,8 +305,8 @@ export function hubIndexPage({ kind, names, origin, canonical, assetVersion }) {
 
   const body = `
   ${pageHead({
-    crumbs: [['Triage', '/'], ['Directory']],
-    title: 'Directory',
+    crumbs: [['Feed', '/feed'], [`${spec.label}s`]],
+    title: 'Vendors, products and packages',
     sub: 'Every vendor, product and package the feed holds more than one record for. Names on a single record do not get a page of their own: there would be nothing on it worth reading.',
   })}
   <section style="margin-top:24px">
@@ -257,12 +334,12 @@ export function hubIndexPage({ kind, names, origin, canonical, assetVersion }) {
 
   return layout({
     title: `Vulnerabilities by ${spec.label.toLowerCase()} | cvefeed`,
-    description: `Browse known vulnerabilities by ${spec.label.toLowerCase()} — ${names.length} tracked, each with exploit availability, CVSS and EPSS merged from five public registers.`,
+    description: `Browse known vulnerabilities by ${spec.label.toLowerCase()} — ${names.length} tracked, each with exploit availability, CVSS and EPSS, ranked by what attackers are using.`,
     canonical,
     body,
     current: '/vendor',
     assetVersion,
-    jsonLd: [breadcrumbJsonLd(origin, [['Triage', '/'], [`${spec.label}s`, `/${spec.path}`]])],
+    jsonLd: [breadcrumbJsonLd(origin, [['Feed', '/feed'], [`${spec.label}s`, `/${spec.path}`]])],
   });
 }
 

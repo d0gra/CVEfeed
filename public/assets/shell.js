@@ -90,12 +90,13 @@
   /* ---------- ⌘K ---------- */
 
   var GOTO = [
-    { href: '/', title: 'Triage', note: 'What to patch first', keys: 'G T' },
+    { href: '/feed', title: 'Feed', note: 'What to patch first', keys: 'G F' },
     { href: '/exploited', title: 'Exploited in the wild', note: 'CISA KEV, by federal deadline', keys: 'G E' },
     { href: '/ai-stack', title: 'AI stack', note: 'Inference, agents, MCP, vector stores, MLOps', keys: 'G A' },
-    { href: '/dependencies', title: 'Dependency check', note: 'Paste a lockfile and get a worklist', keys: 'G D' },
-    { href: '/vendor', title: 'Directory', note: 'Vendors, products and packages', keys: 'G V' },
+    { href: '/vendor', title: 'Vendors', note: 'Vendors, products and packages', keys: 'G V' },
+    { href: '/dependencies', title: 'Dependencies', note: 'Paste a lockfile and get a worklist', keys: 'G D' },
     { href: '/mcp', title: 'API & MCP', note: 'Connect your agent', keys: 'G M' },
+    { href: '/earn', title: 'Get paid for research', note: 'Which programs pay for what you find', keys: 'G R' },
   ];
 
   var palette = null;
@@ -229,7 +230,7 @@
       suggestions.slice(0, 5).forEach(function (s) {
         var label = s.label || s.value;
         var base = HUB[s.kind];
-        var href = base ? base + encodeURIComponent(String(s.value).trim().toLowerCase()) : '/?q=' + encodeURIComponent(s.value);
+        var href = base ? base + encodeURIComponent(String(s.value).trim().toLowerCase()) : '/feed?q=' + encodeURIComponent(s.value);
         var glyph = s.ecosystem ? esc(String(s.ecosystem).slice(0, 4)) : esc((KIND[s.kind] || 'Name').charAt(0));
         items.push({ href: href });
         html += option(items.length - 1, '<span class="palette-glyph" style="color:var(--text)">' + glyph + '</span>',
@@ -252,9 +253,9 @@
     }
 
     if (t.length >= 2) {
-      items.push({ href: '/?q=' + encodeURIComponent(t) });
+      items.push({ href: '/feed?q=' + encodeURIComponent(t) });
       html += '<div class="lbl palette-group">Search</div>' + option(items.length - 1,
-        '<span class="palette-glyph">→</span>', 'Every record that mentions “' + esc(t) + '”', 'Ranked on the triage page', '');
+        '<span class="palette-glyph">→</span>', 'Every record that mentions “' + esc(t) + '”', 'Ranked in the feed', '');
     }
 
     var gotos = GOTO.filter(function (g) {
@@ -312,7 +313,7 @@
   /* ---------- keyboard ---------- */
 
   var chord = null;
-  var CHORDS = { t: '/', e: '/exploited', a: '/ai-stack', d: '/dependencies', v: '/vendor', m: '/mcp', r: '/earn' };
+  var CHORDS = { f: '/feed', t: '/feed', h: '/', e: '/exploited', a: '/ai-stack', d: '/dependencies', v: '/vendor', m: '/mcp', r: '/earn' };
 
   function typing(target) {
     return target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));

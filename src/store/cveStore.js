@@ -97,8 +97,8 @@ async function collection() {
     // Sorts and the recency filter.
     ensureIndex(col, { published: -1 }),
     ensureIndex(col, { modified: -1 }),
-    // The default view: exploited first, then score, then recency.
-    ensureIndex(col, { exploited: -1, score: -1, published: -1 }),
+    // The default view: exploited, newest on KEV, then score, then recency.
+    ensureIndex(col, { exploited: -1, kevAdded: -1, score: -1, published: -1 }),
     ensureIndex(col, { score: -1 }),
     ensureIndex(col, { epss: -1 }),
     ensureIndex(col, { kevAdded: -1 }, { sparse: true }),
@@ -506,7 +506,10 @@ export function isoDate(value) {
 }
 
 const SORTS = {
-  priority: { exploited: -1, score: -1, published: -1 },
+  // Exploited first, and among those the newest on CISA KEV, whose federal
+  // deadline is nearest. Score alone put a 10.0 whose deadline passed in
+  // October above a 9.8 due today. aggregate.js orders the same way.
+  priority: { exploited: -1, kevAdded: -1, score: -1, published: -1 },
   kevAdded: { kevAdded: -1, score: -1 },
   newest: { published: -1 },
   updated: { modified: -1 },

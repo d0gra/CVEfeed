@@ -17,7 +17,7 @@ export function termsPage({ origin, canonical, assetVersion }) {
     .join('');
 
   const body = `<div class="split" style="margin-top:0"><article class="doc main-col">
-    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Terms</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Terms</span></nav>
     <h1>Submission &amp; use terms</h1>
     <p class="lede">These terms cover community proofs of concept — submitting them, and using the ones
     shown here. Plain-language summary first; it is not legal advice.</p>
@@ -85,7 +85,7 @@ export function termsPage({ origin, canonical, assetVersion }) {
     body,
     current: '',
     assetVersion,
-    jsonLd: [breadcrumbJsonLd(origin, [['Triage', '/'], ['Terms', '/terms']])],
+    jsonLd: [breadcrumbJsonLd(origin, [['Feed', '/feed'], ['Terms', '/terms']])],
   });
 }
 

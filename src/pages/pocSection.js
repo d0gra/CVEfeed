@@ -3,12 +3,14 @@
  *
  * Three parts: the approved submissions (with a clear unverified / legal
  * disclaimer), the submit form (text only, CAPTCHA-gated, every legal
- * acknowledgement required), and an ambient "reviewing submissions" indicator.
+ * acknowledgement required), opened from a card that says what it is for.
  *
  * All displayed text is escaped: these are anonymous, attacker-adjacent
  * strings, and the body is rendered inside <pre> as data, never as markup.
  */
 import { escapeHtml } from './layout.js';
+
+const ICON_UPLOAD = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 import { ACKNOWLEDGEMENTS, LICENSES } from '../lib/validatePoc.js';
 
 const fmtDate = (value) => {
@@ -23,8 +25,7 @@ const DISCLAIMER =
 
 function approvedList(pocs) {
   if (!pocs.length) {
-    return `<p class="aside">No community proof of concept yet. If you have one for a published
-      vulnerability and the right to share it, add it below — it will appear here once reviewed.</p>`;
+    return `<p class="small faint">None shared yet for this vulnerability.</p>`;
   }
 
   return `<p class="poc-disclaimer">${escapeHtml(DISCLAIMER)}</p>
@@ -85,8 +86,13 @@ function submitForm(id, captcha) {
     .map(([k, label]) => `<option value="${escapeHtml(k)}"${k === 'cc-by' ? ' selected' : ''}>${escapeHtml(label)}</option>`)
     .join('');
 
-  return `<details class="poc-submit">
-    <summary>Submit a proof of concept</summary>
+  return `<details class="poc-submit" id="poc-submit">
+    <summary>
+      <span class="poc-submit-icon" aria-hidden="true">${ICON_UPLOAD}</span>
+      <span class="poc-submit-copy"><strong>Have a working proof of concept?</strong>
+        <span>Share it with the defenders triaging ${escapeHtml(id)}. Reviewed before it appears, credited to you if you like.</span></span>
+      <span class="poc-btn primary poc-submit-cta">Submit a PoC</span>
+    </summary>
 
     <p class="poc-legal">
       Only for <strong>publicly disclosed</strong> vulnerabilities, and only material from testing you were
@@ -159,32 +165,24 @@ function submitForm(id, captcha) {
   </details>`;
 }
 
-/** The ambient "an agent is triaging the queue" indicator. Decorative. */
-function agentScanner() {
-  return `<div class="agent-scan" aria-hidden="true">
-    <span class="agent-dot"></span>
-    <span class="agent-text" id="agent-scan-text">Reviewing new submissions…</span>
-  </div>`;
-}
-
 const inlineScript = (id) => `<script>
 (function () {
-  // --- ambient queue-review indicator (decorative) ---
-  var el = document.getElementById('agent-scan-text');
-  if (el) {
-    var rid = function () { return 'CVE-' + (2024 + Math.floor(Math.random()*3)) + '-' + (10000 + Math.floor(Math.random()*89999)); };
-    var lines = function () {
-      return [
-        'Reviewing new submissions…',
-        'Triaging ' + rid() + '…',
-        'Checking ' + rid() + ' against disclosure rules…',
-        'Scanning for newly submitted proofs of concept…',
-        'Queue reviewed · ' + rid() + ' pending approval',
-      ];
-    };
-    var set = lines(), i = 0;
-    setInterval(function () { i = (i + 1) % set.length; if (i === 0) set = lines(); el.textContent = set[i]; }, 2600);
+  // --- open the form from any "Submit a PoC" link on the page ---
+  var box = document.getElementById('poc-submit');
+  function openForm(focus) {
+    if (!box) return;
+    box.open = true;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (focus) setTimeout(function () { var t = document.getElementById('poc-title'); if (t) t.focus({ preventScroll: true }); }, 350);
   }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('a[href="#poc-submit"]');
+    if (!a) return;
+    e.preventDefault();
+    history.replaceState(null, '', '#poc-submit');
+    openForm(true);
+  });
+  if (location.hash === '#poc-submit') openForm(false);
 
   // --- submit form ---
   var form = document.getElementById('poc-form');
@@ -222,10 +220,10 @@ export function pocSection({ id, pocs = [], captcha }) {
     ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>'
     : '';
 
-  return `<section class="block poc-section">
+  return `<section class="poc-section">
     <div class="poc-section-head">
-      <h2>Community proofs of concept ${pocs.length ? `<span class="poc-count">${pocs.length}</span>` : ''}</h2>
-      ${agentScanner()}
+      <h2 class="sec-title">Community proofs of concept ${pocs.length ? `<span class="poc-count">${pocs.length}</span>` : ''}</h2>
+      <span class="sec-note">Reviewed by a person before publishing</span>
     </div>
     ${approvedList(pocs)}
     ${submitForm(id, captcha)}

@@ -13,12 +13,12 @@ import { isBot } from '../lib/bots.js';
 import { isCveId } from '../lookup.js';
 import { STACK_CATEGORIES } from '../stack.js';
 import { hubNames, listIdsForSitemap, recordsForName } from '../store/cveStore.js';
-import { approvedPocsForCve } from '../store/pocStore.js';
+import { approvedCountsForCves, approvedPocsForCve } from '../store/pocStore.js';
 import { issueChallenge, turnstileSiteKey, usingTurnstile } from '../lib/captcha.js';
 import { originFor } from '../pages/layout.js';
 import { signinPage } from '../pages/signin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, depsPage, earnPage, exploitedPage, hubIndexPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, termsPage } from '../pages/index.js';
+import { agentsPage, depsPage, earnPage, exploitedPage, homePage, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, termsPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -80,10 +80,22 @@ for (const [kind, path] of Object.entries(HUB_PATHS)) {
     try {
       const name = decodeURIComponent(raw);
       const found = await recordsForName(kind, name);
-      // A name on one record has nothing to aggregate, so it gets no page
-      // rather than a thin one.
+      // A name on one record has nothing to aggregate, so it gets no hub
+      // rather than a thin one. Still a 404, but one that lists what mentions
+      // the name: most records carry one source's fields, so a real package
+      // can have plenty of advisories and no structured match.
       if (!found || found.total < 2) {
-        return html(res, notFoundPage({ id: name, origin, canonical: `${origin}/${path}/${slug}`, assetVersion }), 404);
+        let matches = [];
+        try {
+          ({ items: matches } = await queryFeed({ q: name, scope: 'all', limit: 10, fields: 'row' }));
+        } catch {
+          // The missing page is still useful without the list.
+        }
+        return html(
+          res,
+          hubMissingPage({ kind, name, matches, total: found?.total ?? 0, origin, canonical: `${origin}/${path}/${slug}`, assetVersion }),
+          404,
+        );
       }
 
       // The display spelling comes from the records, not from the URL.
@@ -170,12 +182,57 @@ router.get('/cve/:id', async (req, res, next) => {
   }
 });
 
+/** The product page. A query string never reaches here: server.js sends it to /feed. */
+router.get('/', async (req, res, next) => {
+  try {
+    const origin = originFor(req);
+    // Live numbers, but the page must render without them.
+    const none = { stats: {}, items: [], meta: {} };
+    const [week, all, top] = await Promise.all([
+      queryFeed({ limit: 1, days: '7' }).catch(() => none),
+      queryFeed({ limit: 1, scope: 'all' }).catch(() => none),
+      // Every exploited row in the window, in /feed's order: the top of it
+      // heads the page, and the ones nobody has shown how to exploit yet are
+      // what the page asks researchers for.
+      queryFeed({ exploited: '1', limit: 250, sort: 'priority', fields: 'row', scope: 'window' }).catch(() => none),
+    ]);
+    const exploitedItems = top.items ?? [];
+    const noPublicCode = exploitedItems.filter((item) => {
+      const x = item.exploitation ?? {};
+      return !x.publicPoc && !x.publicExploit && !x.weaponized && !x.scannable;
+    });
+    // A PoC already published here counts too, even if no feed has one.
+    const shared = await approvedCountsForCves(noPublicCode.map((item) => item.cveId)).catch(() => new Map());
+    const needsPoc = noPublicCode.filter((item) => !shared.get(String(item.cveId).toUpperCase()));
+    html(
+      res,
+      homePage({
+        week: week.stats ?? {},
+        all: all.stats ?? {},
+        top: exploitedItems.slice(0, 6),
+        exploitedTotal: top.meta?.total ?? exploitedItems.length,
+        needsPoc: needsPoc.slice(0, 5),
+        needsPocTotal: needsPoc.length,
+        generatedAt: top.meta?.generatedAt ?? week.meta?.generatedAt ?? null,
+        origin,
+        canonical: `${origin}/`,
+        assetVersion,
+      }),
+    );
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/ai-stack', async (req, res, next) => {
   try {
     const origin = originFor(req);
+    // Every number on this page is the current window, the same window the
+    // dashboard and the exploited table below use. Mixing in all-time counts
+    // put "14 exploited" in a card above a table of 6.
     const [{ stats }, inStack, exploitedInStack] = await Promise.all([
-      queryFeed({ limit: 1 }),
-      queryFeed({ stack: 'any', limit: 1, sort: 'newest', fields: 'row' }),
+      queryFeed({ limit: 1, scope: 'window' }),
+      queryFeed({ stack: 'any', limit: 1, sort: 'newest', fields: 'row', scope: 'window' }),
       queryFeed({ stack: 'any', exploited: '1', limit: 50, sort: 'priority', fields: 'row', scope: 'window' }),
     ]);
     html(
@@ -205,7 +262,7 @@ router.get('/ai-stack/:category', async (req, res, next) => {
     const origin = originFor(req);
     const [{ items, stats }, all] = await Promise.all([
       queryFeed({ stack: category.id, limit: 200, sort: 'newest', fields: 'row', scope: 'window' }),
-      queryFeed({ limit: 1 }),
+      queryFeed({ limit: 1, scope: 'window' }),
     ]);
     html(
       res,
@@ -324,6 +381,7 @@ router.get('/robots.txt', (req, res) => {
       [
         'User-agent: *',
         'Allow: /$',
+        'Allow: /feed$',
         'Allow: /cve/',
         'Allow: /ai-stack',
         'Allow: /exploited',
@@ -358,7 +416,8 @@ router.get('/sitemap.xml', async (req, res, next) => {
     const feed = await getFeed();
 
     const urls = [
-      { loc: `${origin}/`, priority: '1.0', changefreq: 'hourly' },
+      { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
+      { loc: `${origin}/feed`, priority: '0.9', changefreq: 'hourly' },
       { loc: `${origin}/ai-stack`, priority: '0.9', changefreq: 'daily' },
       { loc: `${origin}/exploited`, priority: '0.9', changefreq: 'daily' },
       { loc: `${origin}/dependencies`, priority: '0.9', changefreq: 'weekly' },
@@ -436,7 +495,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
 router.get('/cve', (req, res) => {
   const id = String(req.query.id ?? '').trim();
   if (isCveId(id)) return res.redirect(301, `/cve/${encodeURIComponent(id.toUpperCase())}`);
-  res.redirect(302, '/');
+  res.redirect(302, '/feed');
 });
 
 export default router;

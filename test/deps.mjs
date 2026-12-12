@@ -466,7 +466,7 @@ if (!live) {
     // it in the same file is not.
     const ranged = body.packages.find((p) => p.package === 'minimist');
     assert.equal(ranged.versionApproximate, true);
-    assert.ok(ranged.versionNote.includes('lockfile'));
+    assert.ok(ranged.versionNote.includes('installed version'));
     const pinned = body.packages.find((p) => p.package === 'express');
     if (pinned) assert.equal(pinned.versionApproximate, undefined);
   });

@@ -34,25 +34,31 @@ export const truncate = (text, max = 155) => {
   return `${clean.slice(0, max - 1).replace(/[\s,;:.-]+\S*$/, '')}…`;
 };
 
+/**
+ * The places people work, on the left. The developer surface sits apart on
+ * the right, beside search and the account, where products put docs; the
+ * payout guide (/earn) is a reference page and lives in the footer.
+ * public/index.html carries the same markup for the home page.
+ */
 export const NAV = [
-  ['/', 'Triage'],
+  ['/feed', 'Feed'],
   ['/exploited', 'Exploited'],
   ['/ai-stack', 'AI stack'],
-  ['/vendor', 'Directory'],
-  ['/dependencies', 'Dependency check'],
-  ['/earn', 'Research'],
-  ['/mcp', 'API & MCP'],
+  ['/vendor', 'Vendors'],
+  ['/dependencies', 'Dependencies'],
 ];
+export const NAV_AUX = ['/mcp', 'API & MCP'];
 
 /** Which nav entry a path belongs to: /ai-stack/mcp is still the AI stack. */
 const sectionOf = (current) => {
   if (!current) return '';
   if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return '/vendor';
-  const hit = NAV.map(([href]) => href).filter((href) => href !== '/' && current.startsWith(href));
-  return hit[0] ?? (current === '/' ? '/' : '');
+  const hit = [...NAV, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
+  return hit[0] ?? '';
 };
 
-export const BRAND_MARK = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="5" fill="none" stroke="#7C9CFF" stroke-width="1.5"/><path d="M6 14l3-6 3 4 2-3 2 5" fill="none" stroke="#7C9CFF" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+/** The favicon's pulse mark, so the tab and the page carry one logo. */
+export const BRAND_MARK = `<svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0c0d10" stroke="#2A2F38"/><g fill="none" stroke="#e8e6e3" stroke-linecap="round" stroke-width="2.2"><path d="M11.4 22.1a8.6 8.6 0 0 1 0-12.2" opacity=".62"/><path d="M20.6 9.9a8.6 8.6 0 0 1 0 12.2" opacity=".62"/><path d="M7.6 26a13.3 13.3 0 0 1 0-20" opacity=".3"/><path d="M24.4 6a13.3 13.3 0 0 1 0 20" opacity=".3"/></g><circle cx="16" cy="16" r="5" fill="#d2694f"/></svg>`;
 
 export const ICON_SEARCH = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.5"/></svg>`;
 export const ICON_COPY = `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11V3a1 1 0 0 1 1-1h7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
@@ -66,10 +72,13 @@ export const ICON_CHECK = `<svg width="14" height="14" viewBox="0 0 16 16" aria-
  */
 export function shellHeader(current = '') {
   const section = sectionOf(current);
-  const links = NAV.map(
-    ([href, label]) =>
-      `<a href="${href}"${href === section ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`,
-  ).join('');
+  const here = (href) => (href === section ? ' aria-current="page"' : '');
+  const [auxHref, auxLabel] = NAV_AUX;
+  // The developer link is in the section row too, shown only on phones,
+  // where the right-hand cluster has room for search and the account alone.
+  const links =
+    NAV.map(([href, label]) => `<a href="${href}"${here(href)}>${escapeHtml(label)}</a>`).join('') +
+    `<a class="nav-aux" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>`;
 
   return `<header class="shell-header">
   <div class="shell-bar">
@@ -77,6 +86,7 @@ export function shellHeader(current = '') {
     <nav class="nav" aria-label="Sections">${links}</nav>
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
+    <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
     <div class="account-slot" data-account><a class="btn" style="height:34px" href="/signin">Sign in</a></div>
   </div>
 </header>`;
@@ -85,8 +95,8 @@ export function shellHeader(current = '') {
 export function shellFooter() {
   return `<footer class="shell-footer">
   <div class="shell-footer-inner">
-    <span>Data from NVD, CISA KEV, CISA advisories, GitHub Advisories and ENISA EUVD. Check the source advisory before you act.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }
@@ -109,12 +119,20 @@ export const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com"
  */
 export function layout({ title, description, canonical, body, jsonLd = [], current = '', noindex = false, assetVersion = '', bare = false, width = '' }) {
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
+  // One share image for the site; it needs an absolute URL, and the canonical
+  // is the one absolute URL every page already has.
+  let ogImage = '';
+  try {
+    ogImage = canonical ? `${new URL(canonical).origin}/og.png` : '';
+  } catch {
+    ogImage = '';
+  }
 
   const content = bare
     ? `<div class="solo">
   <div class="solo-head"><a class="brand" href="/">${BRAND_MARK}<span>cvefeed</span></a></div>
   <main class="solo-body">${body}</main>
-  <div class="solo-foot"><a href="/terms">Terms</a> · <a href="/mcp">API &amp; MCP</a> · <a href="/">Triage</a></div>
+  <div class="solo-foot"><a href="/terms">Terms</a> · <a href="/mcp">API &amp; MCP</a> · <a href="/feed">Feed</a></div>
 </div>`
     : `<a class="skip" href="#main">Skip to content</a>
 ${shellHeader(current)}
@@ -136,7 +154,12 @@ ${noindex ? '<meta name="robots" content="noindex,follow">' : '<meta name="robot
 <meta property="og:title" content="${escapeHtml(title)}">
 <meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:url" content="${escapeHtml(canonical)}">
-<meta name="twitter:card" content="summary">
+${ogImage ? `<meta property="og:image" content="${escapeHtml(ogImage)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The cvefeed feed: vulnerabilities ranked by exploitation">
+<meta name="twitter:image" content="${escapeHtml(ogImage)}">` : ''}
+<meta name="twitter:card" content="${ogImage ? 'summary_large_image' : 'summary'}">
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
 
@@ -164,10 +187,10 @@ export const websiteJsonLd = (origin) => ({
   name: SITE_NAME,
   url: `${origin}/`,
   description:
-    'Current vulnerability disclosures merged from five public registers, with a dedicated view of the AI and agent stack.',
+    'Vulnerability intelligence ranked by real-world exploitation, with a dependency check and a dedicated view of the AI and agent stack.',
   potentialAction: {
     '@type': 'SearchAction',
-    target: { '@type': 'EntryPoint', urlTemplate: `${origin}/?q={search_term_string}` },
+    target: { '@type': 'EntryPoint', urlTemplate: `${origin}/feed?q={search_term_string}` },
     'query-input': 'required name=search_term_string',
   },
 });

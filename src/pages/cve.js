@@ -161,7 +161,7 @@ function exploitRows(x, pocRepos = []) {
   return rows;
 }
 
-function exploitsSection(item, rows) {
+function exploitsSection(item, rows, { canSubmit = false } = {}) {
   const body = rows.length
     ? `<div class="tablewrap scroll"><table class="t">
         <thead><tr><th>Kind</th><th>What exists</th><th>Maturity</th><th class="r">Stars</th></tr></thead>
@@ -181,6 +181,11 @@ function exploitsSection(item, rows) {
   return `<section class="sec" id="ex">
     <div class="sec-head"><h2 class="sec-title">Exploits available</h2><span class="sec-note">Links are listed, never fetched</span></div>
     ${body}
+    ${
+      canSubmit
+        ? `<div class="poc-cta"><span><strong>Know of one that is not listed?</strong> Share a proof of concept for defenders.</span><a class="btn2 sm" href="#poc-submit">Submit a PoC</a></div>`
+        : ''
+    }
   </section>`;
 }
 
@@ -386,7 +391,7 @@ function timeline(item) {
 
 /* ---------- the side column ---------- */
 
-function aside(item, id, origin) {
+function aside(item, id, origin, { canSubmit = false } = {}) {
   const n = daysUntil(item.kev?.dueDate);
   const kv = [
     ['CVSS', item.score != null ? `<span class="mono">${escapeHtml(Number(item.score).toFixed(1))}</span>${item.scoreVersion ? ` v${escapeHtml(item.scoreVersion)}` : ''}` : 'Not yet scored'],
@@ -408,15 +413,21 @@ function aside(item, id, origin) {
 
   const links = Object.entries(item.links ?? {}).filter(([, url]) => url);
   const vendor = (item.vendors ?? [])[0] ?? null;
-  const total = Object.keys(SOURCE_LABELS).length;
 
   return `<aside class="side right cve-side">
     <div class="card card-pad"><div class="lbl">At a glance</div><div style="margin-top:6px">${kv.map(([k, v]) => `<div class="kv"><span>${escapeHtml(k)}</span><span>${v}</span></div>`).join('')}</div></div>
     ${
       links.length
-        ? `<div class="card card-pad"><div class="lbl">Sources</div><div class="src-list">${links
+        ? `<div class="card card-pad"><div class="lbl">Original advisories</div><div class="src-list">${links
             .map(([sid, url]) => `<a class="row between" href="${escapeHtml(url)}" rel="noopener nofollow" target="_blank"><span>${escapeHtml(SOURCE_LABELS[sid] ?? sid)}</span>${ICON_OUT}</a>`)
-            .join('')}</div><div class="small faint" style="margin-top:8px">Merged from ${links.length} of ${total} registers</div></div>`
+            .join('')}</div></div>`
+        : ''
+    }
+    ${
+      canSubmit
+        ? `<div class="card card-pad"><div class="lbl">Contribute</div>
+            <p class="small muted" style="margin:8px 0 12px">Have a proof of concept for ${escapeHtml(id)}? Share it, reviewed before it appears.</p>
+            <a class="btn2 sm" href="#poc-submit">Submit a PoC</a></div>`
         : ''
     }
     <div class="card card-pad"><div class="lbl">Use it in code</div>
@@ -429,7 +440,7 @@ function aside(item, id, origin) {
       vendor
         ? `<div class="card card-pad"><div class="lbl">More from ${escapeHtml(vendor)}</div><div class="src-list">
             <a class="row between" href="/vendor/${slugFor(vendor)}"><span>All records</span><span>→</span></a>
-            <a class="row between" href="/?q=${encodeURIComponent(vendor)}&amp;exploit=observed&amp;days=0"><span>Exploited in the wild</span><span>→</span></a>
+            <a class="row between" href="/feed?q=${encodeURIComponent(vendor)}&amp;exploit=observed&amp;days=0"><span>Exploited in the wild</span><span>→</span></a>
           </div></div>`
         : ''
     }
@@ -563,11 +574,11 @@ export function cvePage({ item, id, origin, canonical, lookedUp, assetVersion, p
     ['#ex', 'Exploits', rows.length],
     affected.length ? ['#af', 'Affected', affected.length] : null,
     refs.length ? ['#ref', 'References', refs.length] : null,
-    captcha ? ['#poc', 'Community PoCs', communityPocs.length] : null,
+    captcha ? ['#poc', 'Proofs of concept', communityPocs.length] : null,
   ].filter(Boolean);
 
   const body = `
-  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Triage</a><span>/</span>${
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/feed">Feed</a><span>/</span>${
     vendor ? `<a href="/vendor/${slugFor(vendor)}">${escapeHtml(vendor)}</a><span>/</span>` : ''
   }${product ? `<a href="/product/${slugFor(product)}">${escapeHtml(truncate(product, 40))}</a><span>/</span>` : ''}<span>${escapeHtml(id)}</span></nav>
 
@@ -588,7 +599,7 @@ export function cvePage({ item, id, origin, canonical, lookedUp, assetVersion, p
         .join('')}</div>
 
       <div id="overview"></div>
-      ${exploitsSection(item, rows)}
+      ${exploitsSection(item, rows, { canSubmit: Boolean(captcha) })}
 
       <section class="sec">
         <div class="sec-head"><h2 class="sec-title">Description</h2></div>
@@ -611,7 +622,7 @@ export function cvePage({ item, id, origin, canonical, lookedUp, assetVersion, p
 
       ${captcha ? `<section class="sec" id="poc">${pocSection({ id, pocs: communityPocs, captcha })}</section>` : ''}
     </div>
-    ${aside(item, id, origin)}
+    ${aside(item, id, origin, { canSubmit: Boolean(captcha) })}
   </div>
   <script>
   document.addEventListener('click', function (e) {
@@ -647,12 +658,12 @@ export function cvePage({ item, id, origin, canonical, lookedUp, assetVersion, p
     description,
     canonical,
     body,
-    current: '/',
+    current: '/feed',
     assetVersion,
     jsonLd: [
       article,
       faqFor(item, id, pocRepos, communityPocs),
-      breadcrumbJsonLd(origin, [['Triage', '/'], [id, `/cve/${encodeURIComponent(id)}`]]),
+      breadcrumbJsonLd(origin, [['Feed', '/feed'], [id, `/cve/${encodeURIComponent(id)}`]]),
     ],
   });
 }
@@ -676,7 +687,7 @@ export function notFoundPage({ id, origin, canonical, assetVersion }) {
     canonical,
     noindex: true,
     assetVersion,
-    current: '/',
+    current: '/feed',
     width: 'narrow',
     body: `<div class="lost">
       <div class="lbl">Not found</div>
@@ -688,9 +699,9 @@ export function notFoundPage({ id, origin, canonical, assetVersion }) {
           .join('')}
       </div>
       <div class="row" style="gap:10px;margin-top:20px;flex-wrap:wrap">
-        <a class="btn" href="/?q=${encodeURIComponent(id)}&amp;days=0">Search for it</a>
+        <a class="btn" href="/feed?q=${encodeURIComponent(id)}&amp;days=0">Search for it</a>
         <a class="btn2" href="https://www.cve.org/CVERecord?id=${encodeURIComponent(id)}" rel="noopener nofollow" target="_blank">Check cve.org ${ICON_OUT}</a>
-        <a class="btn2" href="/">Back to triage</a>
+        <a class="btn2" href="/feed">Back to the feed</a>
       </div>
     </div>`,
   });

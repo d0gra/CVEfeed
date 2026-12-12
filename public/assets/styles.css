@@ -112,6 +112,12 @@ code, kbd, pre, .mono { font-family: var(--mono); }
 }
 .nav a:hover { color: var(--text); background: var(--raised); }
 .nav a[aria-current="page"] { color: var(--text); background: var(--raised); }
+.nav a.nav-aux { display: none; }
+/* The developer link, beside search: quieter than the sections, still a target. */
+.shell-link {
+  flex: none; color: var(--muted); font-size: 13px; padding: 6px 10px; border-radius: 6px; white-space: nowrap;
+}
+.shell-link:hover, .shell-link[aria-current="page"] { color: var(--text); background: var(--raised); }
 
 .shell-spacer { flex: 1; }
 
@@ -340,10 +346,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .page-sub { margin-top: 8px; color: var(--muted); font-size: 15px; max-width: 720px; }
 .page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
-.sync { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); }
-.sync .dot { width: 7px; height: 7px; background: var(--low); }
-.sync[data-state="warn"] .dot, .sync[data-state="refreshing"] .dot, .sync[data-state="loading"] .dot { background: var(--med); }
-.sync[data-state="error"] .dot, .sync[data-state="stale"] .dot { background: var(--crit); }
 
 .stats { display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
 .stat {
@@ -362,8 +364,19 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 .split { display: flex; gap: 24px; margin-top: 28px; align-items: flex-start; }
 .split.wide-gap { gap: 32px; }
 .split > section, .split > .main-col { flex: 1; min-width: 0; }
-.side { width: 240px; flex: none; display: flex; flex-direction: column; gap: 22px; position: sticky; top: 76px; }
-.side.right { width: 320px; gap: 12px; }
+.side { width: 254px; flex: none; display: flex; flex-direction: column; gap: 22px; position: sticky; top: 76px; }
+/* A pinned column taller than the window kept its bottom out of reach until
+   the page itself ran out. It scrolls on its own instead, without handing the
+   scroll to the page at either end. The padding keeps focus rings unclipped
+   and the scrollbar off the controls. */
+.side {
+  max-height: calc(100dvh - 92px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--line-3) transparent;
+  margin: -4px -10px -4px -4px; padding: 4px 10px 16px 4px;
+}
+.side::-webkit-scrollbar { width: 6px; }
+.side::-webkit-scrollbar-thumb { background: var(--line-3); border-radius: 3px; }
+.side.right { width: 334px; gap: 12px; }
 
 .sec { margin-top: 36px; }
 .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -488,7 +501,7 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
   /* Stretch, not flex-start: a column sized to its content let wide tables
      push the whole page sideways. */
   .split { flex-direction: column; align-items: stretch; }
-  .side, .side.right { width: 100%; position: static; }
+  .side, .side.right { width: 100%; position: static; max-height: none; overflow: visible; margin: 0; padding: 0; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-title { font-size: 24px; }
   .feed-table .c-check, .feed-table .c-date { display: none; }
@@ -522,6 +535,8 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
     -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent);
   }
   .nav a { padding: 7px 10px; }
+  .nav a.nav-aux { display: block; }
+  .shell-link { display: none; }
 
   .shell-main { padding: 16px 16px 0; }
   .shell-footer { margin-top: 40px; }

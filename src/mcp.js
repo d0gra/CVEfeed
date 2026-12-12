@@ -340,7 +340,7 @@ export const TOOLS = [
         days: { type: 'integer', minimum: 1, maximum: 3650, description: 'Only entries CISA added within this many days.' },
         addedAfter: { type: 'string', description: 'ISO date. Only entries CISA added on or after it.' },
         ecosystem: { type: 'string', description: `Only entries affecting packages in this registry: ${ECOSYSTEMS.join(', ')}.` },
-        sort: { type: 'string', enum: ['kevAdded', 'priority'], description: 'kevAdded (default): newest additions first. priority: exploit maturity, then CVSS.' },
+        sort: { type: 'string', enum: ['kevAdded', 'priority'], description: 'kevAdded (default): newest additions first. priority: exploited first, newest on CISA KEV first, then CVSS.' },
         limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
         page: { type: 'integer', minimum: 1, default: 1 },
         detail: { type: 'boolean' },

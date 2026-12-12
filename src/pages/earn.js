@@ -38,7 +38,7 @@ export function earnPage({ origin, canonical, assetVersion }) {
   ).join('');
 
   const body = `<article class="doc">
-    <nav class="crumbs"><a href="/">Triage</a> <span>/</span> <span>Earning</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Earning</span></nav>
     <h1>Get paid for what you find</h1>
     <p class="lede">Vulnerability research is paid work. Not through grey-market buyers \u2014 through
     programs that have invited you to test them, pay for what you report, and let you publish it
@@ -112,7 +112,7 @@ export function earnPage({ origin, canonical, assetVersion }) {
     body,
     current: '/earn',
     assetVersion,
-    jsonLd: [breadcrumbJsonLd(origin, [['Triage', '/'], ['Earning', '/earn']])],
+    jsonLd: [breadcrumbJsonLd(origin, [['Feed', '/feed'], ['Earning', '/earn']])],
   });
 }
 
