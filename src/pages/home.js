@@ -106,24 +106,19 @@ function needsRows(items) {
     .join('');
 }
 
-export function homePage({ week = {}, all = {}, top = [], exploitedTotal = 0, needsPoc = [], needsPocTotal = 0, generatedAt = null, origin, canonical, assetVersion }) {
+export function homePage({ top = [], exploitedTotal = 0, needsPoc = [], generatedAt = null, origin, canonical, assetVersion }) {
   const endpoint = mcpEndpoint(origin);
   const gated = Boolean(config.mcpGatewayUrl && config.supabaseUrl);
   const claudeCommand = `claude mcp add --transport http cvefeed ${endpoint}`;
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
-  const total = all.total ?? 0;
-  const exploitedWeek = week.exploited ?? 0;
   const asOf = generatedAt ? new Date(generatedAt) : null;
   const asOfText = asOf && !Number.isNaN(asOf.getTime())
     ? `${asOf.toISOString().slice(11, 16)} UTC, ${asOf.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`
     : '';
 
-  // The lede states what the numbers say; with no numbers it still reads.
-  const lede = total
-    ? `cvefeed tracks ${fmt(total)} vulnerabilities and puts the ones under active attack at the top${
-        exploitedWeek ? ` (${fmt(exploitedWeek)} of this week’s)` : ''
-      }, with the remediation deadline, the exploit code that exists and the version that fixes it. Everything else is ordered by how easy it would be to exploit.`
-    : 'cvefeed puts the vulnerabilities under active attack at the top, with the remediation deadline, the exploit code that exists and the version that fixes it. Everything else is ordered by how easy it would be to exploit.';
+  // Says what the product does; the counts belong in the table beside it.
+  const lede =
+    'cvefeed puts the vulnerabilities under active attack at the top, with the remediation deadline, the exploit code that exists and the version that fixes it. Everything else is ordered by how easy it would be to exploit.';
 
   const tabs = SCREENS.map(
     (s, i) => `<button type="button" role="tab" id="hm-tab-${s.id}" aria-controls="hm-panel-${s.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${escapeHtml(s.tab)}</button>`,
@@ -145,11 +140,7 @@ export function homePage({ week = {}, all = {}, top = [], exploitedTotal = 0, ne
           <a class="btn hm-btn" href="/feed">Open the feed</a>
           <a class="btn2 hm-btn" href="#agents">Connect your agent</a>
         </div>
-        ${
-          needsPocTotal
-            ? `<p class="hm-hero-note">For researchers: <a href="#research">${fmt(needsPocTotal)} exploited ${needsPocTotal === 1 ? 'vulnerability has' : 'vulnerabilities have'} no public proof of concept yet →</a></p>`
-            : `<p class="hm-hero-note">For researchers: <a href="#research">publish a proof of concept →</a></p>`
-        }
+        <p class="hm-hero-note">For researchers: <a href="#research">exploited vulnerabilities still waiting for a proof of concept →</a></p>
       </div>
       ${
         top.length
@@ -197,11 +188,7 @@ Three to patch first, all with public exploit code:
     <section class="hm-research" id="research" aria-labelledby="hm-research-title">
       <div class="hm-intro">
         <h2 id="hm-research-title" class="hm-h2">Under attack, with no public proof of concept.</h2>
-        <p class="hm-body">${
-          needsPocTotal && exploitedTotal
-            ? `${fmt(needsPocTotal)} of the ${fmt(exploitedTotal)} vulnerabilities being exploited in the wild right now have no public exploit code that we can find.`
-            : 'Some of the vulnerabilities being exploited in the wild have no public exploit code at all.'
-        } Defenders cannot reproduce them and scanners cannot check for them. If you have a working proof of concept, publish it here and it reaches everyone patching.</p>
+        <p class="hm-body">Some of the vulnerabilities being exploited in the wild right now have no public exploit code anywhere we can find. Defenders cannot reproduce them and scanners cannot check for them. If you have a working proof of concept, publish it here and it reaches everyone patching.</p>
       </div>
       <div class="hm-research-grid">
         ${

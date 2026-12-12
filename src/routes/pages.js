@@ -186,16 +186,11 @@ router.get('/cve/:id', async (req, res, next) => {
 router.get('/', async (req, res, next) => {
   try {
     const origin = originFor(req);
-    // Live numbers, but the page must render without them.
-    const none = { stats: {}, items: [], meta: {} };
-    const [week, all, top] = await Promise.all([
-      queryFeed({ limit: 1, days: '7' }).catch(() => none),
-      queryFeed({ limit: 1, scope: 'all' }).catch(() => none),
-      // Every exploited row in the window, in /feed's order: the top of it
-      // heads the page, and the ones nobody has shown how to exploit yet are
-      // what the page asks researchers for.
-      queryFeed({ exploited: '1', limit: 250, sort: 'priority', fields: 'row', scope: 'window' }).catch(() => none),
-    ]);
+    // Every exploited row in the window, in /feed's order: the top of it
+    // heads the page, and the ones nobody has shown how to exploit yet are
+    // what the page asks researchers for. The page renders without them.
+    const top = await queryFeed({ exploited: '1', limit: 250, sort: 'priority', fields: 'row', scope: 'window' })
+      .catch(() => ({ items: [], meta: {} }));
     const exploitedItems = top.items ?? [];
     const noPublicCode = exploitedItems.filter((item) => {
       const x = item.exploitation ?? {};
@@ -207,13 +202,10 @@ router.get('/', async (req, res, next) => {
     html(
       res,
       homePage({
-        week: week.stats ?? {},
-        all: all.stats ?? {},
         top: exploitedItems.slice(0, 6),
         exploitedTotal: top.meta?.total ?? exploitedItems.length,
         needsPoc: needsPoc.slice(0, 5),
-        needsPocTotal: needsPoc.length,
-        generatedAt: top.meta?.generatedAt ?? week.meta?.generatedAt ?? null,
+        generatedAt: top.meta?.generatedAt ?? null,
         origin,
         canonical: `${origin}/`,
         assetVersion,

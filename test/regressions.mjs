@@ -283,12 +283,12 @@ const check = (name, cond, extra = '') => {
   const { NAV } = await import('../src/pages/layout.js');
   const row = { cveId: 'CVE-2026-142748', vendor: 'Microsoft', product: '.NET Framework', title: 'Code injection', score: 9.8, severity: 'critical', exploited: true, kev: { dueDate: '2026-12-12' } };
   const needs = { cveId: 'CVE-2026-139934', vendor: 'Microsoft', product: 'Azure API Management', score: 9.8, severity: 'critical', exploited: true };
-  const page = homePage({ week: { exploited: 8 }, all: { total: 42920 }, top: [row], exploitedTotal: 176, needsPoc: [needs], needsPocTotal: 29, generatedAt: '2026-12-12T06:00:00Z', origin: 'https://x.test', canonical: 'https://x.test/', assetVersion: 'v1' });
+  const page = homePage({ top: [row], exploitedTotal: 176, needsPoc: [needs], generatedAt: '2026-12-12T06:00:00Z', origin: 'https://x.test', canonical: 'https://x.test/', assetVersion: 'v1' });
   const { TOOLS } = await import('../src/pages/agents.js');
   check('the MCP section gives the working endpoint and every real tool', page.includes('https://x.test/mcp') && page.includes('claude mcp add --transport http cvefeed') && TOOLS.every(([name]) => page.includes(`<code>${name}</code>`)));
-  check('researchers are sent straight to the submit form of an exploited CVE with no public code', page.includes('href="/cve/CVE-2026-139934#poc-submit"') && page.includes('29 of the 176'));
+  check('researchers are sent straight to the submit form of an exploited CVE with no public code', page.includes('href="/cve/CVE-2026-139934#poc-submit"') );
   check('the home page sends people to the feed', page.includes('href="/feed"'));
-  check('its numbers are the ones it was given', page.includes('42,920') && page.includes('All 176 exploited'));
+  check('counts stay in the data, not woven into the copy', page.includes('All 176 exploited') && !/<p class="hm-(lede|body|hero-note)">[^<]*\d{2,}/.test(page));
   check('it shows the live top of the feed, linked to each record', page.includes('href="/cve/CVE-2026-142748"') && page.includes('06:00 UTC'));
   check('every screenshot has alt text', [...page.matchAll(/<img\b[^>]*>/g)].every((m) => /\balt="[^"]+"/.test(m[0])));
   check('it carries a share image and FAQ data', page.includes('https://x.test/og.png') && page.includes('"FAQPage"') && HOME_FAQ.length > 3);
