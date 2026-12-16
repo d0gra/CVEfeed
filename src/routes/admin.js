@@ -18,6 +18,7 @@ import { adminMcpPage } from '../pages/adminMcp.js';
 import { originFor } from '../pages/layout.js';
 import { assetVersionValue } from './pages.js';
 import { createLimiter } from '../lib/ratelimit.js';
+import { accountKey } from '../lib/accountKey.js';
 import { cacheStats } from '../lib/cache.js';
 import { cooldownRemaining } from '../lib/breaker.js';
 import { mongoStatus } from '../lib/mongo.js';
@@ -37,7 +38,8 @@ import {
 
 const router = Router();
 
-router.use(createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax }));
+// Counted per signed-in account; requests without a valid token, per address.
+router.use(createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax, keyFor: accountKey }));
 router.use(json({ limit: '16kb' }));
 
 /**

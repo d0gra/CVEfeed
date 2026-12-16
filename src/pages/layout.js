@@ -100,7 +100,7 @@ export function shellFooter() {
   return `<footer class="shell-footer">
   <div class="shell-footer-inner">
     <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }

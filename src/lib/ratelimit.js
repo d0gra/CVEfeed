@@ -23,7 +23,7 @@ import config from '../config.js';
  * caller getting up to 2x the limit across a window boundary, which does not
  * matter at these thresholds.
  */
-export function createLimiter({ windowMs, max, name = 'rate' }) {
+export function createLimiter({ windowMs, max, name = 'rate', keyFor = null }) {
   // max <= 0 disables the limiter entirely.
   if (!max || max <= 0) return (_req, _res, next) => next();
 
@@ -37,9 +37,8 @@ export function createLimiter({ windowMs, max, name = 'rate' }) {
   }, windowMs);
   sweep.unref();
 
-  return (req, res, next) => {
+  const count = (req, res, next, key) => {
     const now = Date.now();
-    const key = req.ip || req.socket?.remoteAddress || 'unknown';
     let entry = hits.get(key);
 
     if (!entry || entry.resetAt <= now) {
@@ -66,6 +65,18 @@ export function createLimiter({ windowMs, max, name = 'rate' }) {
     }
 
     next();
+  };
+
+  const byAddress = (req) => req.ip || req.socket?.remoteAddress || 'unknown';
+
+  // keyFor picks the bucket, for example the signed-in account. It may be
+  // async. If it fails, the request is still counted, against its address.
+  if (!keyFor) return (req, res, next) => count(req, res, next, byAddress(req));
+  return (req, res, next) => {
+    Promise.resolve()
+      .then(() => keyFor(req))
+      .catch(() => null)
+      .then((key) => count(req, res, next, key || byAddress(req)));
   };
 }
 

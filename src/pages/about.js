@@ -45,6 +45,8 @@ export function aboutPage({ origin, canonical, assetVersion }) {
         <li>Source code: <a href="${REPO_URL}" rel="noopener">${escapeHtml(REPO_URL)}</a></li>
         ${email}
       </ul>
+      <p>To report a security flaw in cvefeed itself, do not open a public issue: follow the
+      <a href="/security">vulnerability disclosure policy</a>.</p>
       <p>Community proof-of-concept removals and submission questions are covered in the
       <a href="/terms">submission and use terms</a>.</p>
     </section>

@@ -67,6 +67,7 @@ or left blank:
 | Key | Value | Why |
 | --- | --- | --- |
 | `SITE_URL` | `https://yourdomain.com` | Canonical URLs, sitemap entries and Open Graph tags need an absolute origin. Behind a TLS-terminating proxy the request's own scheme is `http`, so this cannot be inferred. |
+| `TRUST_PROXY` | `1` | How many reverse proxies sit in front of the app, so per-IP rate limits see the real client. `1` for Nginx alone, `2` if Cloudflare is also in front, `false` if the app is reached directly. Never `true`: that lets clients choose their own IP. |
 | `GITHUB_TOKEN` | a read-only PAT | Raises the advisories limit to 5000/hour, and is what makes the public-PoC signal dependable: unauthenticated GitHub allows 60 requests an hour **per IP**, shared with every other site on a shared host. |
 | `NVD_API_KEY` | a [free key](https://nvd.nist.gov/developers/request-an-api-key) | Raises NVD from 5 to 50 requests / 30s, which matters on a shared IP. |
 

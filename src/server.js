@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.js';
+import { accountKey } from './lib/accountKey.js';
 import api from './routes/api.js';
 import { mountMcp } from './mcp.js';
 import internal from './routes/internal.js';
@@ -61,8 +62,9 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  // Correct client IPs and protocol behind Hostinger's reverse proxy.
-  app.set('trust proxy', true);
+  // Correct client IPs and protocol behind the reverse proxy, believing only
+  // the hops we run. Never `true`: that lets a client pick its own req.ip.
+  app.set('trust proxy', config.trustProxy);
   app.use(compression());
   // 64kb is plenty for every request but two, and both carry a whole
   // package-lock.json: the public dependency sweep, and the gateway's tool
@@ -78,7 +80,8 @@ export function createApp() {
 
   // Per-IP rate limiting. Static assets and /healthz are exempt (a single page
   // load pulls several assets, and health checks must never be throttled).
-  const apiLimiter = createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax });
+  // Signed-in callers are counted per account, everyone else per address.
+  const apiLimiter = createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax, keyFor: accountKey });
   const mcpLimiter = createLimiter({ windowMs: config.rateWindowMs, max: config.mcpRateMax });
   const pageLimiter = createLimiter({ windowMs: config.rateWindowMs, max: config.pageRateMax });
 

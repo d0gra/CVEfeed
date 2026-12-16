@@ -13,6 +13,7 @@
 import { Router, json } from 'express';
 import config from '../config.js';
 import { createLimiter } from '../lib/ratelimit.js';
+import { accountKey } from '../lib/accountKey.js';
 import {
   accountSnapshot,
   activeKeyCount,
@@ -25,7 +26,8 @@ import {
 
 const router = Router();
 
-router.use(createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax }));
+// Counted per signed-in account; requests without a valid token, per address.
+router.use(createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax, keyFor: accountKey }));
 router.use(json({ limit: '4kb' }));
 
 async function requireUser(req, res, next) {

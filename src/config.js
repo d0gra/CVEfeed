@@ -13,8 +13,28 @@ const bool = (value, fallback) => {
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
+/**
+ * Which proxies Express may believe about the client address (`trust proxy`).
+ *
+ * `true` would trust every X-Forwarded-For entry, so req.ip became whatever the
+ * client typed and every per-IP limit could be dodged (GHSA-h7mm-pxmj-65cr).
+ * Default 1: one reverse proxy (the documented Nginx) sits in front. Set 2 when
+ * Cloudflare also does, "false" with no proxy, or a comma-separated list of
+ * proxy addresses or subnets. "true" is refused rather than honoured.
+ */
+export function parseTrustProxy(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === '') return 1;
+  if (['false', 'no', 'off', '0'].includes(raw)) return false;
+  if (/^\d+$/.test(raw)) return clamp(Number(raw), 0, 10);
+  if (['true', 'yes', 'on'].includes(raw)) return 1;
+  const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  return list.length ? list : 1;
+}
+
 export const config = {
   port: int(process.env.PORT, 3000),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   sources: (process.env.SOURCES || 'nvd,kev,github,euvd,cisa')
     .split(',')
     .map((s) => s.trim().toLowerCase())
