@@ -392,6 +392,19 @@ client exceeds its window; static assets and `/healthz` are exempt. Defaults
 are generous (`API_RATE_MAX` 120/min, `MCP_RATE_MAX` 60/min, `PAGE_RATE_MAX`
 240/min) and every one is tunable, or set to `0` to disable.
 
+A request to `/api`, `/account` or `/admin` that carries a valid Supabase
+access token (`Authorization: Bearer …`) is counted against **the account**, not
+the address: one account keeps one budget wherever it connects from, and two
+accounts behind the same office NAT do not share one. A missing or invalid token
+is counted against the address, so made-up tokens cannot buy fresh buckets, and
+each address may fail verification at most 20 times a window before its tokens
+stop being checked. MCP calls are already metered per account at the gateway.
+
+The address is the one your reverse proxy reports. Set `TRUST_PROXY` to the
+number of proxies in front of the app (`1` for Nginx, `2` with Cloudflare too,
+`false` with none); trusting every hop would let a client choose its own
+address and dodge every limit (GHSA-h7mm-pxmj-65cr).
+
 **A shared budget for the upstream lookup fan-out.** Resolving a CVE outside
 the window calls four registers at once, and one of those calls spends from
 GitHub's anonymous **60-requests-an-hour-per-IP** budget — which belongs to the
