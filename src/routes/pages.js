@@ -19,7 +19,7 @@ import { originFor } from '../pages/layout.js';
 import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, termsPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -347,6 +347,19 @@ router.get('/about', (req, res) => {
   html(res, aboutPage({ origin, canonical: `${origin}/about`, assetVersion }));
 });
 
+router.get('/security', (req, res) => {
+  const origin = originFor(req);
+  html(res, securityPage({ origin, canonical: `${origin}/security`, assetVersion }));
+});
+
+// RFC 9116. The legacy root path is still probed by some scanners.
+router.get(['/.well-known/security.txt', '/security.txt'], (req, res) => {
+  res
+    .type('text/plain; charset=utf-8')
+    .set('Cache-Control', 'public, max-age=86400')
+    .send(securityTxt(originFor(req)));
+});
+
 // Contact lives on the About page; the old-style address leads there.
 router.get('/contact', (_req, res) => res.redirect(301, '/about#contact'));
 
@@ -432,6 +445,8 @@ router.get('/robots.txt', (req, res) => {
         'Allow: /package',
         'Allow: /llms.txt',
         'Allow: /about',
+        'Allow: /security',
+        'Allow: /.well-known/security.txt',
         'Allow: /.well-known/mcp/',
         '',
         '# Content Signals (contentsignals.org): search engines may index and show',
@@ -471,6 +486,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
       { loc: `${origin}/mcp`, priority: '0.8', changefreq: 'weekly' },
       { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
+      { loc: `${origin}/security`, priority: '0.3', changefreq: 'yearly' },
       ...STACK_CATEGORIES.map((c) => ({
         loc: `${origin}/ai-stack/${c.id}`,
         priority: '0.7',
