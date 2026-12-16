@@ -14,6 +14,7 @@ import pages, { agentsPageHandler, assetVersionValue, setAssetVersion } from './
 import { closeMongo, mongoStatus } from './lib/mongo.js';
 import { storeIndexWarnings } from './store/cveStore.js';
 import { missingPage, originFor } from './pages/index.js';
+import { clarityTag } from './pages/layout.js';
 import { llmsTxt } from './llms.js';
 import { getFeed, feedCacheStatus, readOnly, refreshFeed, summarizeSourceHealth } from './aggregate.js';
 import { dataAgeMs } from './query.js';
@@ -21,6 +22,7 @@ import { dataAgeMs } from './query.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
 const assetsDir = path.join(publicDir, 'assets');
+const clarityDir = path.join(here, '..', 'node_modules', '@microsoft', 'clarity');
 
 /**
  * Stamp the asset URLs with a token derived from the asset mtimes.
@@ -51,7 +53,8 @@ function buildIndexHtml() {
     // Without SITE_URL the placeholder stays, and sendIndex fills it from the
     // request: a relative canonical is legal, but crawlers and link previews
     // only agree on absolute ones.
-    .replaceAll('__SITE_URL__', config.siteUrl || '__SITE_URL__');
+    .replaceAll('__SITE_URL__', config.siteUrl || '__SITE_URL__')
+    .replace('__CLARITY__', clarityTag());
 }
 
 export function createApp() {
@@ -220,11 +223,29 @@ export function createApp() {
   app.use(pages);
 
   // The convention agents look for when handed a bare domain.
-  app.get('/llms.txt', (_req, res) => {
-    res.type('text/plain; charset=utf-8').set('Cache-Control', 'public, max-age=3600').send(llmsTxt());
+  app.get('/llms.txt', (req, res) => {
+    res.type('text/plain; charset=utf-8').set('Cache-Control', 'public, max-age=3600').send(llmsTxt(originFor(req)));
   });
 
   app.use('/api', apiLimiter, api);
+
+  // Microsoft Clarity. The package is an ES module with no build step here, so
+  // its two files are served as they are and a one-line loader starts it with
+  // the configured project ID. Both 404 when Clarity is not configured.
+  if (config.clarityProjectId) {
+    app.get('/assets/clarity.js', (_req, res) => {
+      res
+        .type('text/javascript; charset=utf-8')
+        .set('Cache-Control', 'public, max-age=3600')
+        .send(`import Clarity from '/assets/vendor/clarity/index.js';\nClarity.init(${JSON.stringify(config.clarityProjectId)});\n`);
+    });
+    app.get(['/assets/vendor/clarity/index.js', '/assets/vendor/clarity/src/utils.js'], (req, res) => {
+      res
+        .type('text/javascript; charset=utf-8')
+        .set('Cache-Control', 'public, max-age=86400')
+        .sendFile(path.join(clarityDir, req.path.replace('/assets/vendor/clarity/', '')));
+    });
+  }
 
   app.use(
     express.static(publicDir, {

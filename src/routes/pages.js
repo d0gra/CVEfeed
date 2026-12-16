@@ -16,9 +16,10 @@ import { hubNames, listIdsForSitemap, recordsForName } from '../store/cveStore.j
 import { approvedCountsForCves, approvedPocsForCve } from '../store/pocStore.js';
 import { issueChallenge, turnstileSiteKey, usingTurnstile } from '../lib/captcha.js';
 import { originFor } from '../pages/layout.js';
+import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, depsPage, earnPage, exploitedPage, homePage, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, termsPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, termsPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -199,11 +200,35 @@ router.get('/', async (req, res, next) => {
     // A PoC already published here counts too, even if no feed has one.
     const shared = await approvedCountsForCves(noPublicCode.map((item) => item.cveId)).catch(() => new Map());
     const needsPoc = noPublicCode.filter((item) => !shared.get(String(item.cveId).toUpperCase()));
+    const exploitedTotal = top.meta?.total ?? exploitedItems.length;
+
+    // The same page, in Markdown, for an agent that asks for it. html is
+    // listed first so a browser, or any client sending */*, still gets HTML.
+    // Vary tells caches that the two representations differ.
+    res.vary('Accept');
+    if (req.accepts(['html', 'text/markdown']) === 'text/markdown') {
+      return res
+        .status(200)
+        .type('text/markdown; charset=utf-8')
+        .set('Cache-Control', 'public, max-age=300, s-maxage=900')
+        .send(homeMarkdown({ top: exploitedItems.slice(0, 10), exploitedTotal, origin }));
+    }
+
+    // Link headers let an agent find the machine-readable resources before it
+    // parses the page (RFC 8288).
+    res.set(
+      'Link',
+      [
+        `</llms.txt>; rel="alternate"; type="text/plain"; title="llms.txt"`,
+        `</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"`,
+        `</sitemap.xml>; rel="sitemap"; type="application/xml"`,
+      ].join(', '),
+    );
     html(
       res,
       homePage({
         top: exploitedItems.slice(0, 6),
-        exploitedTotal: top.meta?.total ?? exploitedItems.length,
+        exploitedTotal,
         needsPoc: needsPoc.slice(0, 5),
         generatedAt: top.meta?.generatedAt ?? null,
         origin,
@@ -317,6 +342,26 @@ router.get('/terms', (req, res) => {
   html(res, termsPage({ origin, canonical: `${origin}/terms`, assetVersion }));
 });
 
+router.get('/about', (req, res) => {
+  const origin = originFor(req);
+  html(res, aboutPage({ origin, canonical: `${origin}/about`, assetVersion }));
+});
+
+// Contact lives on the About page; the old-style address leads there.
+router.get('/contact', (_req, res) => res.redirect(301, '/about#contact'));
+
+/**
+ * The MCP Server Card (SEP-1649). Public and cacheable: it describes the
+ * endpoint and its tools, and contains nothing that needs a session.
+ */
+router.get('/.well-known/mcp/server-card.json', (req, res) => {
+  const origin = originFor(req);
+  res
+    .type('application/json; charset=utf-8')
+    .set('Cache-Control', 'public, max-age=3600')
+    .send(JSON.stringify(mcpServerCard(origin), null, 2));
+});
+
 /**
  * Where Supabase's OAuth server sends a user to approve a client. Configured
  * as the Authorization Path on the project, so the URL is not ours to change
@@ -386,6 +431,13 @@ router.get('/robots.txt', (req, res) => {
         'Allow: /product',
         'Allow: /package',
         'Allow: /llms.txt',
+        'Allow: /about',
+        'Allow: /.well-known/mcp/',
+        '',
+        '# Content Signals (contentsignals.org): search engines may index and show',
+        '# this site, agents may read it to answer a question, and it may not be',
+        '# used to train models.',
+        'Content-Signal: search=yes, ai-input=yes, ai-train=no',
         '',
         '# Filtered views are the same records in a different order, and the',
         '# query space is unbounded. The canonical pages above carry the content.',

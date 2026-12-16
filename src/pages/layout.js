@@ -22,6 +22,10 @@ export const jsonLdScript = (data) =>
 
 export const SITE_NAME = 'cvefeed';
 
+/** The public source and its issue tracker: the contact route that always exists. */
+export const REPO_URL = 'https://github.com/d0gra/CVEfeed';
+export const ISSUES_URL = `${REPO_URL}/issues`;
+
 /** Trust SITE_URL when set; otherwise believe the request, which dev needs. */
 export function originFor(req) {
   if (config.siteUrl) return config.siteUrl;
@@ -96,10 +100,17 @@ export function shellFooter() {
   return `<footer class="shell-footer">
   <div class="shell-footer-inner">
     <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/mcp">API</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }
+
+/**
+ * Microsoft Clarity, loaded from the @microsoft/clarity package (see
+ * /assets/clarity.js in server.js). Empty when no project ID is configured.
+ */
+export const clarityTag = () =>
+  config.clarityProjectId ? '<script src="/assets/clarity.js" type="module"></script>' : '';
 
 export const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -176,16 +187,45 @@ ${jsonLd.map(jsonLdScript).join('\n')}
 <body>
 ${content}
 <script src="/assets/shell.js${v}" defer></script>
+${clarityTag()}
 </body>
 </html>`;
 }
+
+/**
+ * The organisation behind the site. sameAs names the profiles an agent can
+ * check it against; contactPoint names the routes a person can use. The email
+ * is present only when CONTACT_EMAIL is set - no address is guessed.
+ */
+export const organizationJsonLd = (origin) => ({
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  '@id': `${origin}/#organization`,
+  name: SITE_NAME,
+  url: `${origin}/`,
+  logo: `${origin}/apple-touch-icon.png`,
+  description: 'Operator of cvefeed, a free vulnerability feed ranked by real-world exploitation, with a dependency check and an MCP server for AI agents.',
+  sameAs: [REPO_URL],
+  contactPoint: [
+    {
+      '@type': 'ContactPoint',
+      contactType: 'technical support',
+      url: `${origin}/about#contact`,
+      availableLanguage: 'en',
+      ...(config.contactEmail ? { email: config.contactEmail } : {}),
+    },
+  ],
+  subjectOf: { '@id': `${origin}/#website` },
+});
 
 /** The site-level structured data every page carries. */
 export const websiteJsonLd = (origin) => ({
   '@context': 'https://schema.org',
   '@type': 'WebSite',
+  '@id': `${origin}/#website`,
   name: SITE_NAME,
   url: `${origin}/`,
+  publisher: { '@id': `${origin}/#organization` },
   description:
     'Vulnerability intelligence ranked by real-world exploitation, with a dependency check and a dedicated view of the AI and agent stack.',
   potentialAction: {

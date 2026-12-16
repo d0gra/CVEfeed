@@ -8,7 +8,9 @@ import config from './config.js';
 import { STACK_CATEGORIES } from './stack.js';
 import { SEVERITY_ORDER } from './lib/severity.js';
 
-export function llmsTxt() {
+export function llmsTxt(origin = '') {
+  const base = String(origin).replace(/\/+$/, '');
+  const link = (path) => `${base}${path}`;
   const categories = STACK_CATEGORIES.map((c) => `- \`${c.id}\` - ${c.name}: ${c.blurb}`).join('\n');
 
   return `# CVE Feed
@@ -22,6 +24,17 @@ export function llmsTxt() {
       ? ' The MCP endpoint requires authentication; the HTTP API does not.'
       : ' No account and no API key.'
   }
+
+## Key pages
+
+- [Vulnerability feed](${link('/feed')}): every new CVE, ranked by exploitation, with a filter for each signal
+- [Exploited vulnerabilities](${link('/exploited')}): what CISA confirms is exploited in the wild
+- [Dependency check](${link('/dependencies')}): paste a lockfile and get the vulnerable packages at their installed versions
+- [AI and agent stack](${link('/ai-stack')}): vulnerabilities in inference servers, agent frameworks, MCP servers and vector stores
+- [API and MCP setup](${link('/mcp')}): how to connect an agent or call the HTTP API
+- [MCP Server Card](${link('/.well-known/mcp/server-card.json')}): machine-readable description of the MCP endpoint and its tools
+- [About](${link('/about')}): what cvefeed is, where its data comes from, and how to reach the operator
+- [Terms](${link('/terms')}): terms for submitting and using community proofs of concept
 
 ## Reading this data safely
 

@@ -7,7 +7,7 @@
  * quotes or customer counts. Every number is read from the feed when the
  * page is rendered.
  */
-import { escapeHtml, layout, websiteJsonLd } from './layout.js';
+import { escapeHtml, layout, organizationJsonLd, websiteJsonLd } from './layout.js';
 import { copyButton, deadlineHtml, exploitPills, fmt, rowData, scoreCell, vulnCell } from './rows.js';
 import { mcpEndpoint, TOOLS } from './agents.js';
 import config from '../config.js';
@@ -248,23 +248,21 @@ Three to patch first, all with public exploit code:
   })();
   </script>`;
 
+  // WebMCP: the tools a browser agent can call on this page. Loaded deferred,
+  // and inert in browsers that have no navigator.modelContext.
+  const webmcp = `<script src="/assets/webmcp.js${assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : ''}" defer></script>`;
+
   return layout({
     title: 'cvefeed: know which vulnerabilities to patch first',
     description:
       'Know which vulnerabilities to patch first. cvefeed ranks every new CVE by evidence of exploitation. Free live feed, dependency check and MCP server.',
     canonical,
-    body,
+    body: body + webmcp,
     current: '/',
     assetVersion,
     jsonLd: [
       websiteJsonLd(origin),
-      {
-        '@context': 'https://schema.org',
-        '@type': 'Organization',
-        name: 'cvefeed',
-        url: `${origin}/`,
-        logo: `${origin}/apple-touch-icon.png`,
-      },
+      organizationJsonLd(origin),
       {
         '@context': 'https://schema.org',
         '@type': 'WebApplication',
@@ -283,4 +281,53 @@ Three to patch first, all with public exploit code:
       },
     ],
   });
+}
+
+/**
+ * The homepage as Markdown, for an agent that asks for it with
+ * Accept: text/markdown. The same facts as the HTML - the feed's own numbers,
+ * the top of the exploited list, the screens, the tools and the questions -
+ * without the chrome, so it costs a fraction of the tokens.
+ */
+export function homeMarkdown({ top = [], exploitedTotal = 0, origin }) {
+  const link = (path) => `${origin}${path}`;
+  const line = (item) => {
+    const deadline = item.kev?.dueDate ? `, KEV deadline ${String(item.kev.dueDate).slice(0, 10)}` : '';
+    const score = item.score != null ? `CVSS ${item.score}` : 'unscored';
+    const title = String(item.title ?? '').replace(/\s+/g, ' ').trim();
+    return `- [${item.cveId}](${link(`/cve/${encodeURIComponent(item.cveId)}`)}) - ${score}${deadline}${title ? `: ${title}` : ''}`;
+  };
+
+  return `# cvefeed
+
+> Vulnerabilities, ranked by whether anyone is exploiting them. A free live feed of every new CVE, a dependency check, and an MCP server for AI agents. No account needed to browse.
+
+## Pages
+
+- [Feed](${link('/feed')}): every new CVE, ranked by exploitation
+- [Exploited](${link('/exploited')}): ${exploitedTotal} vulnerabilities confirmed exploited in the wild
+- [Dependency check](${link('/dependencies')}): paste a lockfile; get vulnerable packages at their installed versions
+- [AI stack](${link('/ai-stack')}): inference servers, agent frameworks, MCP servers, vector stores
+- [API and MCP](${link('/mcp')}): connect an agent or call the HTTP API
+- [About](${link('/about')}) and [contact](${link('/about#contact')})
+- [Terms](${link('/terms')})
+- [llms.txt](${link('/llms.txt')}): the full description for agents
+- [MCP Server Card](${link('/.well-known/mcp/server-card.json')})
+
+## Exploited now
+
+${top.length ? top.map(line).join('\n') : '- No exploited vulnerabilities in the current window.'}
+
+## MCP tools
+
+Endpoint: ${origin}/mcp (streamable HTTP, no authentication)
+
+${TOOLS.map(([name, text]) => `- \`${name}\` - ${text}`).join('\n')}
+
+## HTTP API
+
+- \`GET ${origin}/api/feed\` - the feed, with query, severity, source, stack, exploited, sort and paging
+- \`GET ${origin}/api/cve/:id\` - one record
+- \`POST ${origin}/api/dependencies/check\` - dependency sweep
+`;
 }

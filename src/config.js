@@ -112,7 +112,16 @@ export const config = {
   // back to the request's own host, which is right in development and wrong
   // behind a proxy that terminates TLS, so set it in production.
   siteUrl: (process.env.SITE_URL || '').replace(/\/+$/, ''),
+  // Public contact address for the About page, Organization markup and the
+  // Server Card. Unset, no address is published; the GitHub issue tracker is
+  // always offered as the contact route. Validated loosely so a typo cannot
+  // put something that is not an address into structured data.
+  contactEmail: /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(process.env.CONTACT_EMAIL || '') ? process.env.CONTACT_EMAIL : '',
   refreshToken: process.env.REFRESH_TOKEN || '',
+  // Microsoft Clarity project ID (heatmaps and session recordings). Unset
+  // means no Clarity tag on any page. IDs are short alphanumeric strings;
+  // anything else is ignored rather than written into a script.
+  clarityProjectId: /^[a-z0-9]{4,32}$/i.test(process.env.CLARITY_PROJECT_ID || '') ? process.env.CLARITY_PROJECT_ID : '',
   // The shared secret the Supabase MCP gateway signs its requests with.
   // Unset disables /internal entirely, which is the same convention the
   // moderation and refresh endpoints follow: absent means off, not open.
