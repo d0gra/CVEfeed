@@ -97,29 +97,6 @@ function sourceBadge(scan) {
   return wrap;
 }
 
-/** "+2 / −1" against the previous scan of the same project. */
-function changeCell(scan, prev) {
-  const cell = el('span', 'scans-change');
-  if (!prev) {
-    cell.append(el('span', 'faint', 'First scan'));
-    return cell;
-  }
-  const dv = (scan.vulnerable ?? 0) - (prev.vulnerable ?? 0);
-  const dx = (scan.with_exploit ?? 0) - (prev.with_exploit ?? 0);
-  if (!dv && !dx) {
-    cell.append(el('span', 'faint', 'No change'));
-    return cell;
-  }
-  const part = (d, what) => {
-    if (!d) return;
-    const s = el('span', d > 0 ? 'is-worse' : 'is-better', `${d > 0 ? '+' : '−'}${Math.abs(d)} ${what}`);
-    cell.append(s);
-  };
-  part(dx, 'exploitable');
-  part(dv, 'vulnerable');
-  return cell;
-}
-
 /** A tiny line of a project's vulnerable count over its runs, oldest first. */
 function sparkline(points, { width = 96, height = 24, current = -1 } = {}) {
   const svg = document.createElementNS(SVG, 'svg');
@@ -274,15 +251,411 @@ function showGate() {
 }
 
 /* =====================================================================
- * The overview
+ * The workspace: /scans
+ *
+ * One pass over the history works out, per project, which findings are open,
+ * when each was first seen, and when each was fixed. Every view reads that:
+ * the overview's numbers and chart, the findings list, the projects table and
+ * the change column of the scan log.
  * ===================================================================== */
 
+const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'unrated'];
+const SEV_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', unrated: 'Unrated' };
+const SEV_TONE = { critical: 'crit', high: 'high', medium: 'med', low: 'low', unrated: 'quiet' };
+const X_ORDER = ['wild', 'code', 'poc', 'none'];
+const X_LABEL = { wild: 'Exploited in the wild', code: 'Exploit code', poc: 'Proof of concept', none: 'No known exploit' };
+const X_SHORT = { wild: 'In the wild', code: 'Exploit code', poc: 'PoC', none: '' };
+const X_TONE = { wild: 'crit', code: 'high', poc: 'med', none: 'none' };
+const STALE_DAYS = 14;
+const VIEWS = ['overview', 'findings', 'projects', 'scans'];
+const VIEW_HEAD = {
+  overview: ['Overview', 'What is exposed across every lockfile you check, and how it is moving.'],
+  findings: ['Findings', 'Every advisory open in your projects, one row each, ranked by what an attacker could do with it.'],
+  projects: ['Projects', 'Each lockfile you check, with what is open in it now.'],
+  scans: ['Scans', 'Every check on your account, from the browser, the CLI, CI and the API, newest first.'],
+};
+
+const sevOf = (f) => f.severity ?? 'unrated';
+function exploitOf(f) {
+  if (f.knownExploited || f.maturity === 'observed') return 'wild';
+  if (f.maturity === 'weaponized' || f.maturity === 'public-exploit') return 'code';
+  if (f.maturity === 'proof-of-concept') return 'poc';
+  return 'none';
+}
+const isExploitable = (f) => exploitOf(f) !== 'none';
+const findingRisk = (f) => (3 - X_ORDER.indexOf(exploitOf(f))) * 1000 + (4 - SEV_ORDER.indexOf(sevOf(f))) * 100 + (f.cvss ?? 0);
+
+function duration(ms) {
+  const h = ms / 3_600_000;
+  if (h < 1) return '<1 h';
+  if (h < 48) return `${Math.round(h)} h`;
+  const d = h / 24;
+  return `${d < 10 ? d.toFixed(1).replace(/\.0$/, '') : Math.round(d)} d`;
+}
+const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const median = (list) => {
+  if (!list.length) return null;
+  const s = [...list].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/** Open, new and fixed findings, worked out run by run within each project. */
+function analyse(scans, index) {
+  const F = index.findings ?? [];
+  const seenById = new Map((index.scans ?? []).map((s) => [s.id, s]));
+  const fixed = [];
+  const events = [];
+  const delta = new Map();
+  const projects = [];
+
+  for (const [name, runs] of indexProjects(scans)) {
+    const open = new Map();
+    let compared = false;
+    for (const run of runs) {
+      const seen = seenById.get(run.id);
+      // A run that could not see everything changes nothing: a finding that is
+      // missing from it is unknown, not fixed.
+      if (!seen || run.osv_ok === false || seen.blind) {
+        delta.set(run.id, { skipped: true });
+        continue;
+      }
+      const t = Date.parse(run.created_at);
+      const now = new Map(seen.seen);
+      let added = 0;
+      let gone = 0;
+      for (const [fi, st] of open) {
+        if (now.has(fi)) continue;
+        if (seen.onlyExploitable && !isExploitable(F[fi])) continue;
+        open.delete(fi);
+        fixed.push({ f: F[fi], project: name, first: st.first, at: t, version: st.version, scanId: run.id });
+        events.push({ t, d: -1, x: isExploitable(F[fi]) });
+        gone += 1;
+      }
+      for (const [fi, version] of now) {
+        const st = open.get(fi);
+        if (st) {
+          Object.assign(st, { version, scanId: run.id });
+          continue;
+        }
+        open.set(fi, { first: t, version, scanId: run.id });
+        events.push({ t, d: 1, x: isExploitable(F[fi]) });
+        added += 1;
+      }
+      delta.set(run.id, { added, fixed: gone, first: !compared, open: open.size });
+      compared = true;
+    }
+    const items = [...open].map(([fi, st]) => ({ f: F[fi], project: name, ...st }));
+    const count = (pred) => items.filter((o) => pred(o.f)).length;
+    projects.push({
+      name,
+      runs,
+      latest: runs[runs.length - 1],
+      open: items,
+      sev: Object.fromEntries(SEV_ORDER.map((s) => [s, count((f) => sevOf(f) === s)])),
+      exploitable: count(isExploitable),
+      oldest: items.length ? Math.min(...items.map((o) => o.first)) : null,
+    });
+  }
+  events.sort((a, b) => a.t - b.t);
+  return { projects, open: projects.flatMap((p) => p.open), fixed, events, delta };
+}
+
+/** Open findings grouped by advisory: one row for each, with every project it is open in. */
+function groupOpen(open) {
+  const by = new Map();
+  for (const o of open) {
+    if (!by.has(o.f.key)) by.set(o.f.key, { f: o.f, items: [] });
+    by.get(o.f.key).items.push(o);
+  }
+  return [...by.values()].map((g) => ({
+    ...g,
+    first: Math.min(...g.items.map((i) => i.first)),
+    versions: [...new Set(g.items.map((i) => i.version).filter(Boolean))],
+  }));
+}
+
+const projectRisk = (p) => p.exploitable * 1e8 + p.sev.critical * 1e6 + p.sev.high * 1e4 + p.sev.medium * 100 + p.sev.low + p.sev.unrated;
+const isStale = (p) => Date.now() - Date.parse(p.latest.created_at) > STALE_DAYS * DAY;
+
+/* ---------- cells ---------- */
+
+function advisoryLink(id) {
+  const a = el('a', 'vid', id);
+  if (/^CVE-\d{4}-\d+$/.test(id)) a.href = `/cve/${encodeURIComponent(id)}`;
+  else {
+    a.href = `https://osv.dev/vulnerability/${encodeURIComponent(id)}`;
+    a.rel = 'noopener noreferrer';
+    a.target = '_blank';
+  }
+  return a;
+}
+
+function findingCell(f, versions = []) {
+  const td = el('td', 'ff-finding');
+  const top = el('div', 'ff-pkg');
+  top.append(el('span', 'mono', f.package));
+  if (versions.length) top.append(el('span', 'mono faint', `@${versions.slice(0, 2).join(', ')}${versions.length > 2 ? ` +${versions.length - 2}` : ''}`));
+  const sub = el('div', 'ff-id');
+  sub.append(advisoryLink(f.id));
+  if (f.ecosystem) sub.append(el('span', 'faint', f.ecosystem));
+  td.append(top, sub);
+  return td;
+}
+
+const sevPill = (f) => el('span', `pill sm pill-${SEV_TONE[sevOf(f)]}`, SEV_LABEL[sevOf(f)]);
+function exploitCell(f) {
+  const x = exploitOf(f);
+  const td = el('td', 'c-x');
+  if (x === 'none') td.append(el('span', 'faint', '—'));
+  else {
+    const p = el('span', `pill sm pill-${X_TONE[x]}`, X_SHORT[x]);
+    p.title = X_LABEL[x];
+    td.append(p);
+  }
+  return td;
+}
+function fixCell(f) {
+  const td = el('td', 'c-fix');
+  if (f.fixedIn?.length) td.append(el('span', 'mono ff-fix', `→ ${f.fixedIn[0]}`));
+  else td.append(el('span', 'faint', 'No fix yet'));
+  return td;
+}
+function countCell(n, tone, className = '') {
+  return el('td', `r mono ${n ? `t-${tone}` : 'num0'} ${className}`.trim(), String(n));
+}
+
+/** What a run changed, from the findings rather than the totals. */
+function deltaCell(d) {
+  const cell = el('span', 'scans-change');
+  if (!d) cell.append(el('span', 'faint', '—'));
+  else if (d.skipped) cell.append(el('span', 't-med', 'Not compared'));
+  else if (d.first) cell.append(el('span', 'faint', d.open ? `First scan · ${d.open} open` : 'First scan · clean'));
+  else if (!d.added && !d.fixed) cell.append(el('span', 'faint', 'No change'));
+  else {
+    if (d.added) cell.append(el('span', 'is-worse', `+${d.added} new`));
+    if (d.fixed) cell.append(el('span', 'is-better', `${d.fixed} fixed`));
+  }
+  return cell;
+}
+
+function clickableRow(tr, href) {
+  tr.classList.add('is-click');
+  tr.tabIndex = 0;
+  tr.addEventListener('click', (event) => {
+    if (!event.target.closest('input, button, a, label')) location.assign(href);
+  });
+  tr.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target === tr) location.assign(href);
+  });
+}
+
+function stat(label, value, note, tone, onClick) {
+  const box = el(onClick ? 'button' : 'div', 'stat');
+  if (onClick) {
+    box.type = 'button';
+    box.addEventListener('click', onClick);
+  }
+  box.append(el('div', 'stat-label', label), el('div', `stat-value${tone ? ` v-${tone}` : ''}`, String(value)), el('div', 'stat-note', note));
+  return box;
+}
+
+/** Horizontal bars, each optionally a filter. */
+function bars(box, rows) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  box.replaceChildren(
+    ...rows.map((r) => {
+      const row = el(r.onClick && r.n ? 'button' : 'div', 'hbar');
+      if (row.tagName === 'BUTTON') {
+        row.type = 'button';
+        row.addEventListener('click', r.onClick);
+      }
+      const label = el('span', 'hbar-label');
+      label.append(el('span', `dot dot-${r.tone}`), document.createTextNode(r.label));
+      const track = el('span', 'hbar-track');
+      const fill = el('i');
+      fill.style.width = `${(r.n / max) * 100}%`;
+      fill.style.background = r.tone === 'none' ? 'var(--none)' : `var(--${r.tone})`;
+      track.append(fill);
+      row.append(label, track, el('span', 'hbar-n', String(r.n)));
+      return row;
+    }),
+  );
+}
+
+/** Open findings per day, all and exploitable, with a hover read-out. */
+function trendChart(box, series) {
+  // Drawn at the width it is shown at, so the axis text stays readable on a phone.
+  const W = Math.max(300, Math.round(box.clientWidth || 760));
+  const H = W < 520 ? 180 : 230;
+  const padL = 34;
+  const padR = 10;
+  const padT = 12;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const top = Math.max(...series.map((p) => p.all), 1);
+  const step = top <= 4 ? 1 : top <= 10 ? 2 : top <= 25 ? 5 : Math.ceil(top / 4 / 5) * 5;
+  const yMax = Math.ceil(top / step) * step;
+  const x = (i) => padL + (series.length > 1 ? (i / (series.length - 1)) * plotW : plotW / 2);
+  const y = (v) => padT + plotH - (v / yMax) * plotH;
+  const node = (tag, attrs, text) => {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text != null) n.textContent = text;
+    return n;
+  };
+
+  const svg = node('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', class: 'ov-svg' });
+  const last = series[series.length - 1];
+  svg.setAttribute('aria-label', `Open findings over the last ${series.length} days: ${last.all} open now, ${last.x} exploitable.`);
+  for (let v = 0; v <= yMax; v += step) {
+    svg.append(node('line', { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: 'ov-grid-line' }));
+    svg.append(node('text', { x: padL - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'ov-axis' }, String(v)));
+  }
+  const ticks = W < 520 ? 3 : 5;
+  for (let k = 0; k < ticks; k++) {
+    const i = Math.round((k / (ticks - 1)) * (series.length - 1));
+    svg.append(node('text', { x: x(i), y: H - 6, 'text-anchor': k === 0 ? 'start' : k === ticks - 1 ? 'end' : 'middle', class: 'ov-axis' }, k === ticks - 1 ? 'Today' : shortDate(series[i].t)));
+  }
+  // Step lines: the count holds until the next scan changes it.
+  const path = (key) =>
+    series.map((p, i) => (i === 0 ? `M${x(0)},${y(p[key])}` : `H${x(i)}V${y(p[key])}`)).join('');
+  svg.append(node('path', { d: `${path('all')}V${y(0)}H${x(0)}Z`, class: 'ov-area' }));
+  svg.append(node('path', { d: path('all'), class: 'ov-line' }));
+  svg.append(node('path', { d: path('x'), class: 'ov-line-x' }));
+
+  const guide = node('line', { y1: padT, y2: padT + plotH, class: 'ov-guide', visibility: 'hidden' });
+  const dotA = node('circle', { r: 3.5, class: 'ov-dot', visibility: 'hidden' });
+  const dotX = node('circle', { r: 3.5, class: 'ov-dot-x', visibility: 'hidden' });
+  const hit = node('rect', { x: padL, y: padT, width: plotW, height: plotH, fill: 'transparent' });
+  svg.append(guide, dotA, dotX, hit);
+
+  const tip = el('div', 'ov-tip');
+  tip.hidden = true;
+  const show = (event) => {
+    const rect = svg.getBoundingClientRect();
+    const sx = ((event.clientX - rect.left) / rect.width) * W;
+    const i = Math.min(series.length - 1, Math.max(0, Math.round(((sx - padL) / plotW) * (series.length - 1))));
+    const p = series[i];
+    for (const n of [guide, dotA, dotX]) n.setAttribute('visibility', 'visible');
+    guide.setAttribute('x1', x(i));
+    guide.setAttribute('x2', x(i));
+    dotA.setAttribute('cx', x(i));
+    dotA.setAttribute('cy', y(p.all));
+    dotX.setAttribute('cx', x(i));
+    dotX.setAttribute('cy', y(p.x));
+    tip.replaceChildren(
+      el('div', 'ov-tip-date', i === series.length - 1 ? 'Today' : new Date(p.t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })),
+      el('div', null, `${plural(p.all, 'open finding')}`),
+      el('div', 't-crit', `${p.x} exploitable`),
+    );
+    tip.hidden = false;
+    const left = (x(i) / W) * 100;
+    tip.style.left = `${Math.min(Math.max(left, 12), 88)}%`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    for (const n of [guide, dotA, dotX]) n.setAttribute('visibility', 'hidden');
+  };
+  hit.addEventListener('pointermove', show);
+  hit.addEventListener('pointerleave', hide);
+  box.replaceChildren(svg, tip);
+}
+
+function trendSeries(events, days) {
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  const first = end.getTime() - (days - 1) * DAY;
+  const out = [];
+  let i = 0;
+  let all = 0;
+  let xs = 0;
+  for (let d = 0; d < days; d++) {
+    const t = first + d * DAY;
+    while (i < events.length && events[i].t <= t) {
+      all += events[i].d;
+      if (events[i].x) xs += events[i].d;
+      i += 1;
+    }
+    out.push({ t: Math.min(t, Date.now()), all, x: xs });
+  }
+  return out;
+}
+
+/** A checkbox list for one filter, counted against every other filter. */
+function facetList(box, values, chosen, counts, labelFor, dotFor, onChange) {
+  box.replaceChildren(
+    ...values.map((v) => {
+      const label = el('label', 'chk');
+      const input = Object.assign(document.createElement('input'), { type: 'checkbox', checked: chosen.has(v) });
+      input.addEventListener('change', () => {
+        if (input.checked) chosen.add(v);
+        else chosen.delete(v);
+        onChange();
+      });
+      const left = el('span');
+      left.append(input);
+      if (dotFor) left.append(el('span', `dot dot-${dotFor(v)}`));
+      left.append(document.createTextNode(labelFor(v)));
+      const n = counts.get(v) ?? 0;
+      label.append(left, el('span', null, String(n)));
+      label.dataset.empty = String(n === 0 && !chosen.has(v));
+      return label;
+    }),
+  );
+  box.closest('.filter-group').hidden = values.length === 0;
+}
+
+function pager(box, page, pages, go) {
+  box.replaceChildren();
+  if (pages <= 1) return;
+  const prev = el('button', 'btn2 sm', '← Previous');
+  const next = el('button', 'btn2 sm', 'Next →');
+  prev.disabled = page <= 1;
+  next.disabled = page >= pages;
+  prev.onclick = () => go(page - 1);
+  next.onclick = () => go(page + 1);
+  const nav = el('span', 'scans-pager-nav');
+  nav.append(prev, next);
+  box.append(el('span', null, `Page ${page} of ${pages}`), nav);
+}
+
+function chipBar(bar, text, chips, rerender) {
+  bar.replaceChildren(el('span', null, text));
+  for (const [label, clear] of chips) {
+    const c = el('span', 'chip');
+    c.append(el('span', null, label));
+    const x = el('button', null, '×');
+    x.type = 'button';
+    x.setAttribute('aria-label', `Remove filter ${label}`);
+    x.addEventListener('click', () => {
+      clear();
+      rerender();
+    });
+    c.append(x);
+    bar.append(c);
+  }
+}
+
+function exportRows(name, rows, format) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  if (format === 'json') {
+    download(`cvefeed-${name}-${stamp}.json`, 'application/json', JSON.stringify(rows, null, 2));
+    return;
+  }
+  const head = Object.keys(rows[0] ?? { empty: '' });
+  download(`cvefeed-${name}-${stamp}.csv`, 'text/csv', [head.join(','), ...rows.map((r) => head.map((k) => csvCell(r[k])).join(','))].join('\r\n'));
+}
+
 async function overview() {
-  const loaded = await loadAllScans();
+  const [loaded, idx] = await Promise.all([loadAllScans(), api('/scans/findings')]);
   if (!loaded.ok) return failed(loaded);
   $('scans-loading').hidden = true;
 
   let scans = loaded.scans;
+  let index = idx.ok ? idx.payload : { scans: [], findings: [] };
+  if (!idx.ok) notice('Findings could not be worked out just now, so only the scan log is complete. Reload to try again.', 'warn');
   if (new URLSearchParams(location.search).get('deleted')) notice('The scan was deleted.', 'info');
 
   if (!scans.length) {
@@ -290,16 +663,29 @@ async function overview() {
     return;
   }
   $('scans-app').hidden = false;
-  $('scans-export').hidden = false;
 
-  let projects = indexProjects(scans);
+  let A = analyse(scans, index);
 
   /* ---------- state, kept in the URL ---------- */
 
   const params = new URLSearchParams(location.search);
   const set = (name) => new Set((params.get(name) ?? '').split(',').filter(Boolean));
+  const requested = params.get('view');
   const state = {
-    view: params.get('view') === 'scans' || params.get('project') ? 'scans' : 'projects',
+    view: VIEWS.includes(requested) ? requested : params.get('project') ? 'scans' : 'overview',
+    period: ['7', '90'].includes(params.get('period')) ? Number(params.get('period')) : 30,
+    // findings
+    fstatus: params.get('status') === 'fixed' ? 'fixed' : 'open',
+    fq: params.get('fq') ?? '',
+    fsev: set('sev'),
+    fx: set('x'),
+    feco: set('feco'),
+    fproj: set('fproj'),
+    fpage: Math.max(Number.parseInt(params.get('fpage'), 10) || 1, 1),
+    // projects
+    pq: params.get('pq') ?? '',
+    pstatus: ['exposed', 'clean', 'stale'].includes(params.get('pstatus')) ? params.get('pstatus') : 'all',
+    // scans
     q: params.get('q') ?? '',
     range: ['1', '7', '30'].includes(params.get('range')) ? params.get('range') : 'all',
     findings: set('find'),
@@ -312,190 +698,437 @@ async function overview() {
     page: Math.max(Number.parseInt(params.get('page'), 10) || 1, 1),
   };
   const selected = new Set();
+  const expanded = new Set();
 
-  function writeUrl() {
+  function url() {
     const q = new URLSearchParams();
-    if (state.view === 'scans') q.set('view', 'scans');
-    if (state.q) q.set('q', state.q);
-    if (state.range !== 'all') q.set('range', state.range);
-    for (const name of ['findings', 'source', 'key', 'eco']) {
-      if (state[name].size) q.set(name === 'findings' ? 'find' : name, [...state[name]].join(','));
+    if (state.view !== 'overview') q.set('view', state.view);
+    const put = (k, v, skip) => {
+      if (v && v !== skip) q.set(k, v);
+    };
+    if (state.view === 'overview') put('period', String(state.period), '30');
+    if (state.view === 'findings') {
+      put('status', state.fstatus, 'open');
+      put('fq', state.fq);
+      put('sev', [...state.fsev].join(','));
+      put('x', [...state.fx].join(','));
+      put('feco', [...state.feco].join(','));
+      put('fproj', [...state.fproj].join(','));
+      put('fpage', String(state.fpage), '1');
     }
-    if (state.project) q.set('project', state.project);
-    if (state.sort !== 'created_at' || state.dir !== 'desc') {
-      q.set('sort', state.sort);
-      q.set('dir', state.dir);
+    if (state.view === 'projects') {
+      put('pq', state.pq);
+      put('pstatus', state.pstatus, 'all');
     }
-    if (state.page > 1) q.set('page', String(state.page));
+    if (state.view === 'scans') {
+      put('q', state.q);
+      put('range', state.range, 'all');
+      for (const name of ['findings', 'source', 'key', 'eco']) put(name === 'findings' ? 'find' : name, [...state[name]].join(','));
+      put('project', state.project);
+      if (state.sort !== 'created_at' || state.dir !== 'desc') {
+        q.set('sort', state.sort);
+        q.set('dir', state.dir);
+      }
+      put('page', String(state.page), '1');
+    }
     const text = q.toString();
-    history.replaceState(null, '', `${location.pathname}${text ? `?${text}` : ''}`);
+    return `${location.pathname}${text ? `?${text}` : ''}`;
   }
 
-  /* ---------- KPIs ---------- */
+  function go(view, patch = {}) {
+    Object.assign(state, patch, { view });
+    history.pushState(null, '', url());
+    render();
+    window.scrollTo({ top: 0 });
+  }
 
-  function kpis() {
-    const latest = [...projects.values()].map((runs) => runs[runs.length - 1]);
-    const exposed = latest.filter((s) => s.vulnerable > 0).length;
-    const exploitable = latest.reduce((n, s) => n + (s.with_exploit ?? 0), 0);
-    const vulnerable = latest.reduce((n, s) => n + (s.vulnerable ?? 0), 0);
-    const now = Date.now();
-    const month = scans.filter((s) => now - Date.parse(s.created_at) < 30 * DAY).length;
-    const week = scans.filter((s) => now - Date.parse(s.created_at) < 7 * DAY).length;
-    const last = scans[0];
+  /* ---------- overview ---------- */
 
-    const card = (label, value, note, tone, onClick) => {
-      const box = el(onClick ? 'button' : 'div', 'stat');
-      if (onClick) {
-        box.type = 'button';
-        box.addEventListener('click', onClick);
-      }
-      box.append(el('div', 'stat-label', label), el('div', `stat-value${tone ? ` v-${tone}` : ''}`, String(value)), el('div', 'stat-note', note));
-      return box;
-    };
-    const filterTo = (finding) => () => {
-      Object.assign(state, { view: 'scans', findings: new Set([finding]), page: 1 });
-      render();
-      $('view-scans').scrollIntoView({ block: 'start', behavior: 'smooth' });
-    };
+  function renderOverview() {
+    const since = Date.now() - state.period * DAY;
+    const groups = groupOpen(A.open);
+    const xs = A.open.filter((o) => isExploitable(o.f));
+    const wild = A.open.filter((o) => exploitOf(o.f) === 'wild').length;
+    const crit = A.open.filter((o) => sevOf(o.f) === 'critical').length;
+    const critHigh = crit + A.open.filter((o) => sevOf(o.f) === 'high').length;
+    const exposed = A.projects.filter((p) => p.open.length).length;
+    const fixedP = A.fixed.filter((f) => f.at >= since).length;
+    const newP = A.events.filter((e) => e.d > 0 && e.t >= since).length;
+    const ttf = median(A.fixed.map((f) => f.at - f.first));
+    const per = `${state.period} days`;
 
-    $('scans-kpis').replaceChildren(
-      card('Exploitable now', exploitable, 'packages with known exploit code, latest scans', exploitable ? 'crit' : 'low', exploitable ? filterTo('exploitable') : null),
-      card('Vulnerable now', vulnerable, 'packages with advisories, latest scans', vulnerable ? 'high' : 'low', vulnerable ? filterTo('vulnerable') : null),
-      card('Exposed projects', `${exposed}/${projects.size}`, exposed ? `${plural(exposed, 'lockfile')} with findings` : 'every lockfile is clean', exposed ? 'high' : 'low'),
-      card('Scans · 30 days', month, `${week} in the last 7 days`),
-      card('Last scan', ago(last.created_at), `${SOURCE_LABEL[last.source] ?? last.source} · ${projectOf(last)}`),
+    $('ov-kpis').replaceChildren(
+      stat('Open findings', A.open.length, `${plural(groups.length, 'advisory', 'advisories')} across ${plural(A.projects.length, 'project')}`, '', () => go('findings', { fstatus: 'open', fpage: 1 })),
+      stat('Exploitable', xs.length, wild ? `${wild} exploited in the wild` : 'with exploit code or a PoC', xs.length ? 'crit' : 'low', xs.length ? () => go('findings', { fstatus: 'open', fx: new Set(['wild', 'code', 'poc']), fpage: 1 }) : null),
+      stat('Critical & high', critHigh, `${crit} critical`, critHigh ? 'high' : 'low', critHigh ? () => go('findings', { fstatus: 'open', fsev: new Set(['critical', 'high']), fpage: 1 }) : null),
+      stat('Exposed projects', `${exposed}/${A.projects.length}`, `${A.projects.length - exposed} clean`, exposed ? 'high' : 'low', exposed ? () => go('projects', { pstatus: 'exposed' }) : null),
+      stat(`Fixed · ${per}`, fixedP, `${newP} new in the same ${per}`, fixedP ? 'low' : '', fixedP ? () => go('findings', { fstatus: 'fixed', fpage: 1 }) : null),
+      stat('Time to fix', ttf == null ? '—' : duration(ttf), ttf == null ? 'nothing fixed yet' : `median of ${plural(A.fixed.length, 'fix', 'fixes')}`),
     );
+
+    const series = trendSeries(A.events, state.period);
+    const firstOpen = series[0].all;
+    const lastOpen = series[series.length - 1].all;
+    const move = lastOpen - firstOpen;
+    $('ov-trend-sub').textContent = `As of each day's latest scans. ${move === 0 ? 'Level' : move > 0 ? `Up ${move}` : `Down ${-move}`} over ${per}.`;
+    trendChart($('ov-trend'), series);
+    for (const b of $('ws-period').querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.period) === state.period));
+
+    bars(
+      $('ov-sev'),
+      SEV_ORDER.filter((s) => s !== 'unrated' || A.open.some((o) => sevOf(o.f) === 'unrated')).map((s) => ({
+        label: SEV_LABEL[s],
+        n: A.open.filter((o) => sevOf(o.f) === s).length,
+        tone: SEV_TONE[s] === 'quiet' ? 'none' : SEV_TONE[s],
+        onClick: () => go('findings', { fstatus: 'open', fsev: new Set([s]), fx: new Set(), fpage: 1 }),
+      })),
+    );
+    bars(
+      $('ov-exploit'),
+      X_ORDER.map((k) => ({
+        label: X_LABEL[k],
+        n: A.open.filter((o) => exploitOf(o.f) === k).length,
+        tone: X_TONE[k],
+        onClick: () => go('findings', { fstatus: 'open', fx: new Set([k]), fsev: new Set(), fpage: 1 }),
+      })),
+    );
+
+    const top = groups.sort((a, b) => findingRisk(b.f) - findingRisk(a.f) || a.first - b.first).slice(0, 6);
+    $('ov-fix').replaceChildren(
+      ...(top.length
+        ? top.map((g) => {
+            const tr = el('tr');
+            const sev = el('td');
+            sev.append(sevPill(g.f));
+            tr.append(findingCell(g.f, g.versions), sev, exploitCell(g.f), fixCell(g.f), el('td', 'r mono', String(g.items.length)));
+            clickableRow(tr, `/scans/${g.items[0].scanId}`);
+            return tr;
+          })
+        : [emptyRow(5, 'Nothing is open. Every project came back clean on its latest complete scan.')]),
+    );
+
+    const risky = [...A.projects].sort((a, b) => projectRisk(b) - projectRisk(a)).slice(0, 6);
+    $('ov-projects').replaceChildren(
+      ...risky.map((p) => {
+        const tr = el('tr');
+        const name = el('td', 'scans-project');
+        name.append(fileLink(p.name, `/scans/${p.latest.id}`));
+        name.append(el('div', 'cell-note', `${ago(p.latest.created_at)}${isStale(p) ? ' · stale' : ''}`));
+        tr.append(name, countCell(p.sev.critical, 'crit'), countCell(p.sev.high, 'high'), countCell(p.sev.medium, 'med'), countCell(p.sev.low, 'low'));
+        clickableRow(tr, `/scans/${p.latest.id}`);
+        return tr;
+      }),
+    );
+
+    $('ov-activity').replaceChildren(
+      ...scans.slice(0, 6).map((s) => {
+        const tr = el('tr');
+        const when = el('td', 'scans-when', ago(s.created_at));
+        when.title = fullDate(s.created_at);
+        const proj = el('td', 'scans-project');
+        proj.append(fileLink(projectOf(s), `/scans/${s.id}`));
+        const src = el('td', 'c-src');
+        src.append(sourceBadge(s));
+        const change = el('td');
+        change.append(deltaCell(A.delta.get(s.id)));
+        tr.append(when, proj, src, change);
+        clickableRow(tr, `/scans/${s.id}`);
+        return tr;
+      }),
+    );
+
+    const now = Date.now();
+    const recent = (days) => scans.filter((s) => now - Date.parse(s.created_at) < days * DAY);
+    const fresh = A.projects.filter((p) => now - Date.parse(p.latest.created_at) < 7 * DAY).length;
+    const stale = A.projects.filter(isStale).length;
+    const month = recent(30);
+    const ci = month.filter((s) => s.source === 'action').length;
+    const incomplete = month.filter((s) => s.osv_ok === false).length;
+    const cov = $('ov-coverage');
+    cov.replaceChildren();
+    const kv = (k, v, tone, onClick) => {
+      const row = el('div', 'kv');
+      let value = el('span', tone ? `t-${tone}` : null, v);
+      if (onClick) {
+        value = el('button', 'link-btn', v);
+        value.type = 'button';
+        value.addEventListener('click', onClick);
+      }
+      row.append(el('span', null, k), value);
+      cov.append(row);
+    };
+    kv('Scanned in the last 7 days', `${fresh} of ${plural(A.projects.length, 'project')}`, fresh < A.projects.length ? 'med' : 'low');
+    kv(`Not scanned in ${STALE_DAYS} days`, String(stale), stale ? 'med' : '', stale ? () => go('projects', { pstatus: 'stale' }) : null);
+    kv('Run from CI, last 30 days', month.length ? `${Math.round((ci / month.length) * 100)}% of ${plural(month.length, 'scan')}` : 'No scans');
+    kv('Incomplete, last 30 days', String(incomplete), incomplete ? 'med' : '');
+    kv('Ecosystems', [...new Set(scans.flatMap((s) => s.ecosystems ?? []))].sort().join(', ') || '—');
+    const oldest = A.open.length ? Math.min(...A.open.map((o) => o.first)) : null;
+    kv('Oldest open finding', oldest ? duration(now - oldest) : '—', oldest && now - oldest > 30 * DAY ? 'high' : '');
   }
 
-  /* ---------- activity chart ---------- */
+  function emptyRow(cols, text) {
+    const tr = el('tr');
+    const td = el('td', 'ws-empty-cell', text);
+    td.colSpan = cols;
+    tr.append(td);
+    return tr;
+  }
 
-  function chart() {
-    const days = 30;
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const first = start.getTime() - (days - 1) * DAY;
-    const buckets = Array.from({ length: days }, (_, i) => ({ t: first + i * DAY, exploitable: 0, vulnerable: 0, clean: 0, incomplete: 0, total: 0 }));
-    for (const s of scans) {
-      const t = Date.parse(s.created_at);
-      const i = Math.floor((t - first) / DAY);
-      if (i < 0 || i >= days) continue;
-      buckets[i][riskOf(s)] += 1;
-      buckets[i].total += 1;
+  /* ---------- findings ---------- */
+
+  function findingMatches(f, project, skip) {
+    if (state.fq) {
+      const hay = `${f.package} ${f.id} ${f.summary ?? ''} ${f.ecosystem ?? ''}`.toLowerCase();
+      if (!hay.includes(state.fq.toLowerCase())) return false;
     }
-    const max = Math.max(1, ...buckets.map((b) => b.total));
-    const W = 900;
-    const H = 150;
-    const padL = 28;
-    const padB = 22;
-    const plotH = H - padB - 8;
-    const slot = (W - padL) / days;
-    const bw = Math.max(4, slot * 0.62);
+    if (skip !== 'sev' && state.fsev.size && !state.fsev.has(sevOf(f))) return false;
+    if (skip !== 'x' && state.fx.size && !state.fx.has(exploitOf(f))) return false;
+    if (skip !== 'eco' && state.feco.size && !state.feco.has(f.ecosystem ?? '')) return false;
+    if (skip !== 'proj' && state.fproj.size && !state.fproj.has(project)) return false;
+    return true;
+  }
 
-    const svg = document.createElementNS(SVG, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.setAttribute('class', 'scans-chart-svg');
-    svg.setAttribute('role', 'img');
-    const total = buckets.reduce((n, b) => n + b.total, 0);
-    svg.setAttribute('aria-label', `${plural(total, 'scan')} in the last 30 days`);
+  /** The findings view's rows: open advisories grouped, or fixed ones as they happened. */
+  function findingRows(skip) {
+    if (state.fstatus === 'fixed') return A.fixed.filter((x) => findingMatches(x.f, x.project, skip)).sort((a, b) => b.at - a.at);
+    const items = A.open.filter((o) => findingMatches(o.f, o.project, skip));
+    return groupOpen(items).sort((a, b) => findingRisk(b.f) - findingRisk(a.f) || a.first - b.first);
+  }
 
-    const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, Math.round(max / 2), max];
-    for (const v of ticks) {
-      const y = 8 + plotH - (v / max) * plotH;
-      const line = document.createElementNS(SVG, 'line');
-      Object.entries({ x1: padL, x2: W, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1 }).forEach(([k, val]) => line.setAttribute(k, val));
-      const label = document.createElementNS(SVG, 'text');
-      Object.entries({ x: padL - 8, y: y + 4, 'text-anchor': 'end', class: 'scans-axis' }).forEach(([k, val]) => label.setAttribute(k, val));
-      label.textContent = String(v);
-      svg.append(line, label);
+  function renderFindings() {
+    const rerender = () => {
+      state.fpage = 1;
+      render();
+    };
+    const pool = state.fstatus === 'fixed' ? A.fixed : A.open;
+    const count = (skip, valueOf) => {
+      const m = new Map();
+      for (const o of pool) {
+        if (!findingMatches(o.f, o.project, skip)) continue;
+        const v = valueOf(o);
+        m.set(v, (m.get(v) ?? 0) + 1);
+      }
+      return m;
+    };
+    facetList($('ff-sev'), SEV_ORDER.filter((s) => s !== 'unrated' || pool.some((o) => sevOf(o.f) === 'unrated')), state.fsev, count('sev', (o) => sevOf(o.f)), (v) => SEV_LABEL[v], (v) => (SEV_TONE[v] === 'quiet' ? 'none' : SEV_TONE[v]), rerender);
+    facetList($('ff-x'), X_ORDER, state.fx, count('x', (o) => exploitOf(o.f)), (v) => X_LABEL[v], (v) => X_TONE[v], rerender);
+    facetList($('ff-eco'), [...new Set(pool.map((o) => o.f.ecosystem ?? ''))].filter(Boolean).sort(), state.feco, count('eco', (o) => o.f.ecosystem ?? ''), (v) => v, null, rerender);
+    facetList($('ff-proj'), [...new Set(pool.map((o) => o.project))].sort(), state.fproj, count('proj', (o) => o.project), (v) => v, null, rerender);
+    if ($('ff-q').value !== state.fq) $('ff-q').value = state.fq;
+    const on = state.fsev.size + state.fx.size + state.feco.size + state.fproj.size + Boolean(state.fq);
+    $('ff-count').textContent = on ? ` · ${on} on` : '';
+
+    $('ff-n-open').textContent = String(groupOpen(A.open).length);
+    $('ff-n-fixed').textContent = String(A.fixed.length);
+    for (const b of $('ff-status').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.status === state.fstatus));
+
+    const rows = findingRows();
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    state.fpage = Math.min(state.fpage, pages);
+    const start = (state.fpage - 1) * PAGE_SIZE;
+    const page = rows.slice(start, start + PAGE_SIZE);
+    const what = state.fstatus === 'fixed' ? 'fix' : 'finding';
+    chipBar(
+      $('ff-showing'),
+      rows.length ? `${start + 1}–${start + page.length} of ${plural(rows.length, what, what === 'fix' ? 'fixes' : 'findings')}${state.fstatus === 'open' ? ', most exploitable first' : ', newest first'}` : 'Nothing to show',
+      [
+        ...(state.fq ? [[`“${state.fq}”`, () => (state.fq = '')]] : []),
+        ...[...state.fsev].map((v) => [SEV_LABEL[v], () => state.fsev.delete(v)]),
+        ...[...state.fx].map((v) => [X_LABEL[v], () => state.fx.delete(v)]),
+        ...[...state.feco].map((v) => [v, () => state.feco.delete(v)]),
+        ...[...state.fproj].map((v) => [v, () => state.fproj.delete(v)]),
+      ],
+      rerender,
+    );
+
+    const head = el('tr');
+    const th = (text, cls) => el('th', cls, text);
+    if (state.fstatus === 'open') head.append(th('', 'c-exp'), th('Finding'), th('Severity'), th('Exploit', 'c-x'), th('Fix', 'c-fix'), th('Projects', 'r'), th('Open for', 'r c-age'));
+    else head.append(th('Finding'), th('Severity'), th('Project', 'c-proj'), th('Fixed', 'r'), th('Took', 'r c-age'));
+    $('ff-head').replaceChildren(head);
+
+    $('ff-none').hidden = rows.length > 0;
+    $('ff-none-text').textContent = pool.length
+      ? 'No findings match these filters.'
+      : state.fstatus === 'fixed'
+        ? 'Nothing has been fixed yet. When a finding disappears from a project’s next complete scan, it shows up here.'
+        : 'Nothing is open. Every project came back clean on its latest complete scan.';
+    $('ff-wrap').hidden = rows.length === 0;
+
+    const body = [];
+    for (const r of page) {
+      const tr = el('tr', 'ff-row');
+      if (state.fstatus === 'fixed') {
+        const sev = el('td');
+        sev.append(sevPill(r.f));
+        const proj = el('td', 'scans-project c-proj');
+        proj.append(fileLink(r.project, `/scans/${r.scanId}`));
+        const when = el('td', 'r scans-when', ago(new Date(r.at).toISOString()));
+        when.title = fullDate(new Date(r.at).toISOString());
+        tr.append(findingCell(r.f, [r.version]), sev, proj, when, el('td', 'r mono c-age', duration(r.at - r.first)));
+        clickableRow(tr, `/scans/${r.scanId}`);
+        body.push(tr);
+        continue;
+      }
+      const open = expanded.has(r.f.key);
+      const toggle = el('button', 'ff-toggle');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} details of ${r.f.id} in ${r.f.package}`);
+      toggle.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5L7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      const flip = () => {
+        if (expanded.has(r.f.key)) expanded.delete(r.f.key);
+        else expanded.add(r.f.key);
+        renderFindings();
+      };
+      toggle.addEventListener('click', flip);
+      const exp = el('td', 'c-exp');
+      exp.append(toggle);
+      const sev = el('td');
+      sev.append(sevPill(r.f));
+      const projectsCell = el('td', 'r mono', String(r.items.length));
+      projectsCell.title = r.items.map((i) => i.project).join('\n');
+      const age = el('td', 'r mono c-age', duration(Date.now() - r.first));
+      age.title = `First seen ${fullDate(new Date(r.first).toISOString())} (within your kept history)`;
+      tr.append(exp, findingCell(r.f, r.versions), sev, exploitCell(r.f), fixCell(r.f), projectsCell, age);
+      tr.classList.toggle('is-open', open);
+      tr.classList.add('is-click');
+      tr.addEventListener('click', (event) => {
+        if (!event.target.closest('a, button')) flip();
+      });
+      body.push(tr);
+
+      if (open) {
+        const more = el('tr', 'ff-detail');
+        const td = el('td');
+        td.colSpan = 7;
+        if (r.f.summary) td.append(el('p', 'ff-summary', r.f.summary));
+        const facts = el('div', 'ff-facts');
+        if (r.f.cvss != null) facts.append(el('span', null, `CVSS ${r.f.cvss}`));
+        facts.append(el('span', null, X_LABEL[exploitOf(r.f)]));
+        if (r.f.fixedIn?.length) facts.append(el('span', null, `Fixed in ${r.f.fixedIn.join(', ')}`));
+        const advisory = advisoryLink(r.f.id);
+        advisory.textContent = /^CVE-/.test(r.f.id) ? 'Open the CVE record →' : 'Open the advisory →';
+        facts.append(advisory);
+        td.append(facts);
+        const list = el('ul', 'ff-where');
+        for (const i of [...r.items].sort((a, b) => a.first - b.first)) {
+          const li = el('li');
+          li.append(fileLink(i.project, `/scans/${i.scanId}`), el('span', 'mono faint', `@${i.version || '?'}`), el('span', 'faint', `open since ${shortDate(i.first)}`));
+          list.append(li);
+        }
+        td.append(el('div', 'lbl', `Open in ${plural(r.items.length, 'project')}`), list);
+        more.append(td);
+        body.push(more);
+      }
     }
-
-    buckets.forEach((b, i) => {
-      const x = padL + i * slot + (slot - bw) / 2;
-      const g = document.createElementNS(SVG, 'g');
-      g.setAttribute('class', 'scans-bar');
-      const title = document.createElementNS(SVG, 'title');
-      const date = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      const parts = ['exploitable', 'vulnerable', 'incomplete', 'clean'].filter((k) => b[k]).map((k) => `${b[k]} ${RISK_LABEL[k].toLowerCase()}`);
-      title.textContent = `${date}: ${plural(b.total, 'scan')}${parts.length ? ` (${parts.join(', ')})` : ''}`;
-      g.append(title);
-      // A full-height hit area, so an empty day still answers a hover.
-      const hit = document.createElementNS(SVG, 'rect');
-      Object.entries({ x: padL + i * slot, y: 8, width: slot, height: plotH, fill: 'transparent' }).forEach(([k, val]) => hit.setAttribute(k, val));
-      g.append(hit);
-      let y = 8 + plotH;
-      for (const k of ['clean', 'incomplete', 'vulnerable', 'exploitable']) {
-        if (!b[k]) continue;
-        const h = (b[k] / max) * plotH;
-        y -= h;
-        const r = document.createElementNS(SVG, 'rect');
-        Object.entries({ x, y, width: bw, height: Math.max(h - 1, 1), rx: 2, fill: RISK_COLOR[k] }).forEach(([key, val]) => r.setAttribute(key, val));
-        g.append(r);
-      }
-      if (i % 5 === 4 || i === days - 1) {
-        const label = document.createElementNS(SVG, 'text');
-        Object.entries({ x: x + bw / 2, y: H - 6, 'text-anchor': 'middle', class: 'scans-axis' }).forEach(([k, val]) => label.setAttribute(k, val));
-        label.textContent = i === days - 1 ? 'Today' : date;
-        g.append(label);
-      }
-      svg.append(g);
+    $('ff-rows').replaceChildren(...body);
+    pager($('ff-pager'), state.fpage, pages, (p) => {
+      state.fpage = p;
+      render();
+      $('view-findings').scrollIntoView({ block: 'start' });
     });
-    $('scans-chart').replaceChildren(svg);
+    return rows;
+  }
+
+  function findingsExport() {
+    const iso = (t) => new Date(t).toISOString();
+    if (state.fstatus === 'fixed') {
+      return findingRows().map((x) => ({
+        advisory: x.f.id, package: x.f.package, ecosystem: x.f.ecosystem ?? '', version: x.version, severity: sevOf(x.f), cvss: x.f.cvss ?? '',
+        exploit: X_LABEL[exploitOf(x.f)], project: x.project, first_seen: iso(x.first), fixed_at: iso(x.at), days_to_fix: ((x.at - x.first) / DAY).toFixed(1),
+        scan_url: `${location.origin}/scans/${x.scanId}`,
+      }));
+    }
+    return findingRows().flatMap((g) =>
+      g.items.map((i) => ({
+        advisory: g.f.id, package: g.f.package, ecosystem: g.f.ecosystem ?? '', version: i.version, severity: sevOf(g.f), cvss: g.f.cvss ?? '',
+        exploit: X_LABEL[exploitOf(g.f)], fixed_in: g.f.fixedIn ?? [], project: i.project, first_seen: iso(i.first),
+        summary: g.f.summary ?? '', scan_url: `${location.origin}/scans/${i.scanId}`,
+      })),
+    );
   }
 
   /* ---------- projects ---------- */
 
-  function projectRows() {
-    const rows = [...projects.entries()].map(([name, runs]) => ({ name, runs, latest: runs[runs.length - 1] }));
-    rows.sort((a, b) => riskScore(b.latest) - riskScore(a.latest) || Date.parse(b.latest.created_at) - Date.parse(a.latest.created_at));
-    $('n-projects').textContent = String(rows.length);
+  function projectList() {
+    return A.projects
+      .filter((p) => {
+        if (state.pq && !p.name.toLowerCase().includes(state.pq.toLowerCase())) return false;
+        if (state.pstatus === 'exposed') return p.open.length > 0;
+        if (state.pstatus === 'clean') return p.open.length === 0;
+        if (state.pstatus === 'stale') return isStale(p);
+        return true;
+      })
+      .sort((a, b) => projectRisk(b) - projectRisk(a) || Date.parse(b.latest.created_at) - Date.parse(a.latest.created_at));
+  }
 
-    $('project-rows').replaceChildren(
-      ...rows.map(({ name, runs, latest }) => {
-        const tr = el('tr', 'scans-row');
-        tr.tabIndex = 0;
-        const open = () => location.assign(`/scans/${latest.id}`);
-        tr.addEventListener('click', (event) => {
-          if (!event.target.closest('button, a')) open();
-        });
-        tr.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' && event.target === tr) open();
-        });
+  function renderProjects() {
+    for (const b of $('pp-status').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.status === state.pstatus));
+    if ($('pp-q').value !== state.pq) $('pp-q').value = state.pq;
+    const list = projectList();
+    $('pp-none').hidden = list.length > 0;
+    $('pp-rows').closest('.tablewrap').hidden = list.length === 0;
+    $('pp-rows').replaceChildren(
+      ...list.map((p) => {
+        const tr = el('tr');
+        const name = el('td', 'scans-project');
+        name.append(fileLink(p.name, `/scans/${p.latest.id}`));
+        if (p.latest.ecosystems?.length) name.append(el('div', 'cell-note', p.latest.ecosystems.join(', ')));
 
-        const proj = el('td', 'scans-project');
-        proj.append(fileLink(name, `/scans/${latest.id}`));
-        if (latest.ecosystems?.length) proj.append(el('div', 'cell-note', latest.ecosystems.join(', ')));
+        const status = el('td');
+        const pills = el('span', 'pills scans-pills');
+        if (p.latest.osv_ok === false) pills.append(el('span', 'pill sm pill-med', 'Incomplete'));
+        if (p.exploitable) pills.append(el('span', 'pill sm pill-crit', 'Exploitable'));
+        else if (p.open.length) pills.append(el('span', 'pill sm pill-high', 'Vulnerable'));
+        else pills.append(el('span', 'pill sm pill-low', 'Clean'));
+        if (isStale(p)) pills.append(el('span', 'pill sm pill-quiet', 'Stale'));
+        status.append(pills);
 
-        const found = el('td');
-        found.append(findingPills(latest));
-
-        const trend = el('td', 'scans-trend');
-        trend.append(sparkline(runs.slice(-16).map((s) => ({ value: s.vulnerable ?? 0, risk: riskOf(s) }))));
-
-        const change = el('td', 'c-change');
-        change.append(changeCell(latest, latest._prev));
-
-        const count = el('td', 'r c-count');
-        const runsButton = el('button', 'link-btn', String(runs.length));
-        runsButton.type = 'button';
-        runsButton.title = `Every scan of ${name}`;
-        runsButton.addEventListener('click', () => {
-          Object.assign(state, { view: 'scans', project: name, page: 1 });
-          render();
-        });
-        count.append(runsButton);
+        const trend = el('td', 'scans-trend c-trend');
+        trend.append(sparkline(p.runs.slice(-16).map((s) => ({ value: s.vulnerable ?? 0, risk: riskOf(s) }))));
 
         const last = el('td', 'scans-when');
-        const when = el('div', null, ago(latest.created_at));
-        when.title = fullDate(latest.created_at);
-        last.append(when, sourceBadge(latest));
+        const when = el('div', null, ago(p.latest.created_at));
+        when.title = fullDate(p.latest.created_at);
+        last.append(when, sourceBadge(p.latest));
 
-        tr.append(proj, found, trend, change, count, last);
+        const count = el('td', 'r c-count');
+        const runs = el('button', 'link-btn', String(p.runs.length));
+        runs.type = 'button';
+        runs.title = `Every scan of ${p.name}`;
+        runs.addEventListener('click', () => go('scans', { project: p.name, page: 1 }));
+        count.append(runs);
+
+        tr.append(
+          name,
+          status,
+          countCell(p.sev.critical, 'crit'),
+          countCell(p.sev.high, 'high'),
+          countCell(p.sev.medium, 'med', 'c-ml'),
+          countCell(p.sev.low, 'low', 'c-ml'),
+          countCell(p.exploitable, 'crit', 'c-x'),
+          el('td', `r mono c-age ${p.oldest ? '' : 'num0'}`, p.oldest ? duration(Date.now() - p.oldest) : '—'),
+          trend,
+          last,
+          count,
+        );
+        clickableRow(tr, `/scans/${p.latest.id}`);
         return tr;
       }),
     );
+    return list;
   }
 
-  /* ---------- all scans: filters ---------- */
+  const projectsExport = () =>
+    projectList().map((p) => ({
+      project: p.name, ecosystems: p.latest.ecosystems ?? [], status: p.open.length ? (p.exploitable ? 'exploitable' : 'vulnerable') : 'clean',
+      critical: p.sev.critical, high: p.sev.high, medium: p.sev.medium, low: p.sev.low, unrated: p.sev.unrated, exploitable: p.exploitable,
+      oldest_open_days: p.oldest ? ((Date.now() - p.oldest) / DAY).toFixed(1) : '', last_scan: p.latest.created_at, last_scan_complete: p.latest.osv_ok !== false,
+      scans: p.runs.length, url: `${location.origin}/scans/${p.latest.id}`,
+    }));
+
+  /* ---------- scans ---------- */
 
   const inRange = (s) => state.range === 'all' || Date.now() - Date.parse(s.created_at) < Number(state.range) * DAY;
 
@@ -513,109 +1146,69 @@ async function overview() {
     return true;
   }
 
-  /** One facet: a checkbox per value, counted against every other filter. */
-  function facet(name, values, labelFor, dotFor) {
-    const box = $(`f-${name === 'findings' ? 'findings' : name}`);
-    const counts = new Map(values.map((v) => [v, 0]));
-    for (const s of scans) {
-      if (!matches(s, name)) continue;
-      const vs = name === 'findings' ? [riskOf(s)] : name === 'source' ? [s.source] : name === 'key' ? [s.key_label ?? '(none)'] : s.ecosystems ?? [];
-      for (const v of vs) if (counts.has(v)) counts.set(v, counts.get(v) + 1);
-    }
-    box.replaceChildren(
-      ...values.map((v) => {
-        const label = el('label', 'chk');
-        const input = Object.assign(document.createElement('input'), { type: 'checkbox', checked: state[name].has(v) });
-        input.addEventListener('change', () => {
-          if (input.checked) state[name].add(v);
-          else state[name].delete(v);
-          state.page = 1;
-          render();
-        });
-        const left = el('span');
-        left.append(input);
-        if (dotFor) left.append(el('span', `dot dot-${dotFor(v)}`));
-        left.append(document.createTextNode(labelFor(v)));
-        label.append(left, el('span', null, String(counts.get(v))));
-        label.dataset.empty = String(counts.get(v) === 0 && !state[name].has(v));
-        return label;
-      }),
-    );
-    box.closest('.filter-group').hidden = values.length === 0 || (name === 'key' && values.length === 1 && values[0] === '(none)');
-  }
-
-  function facets() {
-    facet('findings', ['exploitable', 'vulnerable', 'clean', 'incomplete'], (v) => RISK_LABEL[v], (v) => RISK_DOT[v]);
-    facet('source', ['web', 'cli', 'action', 'api'].filter((v) => scans.some((s) => s.source === v)), (v) => SOURCE_LABEL[v]);
+  function scanFacets() {
+    const rerender = () => {
+      state.page = 1;
+      render();
+    };
+    const count = (name, valuesOf) => {
+      const m = new Map();
+      for (const s of scans) {
+        if (!matches(s, name)) continue;
+        for (const v of valuesOf(s)) m.set(v, (m.get(v) ?? 0) + 1);
+      }
+      return m;
+    };
+    facetList($('f-findings'), ['exploitable', 'vulnerable', 'clean', 'incomplete'], state.findings, count('findings', (s) => [riskOf(s)]), (v) => RISK_LABEL[v], (v) => RISK_DOT[v], rerender);
+    facetList($('f-source'), ['web', 'cli', 'action', 'api'].filter((v) => scans.some((s) => s.source === v)), state.source, count('source', (s) => [s.source]), (v) => SOURCE_LABEL[v], null, rerender);
     const keys = [...new Set(scans.map((s) => s.key_label ?? '(none)'))].sort((a, b) => (a === '(none)') - (b === '(none)') || a.localeCompare(b));
-    facet('key', keys, (v) => (v === '(none)' ? 'Signed-in browser' : v));
-    facet('eco', [...new Set(scans.flatMap((s) => s.ecosystems ?? []))].sort(), (v) => v);
+    facetList($('f-key'), keys, state.key, count('key', (s) => [s.key_label ?? '(none)']), (v) => (v === '(none)' ? 'Signed-in browser' : v), null, rerender);
+    if (keys.length === 1 && keys[0] === '(none)') $('f-key').closest('.filter-group').hidden = true;
+    facetList($('f-eco'), [...new Set(scans.flatMap((s) => s.ecosystems ?? []))].sort(), state.eco, count('eco', (s) => s.ecosystems ?? []), (v) => v, null, rerender);
     for (const b of $('f-range').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.range === state.range));
     const on = state.findings.size + state.source.size + state.key.size + state.eco.size + (state.range !== 'all') + Boolean(state.q) + Boolean(state.project);
-    $('filters-count').textContent = on ? ` · ${on} on` : '';
+    $('sf-count').textContent = on ? ` · ${on} on` : '';
     if ($('f-q').value !== state.q) $('f-q').value = state.q;
   }
 
-  function sorted(list) {
+  function sortedScans(list) {
     const dir = state.dir === 'asc' ? 1 : -1;
-    const value = {
-      created_at: (s) => Date.parse(s.created_at),
-      checked: (s) => s.checked ?? 0,
-      risk: riskScore,
-    }[state.sort] ?? ((s) => Date.parse(s.created_at));
+    const value = { created_at: (s) => Date.parse(s.created_at), checked: (s) => s.checked ?? 0, risk: riskScore }[state.sort] ?? ((s) => Date.parse(s.created_at));
     return [...list].sort((a, b) => (value(a) - value(b)) * dir || Date.parse(b.created_at) - Date.parse(a.created_at));
   }
 
-  function showing(total, from, to) {
-    const bar = $('scans-showing');
-    bar.replaceChildren(el('span', null, total ? `Showing ${from}–${to} of ${plural(total, 'scan')}` : 'No scans'));
-    const chip = (label, clear) => {
-      const c = el('span', 'chip');
-      c.append(el('span', null, label));
-      const x = el('button', null, '×');
-      x.type = 'button';
-      x.setAttribute('aria-label', `Remove filter ${label}`);
-      x.addEventListener('click', () => {
-        clear();
-        state.page = 1;
-        render();
-      });
-      c.append(x);
-      bar.append(c);
-    };
-    if (state.project) chip(`Project: ${state.project}`, () => (state.project = ''));
-    if (state.q) chip(`“${state.q}”`, () => (state.q = ''));
-    if (state.range !== 'all') chip(`Last ${state.range === '1' ? '24 hours' : `${state.range} days`}`, () => (state.range = 'all'));
-    for (const v of state.findings) chip(RISK_LABEL[v], () => state.findings.delete(v));
-    for (const v of state.source) chip(SOURCE_LABEL[v], () => state.source.delete(v));
-    for (const v of state.key) chip(`Key: ${v === '(none)' ? 'browser' : v}`, () => state.key.delete(v));
-    for (const v of state.eco) chip(v, () => state.eco.delete(v));
-  }
-
-  function scanRows() {
-    const filtered = sorted(scans.filter((s) => matches(s)));
+  function renderScans() {
+    scanFacets();
+    const filtered = sortedScans(scans.filter((s) => matches(s)));
     const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
     const start = (state.page - 1) * PAGE_SIZE;
     const page = filtered.slice(start, start + PAGE_SIZE);
-    $('n-scans').textContent = String(scans.length);
-    showing(filtered.length, filtered.length ? start + 1 : 0, start + page.length);
+    chipBar(
+      $('scans-showing'),
+      filtered.length ? `${start + 1}–${start + page.length} of ${plural(filtered.length, 'scan')}` : 'No scans',
+      [
+        ...(state.project ? [[`Project: ${state.project}`, () => (state.project = '')]] : []),
+        ...(state.q ? [[`“${state.q}”`, () => (state.q = '')]] : []),
+        ...(state.range !== 'all' ? [[`Last ${state.range === '1' ? '24 hours' : `${state.range} days`}`, () => (state.range = 'all')]] : []),
+        ...[...state.findings].map((v) => [RISK_LABEL[v], () => state.findings.delete(v)]),
+        ...[...state.source].map((v) => [SOURCE_LABEL[v], () => state.source.delete(v)]),
+        ...[...state.key].map((v) => [`Key: ${v === '(none)' ? 'browser' : v}`, () => state.key.delete(v)]),
+        ...[...state.eco].map((v) => [v, () => state.eco.delete(v)]),
+      ],
+      () => {
+        state.page = 1;
+        render();
+      },
+    );
     $('scans-none').hidden = filtered.length > 0;
     $('scan-rows').closest('.tablewrap').hidden = filtered.length === 0;
 
     $('scan-rows').replaceChildren(
       ...page.map((s) => {
         const tr = el('tr', 'scans-row');
-        tr.tabIndex = 0;
         tr.classList.toggle('is-selected', selected.has(s.id));
-        const open = () => location.assign(`/scans/${s.id}`);
-        tr.addEventListener('click', (event) => {
-          if (!event.target.closest('input, button, a, label')) open();
-        });
-        tr.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' && event.target === tr) open();
-        });
-
+        clickableRow(tr, `/scans/${s.id}`);
         const check = el('td', 'c-check');
         const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: selected.has(s.id) });
         box.setAttribute('aria-label', `Select the scan of ${projectOf(s)} from ${ago(s.created_at)}`);
@@ -626,7 +1219,6 @@ async function overview() {
           bulkBar();
         });
         check.append(box);
-
         const when = el('td', 'scans-when', ago(s.created_at));
         when.title = fullDate(s.created_at);
         const proj = el('td', 'scans-project');
@@ -637,8 +1229,7 @@ async function overview() {
         const found = el('td');
         found.append(findingPills(s));
         const change = el('td', 'c-change');
-        change.append(changeCell(s, s._prev));
-
+        change.append(deltaCell(A.delta.get(s.id)));
         tr.append(check, when, proj, src, el('td', 'r mono c-pkgs', String(s.checked ?? 0)), found, change);
         return tr;
       }),
@@ -652,35 +1243,19 @@ async function overview() {
         if (all.checked) selected.add(s.id);
         else selected.delete(s.id);
       }
-      scanRows();
-      bulkBar();
+      render();
     };
-
     for (const b of document.querySelectorAll('.sort')) {
       const on = b.dataset.sort === state.sort;
       b.closest('th').setAttribute('aria-sort', on ? (state.dir === 'asc' ? 'ascending' : 'descending') : 'none');
       b.dataset.dir = on ? state.dir : '';
     }
-
-    const pager = $('scans-pager');
-    pager.replaceChildren();
-    if (pages > 1) {
-      const prev = el('button', 'btn2 sm', '← Newer');
-      const next = el('button', 'btn2 sm', 'Older →');
-      prev.disabled = state.page <= 1;
-      next.disabled = state.page >= pages;
-      prev.onclick = () => {
-        state.page -= 1;
-        render();
-      };
-      next.onclick = () => {
-        state.page += 1;
-        render();
-      };
-      const nav = el('span', 'scans-pager-nav');
-      nav.append(prev, next);
-      pager.append(el('span', null, `Page ${state.page} of ${pages}`), nav);
-    }
+    pager($('scans-pager'), state.page, pages, (p) => {
+      state.page = p;
+      render();
+      $('view-scans').scrollIntoView({ block: 'start' });
+    });
+    bulkBar();
     return filtered;
   }
 
@@ -689,33 +1264,29 @@ async function overview() {
     $('bulk-count').textContent = `${plural(selected.size, 'scan')} selected`;
   }
 
-  /* ---------- tabs ---------- */
+  /* ---------- the frame ---------- */
 
-  function tabs() {
-    const onProjects = state.view === 'projects';
-    $('tab-projects').setAttribute('aria-selected', String(onProjects));
-    $('tab-scans').setAttribute('aria-selected', String(!onProjects));
-    $('view-projects').hidden = !onProjects;
-    $('view-scans').hidden = onProjects;
-  }
-
-  let current = [];
   function render() {
-    tabs();
-    projectRows();
-    if (state.view === 'scans') {
-      facets();
-      current = scanRows();
-    } else {
-      $('n-scans').textContent = String(scans.length);
-      current = scans;
+    const [title, sub] = VIEW_HEAD[state.view];
+    $('ws-title').textContent = title;
+    $('ws-sub').textContent = sub;
+    document.title = state.view === 'overview' ? 'Scans | cvefeed' : `${state.view === 'scans' ? 'All scans' : title} · Scans | cvefeed`;
+    for (const a of document.querySelectorAll('.ws-link[data-view]')) {
+      if (a.dataset.view === state.view) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
     }
-    bulkBar();
-    writeUrl();
+    $('n-findings').textContent = String(groupOpen(A.open).length);
+    $('n-projects').textContent = String(A.projects.length);
+    $('n-scans').textContent = String(scans.length);
+    $('ws-period').hidden = state.view !== 'overview';
+    $('scans-export').hidden = state.view === 'overview';
+    for (const v of VIEWS) $(`view-${v}`).hidden = v !== state.view;
+    ({ overview: renderOverview, findings: renderFindings, projects: renderProjects, scans: renderScans })[state.view]();
+    history.replaceState(null, '', url());
   }
 
   function reindex() {
-    projects = indexProjects(scans);
+    A = analyse(scans, index);
     if (!scans.length) {
       $('scans-app').hidden = true;
       $('scans-export').hidden = true;
@@ -723,60 +1294,73 @@ async function overview() {
       history.replaceState(null, '', location.pathname);
       return false;
     }
-    kpis();
-    chart();
     return true;
   }
 
   /* ---------- wiring ---------- */
 
-  $('tab-projects').addEventListener('click', () => {
-    state.view = 'projects';
-    render();
-  });
-  $('tab-scans').addEventListener('click', () => {
-    state.view = 'scans';
-    render();
-  });
-  for (const tab of [$('tab-projects'), $('tab-scans')]) {
-    tab.addEventListener('keydown', (event) => {
-      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-      state.view = state.view === 'projects' ? 'scans' : 'projects';
-      render();
-      $(state.view === 'projects' ? 'tab-projects' : 'tab-scans').focus();
+  for (const a of document.querySelectorAll('.ws-link[data-view], [data-go]')) {
+    a.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+      event.preventDefault();
+      go(a.dataset.view ?? a.dataset.go);
     });
   }
+  window.addEventListener('popstate', () => location.reload());
 
-  // On a phone the filters fold into one row above the table.
-  $('filters-toggle').addEventListener('click', () => {
-    const open = !$('scans-filters').classList.contains('open');
-    $('scans-filters').classList.toggle('open', open);
-    $('filters-toggle').setAttribute('aria-expanded', String(open));
-  });
-
-  let typing = null;
-  $('f-q').addEventListener('input', () => {
-    clearTimeout(typing);
-    typing = setTimeout(() => {
-      state.q = $('f-q').value.trim();
-      state.page = 1;
+  for (const b of $('ws-period').querySelectorAll('button')) {
+    b.addEventListener('click', () => {
+      state.period = Number(b.dataset.period);
       render();
-    }, 150);
-  });
+    });
+  }
+  for (const b of $('ff-status').querySelectorAll('button')) {
+    b.addEventListener('click', () => {
+      Object.assign(state, { fstatus: b.dataset.status, fpage: 1 });
+      render();
+    });
+  }
+  for (const b of $('pp-status').querySelectorAll('button')) {
+    b.addEventListener('click', () => {
+      state.pstatus = b.dataset.status;
+      render();
+    });
+  }
+  const typed = (input, apply) => {
+    let timer = null;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        apply(input.value.trim());
+        render();
+      }, 150);
+    });
+  };
+  typed($('ff-q'), (v) => Object.assign(state, { fq: v, fpage: 1 }));
+  typed($('pp-q'), (v) => (state.pq = v));
+  typed($('f-q'), (v) => Object.assign(state, { q: v, page: 1 }));
   for (const b of $('f-range').querySelectorAll('button')) {
     b.addEventListener('click', () => {
-      state.range = b.dataset.range;
-      state.page = 1;
+      Object.assign(state, { range: b.dataset.range, page: 1 });
       render();
     });
   }
-  const reset = () => {
-    Object.assign(state, { q: '', range: 'all', findings: new Set(), source: new Set(), key: new Set(), eco: new Set(), project: '', page: 1 });
-    render();
-  };
-  $('f-reset').addEventListener('click', reset);
-  $('f-reset-2').addEventListener('click', reset);
-
+  for (const b of document.querySelectorAll('[data-reset]')) {
+    b.addEventListener('click', () => {
+      if (b.dataset.reset === 'ff') Object.assign(state, { fq: '', fsev: new Set(), fx: new Set(), feco: new Set(), fproj: new Set(), fpage: 1 });
+      else Object.assign(state, { q: '', range: 'all', findings: new Set(), source: new Set(), key: new Set(), eco: new Set(), project: '', page: 1 });
+      render();
+    });
+  }
+  // On a phone each filter column folds into one row above its table.
+  for (const t of document.querySelectorAll('.filters-toggle')) {
+    t.addEventListener('click', () => {
+      const aside = t.closest('.filters');
+      const open = !aside.classList.contains('open');
+      aside.classList.toggle('open', open);
+      t.setAttribute('aria-expanded', String(open));
+    });
+  }
   for (const b of document.querySelectorAll('.sort')) {
     b.addEventListener('click', () => {
       if (state.sort === b.dataset.sort) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
@@ -787,7 +1371,12 @@ async function overview() {
   }
 
   for (const b of document.querySelectorAll('[data-export]')) {
-    b.addEventListener('click', () => exportScans(state.view === 'scans' ? sorted(scans.filter((s) => matches(s))) : scans, b.dataset.export));
+    b.addEventListener('click', () => {
+      const format = b.dataset.export;
+      if (state.view === 'findings') exportRows(state.fstatus === 'fixed' ? 'fixed-findings' : 'findings', findingsExport(), format);
+      else if (state.view === 'projects') exportRows('projects', projectsExport(), format);
+      else exportScans(sortedScans(scans.filter((s) => matches(s))), format);
+    });
   }
   $('bulk-export').addEventListener('click', () => exportScans(scans.filter((s) => selected.has(s.id)), 'csv'));
   $('bulk-clear').addEventListener('click', () => {
@@ -825,13 +1414,12 @@ async function overview() {
         return;
       }
       scans = [];
+      index = { scans: [], findings: [] };
       selected.clear();
       reindex();
     },
   });
 
-  kpis();
-  chart();
   render();
 }
 
@@ -943,6 +1531,10 @@ async function detail() {
   const prev = at > 0 ? runs[at - 1] : null;
   const next = at >= 0 && at < runs.length - 1 ? runs[at + 1] : null;
   const name = projectOf(scan);
+  if (list.ok) {
+    $('n-scans').textContent = String(scans.length);
+    $('n-projects').textContent = String(projects.size);
+  }
 
   document.title = `${name} · ${ago(scan.created_at)} | Scans | cvefeed`;
   $('scan-crumb').textContent = name;

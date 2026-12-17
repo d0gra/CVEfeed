@@ -11,14 +11,46 @@
  * here is indexed.
  */
 import { escapeHtml, layout } from './layout.js';
-import { pageHead } from './rows.js';
 import { sessionHead } from './signin.js';
 import config from '../config.js';
 
 const CLIENT_REPO = 'https://github.com/d0gra/cvefeed-client';
 
-const ICON_DOWNLOAD = `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-const ICON_PLUS = `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+const icon = (d, size = 15) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
+const ICON_DOWNLOAD = icon('<path d="M8 2v8m0 0l-3-3m3 3l3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>', 13);
+const ICON_PLUS = icon('<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>', 13);
+const NAV_ICON = {
+  overview: icon('<rect x="2" y="2" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="12" width="5" height="2" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>'),
+  findings: icon('<path d="M8 1.8l5.2 2v3.9c0 3.1-2.2 5.6-5.2 6.5-3-.9-5.2-3.4-5.2-6.5V3.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5v3.2M8 10.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
+  projects: icon('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'),
+  scans: icon('<path d="M2 8h2.5l1.5-4 3 8 1.5-4H14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+  check: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2v5.6M5.2 8h5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
+  key: icon('<circle cx="5.5" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
+  ci: icon('<path d="M5 4L1.8 8 5 12M11 4l3.2 4L11 12M9.3 2.8L6.7 13.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+};
+
+/** The workspace's own navigation, the same on every scans page. */
+function rail(active) {
+  const item = (view, label, href) => `<a class="ws-link" href="${href}" data-view="${view}"${active === view ? ' aria-current="page"' : ''}>${NAV_ICON[view]}<span>${label}</span><span class="n" id="n-${view}"></span></a>`;
+  return `<aside class="ws-rail" aria-label="Scans workspace">
+    <div class="ws-rail-title"><span class="lbl">Dependency security</span></div>
+    <nav class="ws-nav" aria-label="Views">
+      ${item('overview', 'Overview', '/scans')}
+      ${item('findings', 'Findings', '/scans?view=findings')}
+      ${item('projects', 'Projects', '/scans?view=projects')}
+      ${item('scans', 'Scans', '/scans?view=scans')}
+    </nav>
+    <div class="ws-rail-sec">
+      <div class="lbl">Run checks</div>
+      <nav class="ws-nav" aria-label="Run checks">
+        <a class="ws-link" href="/dependencies">${NAV_ICON.check}<span>New check</span></a>
+        <a class="ws-link" href="/mcp?show=keys">${NAV_ICON.key}<span>API keys</span></a>
+        <a class="ws-link" href="${CLIENT_REPO}" rel="noopener">${NAV_ICON.ci}<span>CLI &amp; GitHub Action</span></a>
+      </nav>
+    </div>
+    <p class="ws-rail-foot">Findings only, never your lockfile. The newest ${escapeHtml(String(config.scanHistoryKeep))} scans are kept.</p>
+  </aside>`;
+}
 
 /** Shown to a signed-out visitor, and to anyone while the session is checked. */
 const gate = `<section class="scans-gate" id="scans-gate" hidden>
@@ -30,80 +62,123 @@ const gate = `<section class="scans-gate" id="scans-gate" hidden>
     </div>
   </section>`;
 
-const loading = `<div class="scans-loading" id="scans-loading" role="status">
-    <div class="stats" style="--cols:5">${'<div class="stat"><div class="skel"></div><div class="skel w60"></div></div>'.repeat(5)}</div>
+const loading = `<div class="scans-loading" id="scans-loading" role="status" aria-label="Loading your scans">
+    <div class="stats" style="--cols:6">${'<div class="stat"><div class="skel"></div><div class="skel w60"></div></div>'.repeat(6)}</div>
+    <div class="ov-grid"><div class="card card-pad"><div class="skel"></div><div class="skel w60"></div><div class="skel-block"></div></div><div class="card card-pad"><div class="skel"></div><div class="skel w60"></div></div></div>
   </div>`;
 
-function listBody() {
-  return `${pageHead({
-    crumbs: [['Dependencies', '/dependencies'], ['Scans']],
-    title: 'Scans',
-    sub: 'Every dependency check on your account — from the browser, the CLI, CI and your agents — with what is exposed now and how it changed.',
-    actions: `<div class="scans-export" id="scans-export" hidden>
-        <button type="button" class="btn2 sm" data-export="csv">${ICON_DOWNLOAD}CSV</button>
-        <button type="button" class="btn2 sm" data-export="json">${ICON_DOWNLOAD}JSON</button>
+const filtersHead = (id) => `<div class="filters-head"><span>Filters</span><button type="button" class="filters-toggle" aria-expanded="false" aria-controls="${id}-body">Filters<span class="filters-count" id="${id}-count"></span></button><button type="button" data-reset="${id}">Reset</button></div>`;
+
+function overviewView() {
+  return `<section class="ws-view" id="view-overview" aria-label="Overview" hidden>
+      <section class="stats ov-kpis" id="ov-kpis" style="--cols:6" aria-label="Summary"></section>
+
+      <div class="ov-grid">
+        <section class="card ov-card" aria-labelledby="ov-trend-title">
+          <div class="ov-card-head">
+            <div><h2 class="sec-title" id="ov-trend-title">Open findings</h2><p class="sec-sub" id="ov-trend-sub">Across every project, as of each day's latest scans.</p></div>
+            <div class="ov-legend" aria-hidden="true"><span><i style="background:var(--accent)"></i>All open</span><span><i style="background:var(--crit)"></i>Exploitable</span></div>
+          </div>
+          <div class="ov-chart" id="ov-trend"></div>
+        </section>
+        <section class="card ov-card" aria-labelledby="ov-break-title">
+          <h2 class="sec-title" id="ov-break-title">Open by severity</h2>
+          <div class="ov-bars" id="ov-sev"></div>
+          <h2 class="sec-title ov-break-2">Exploit evidence</h2>
+          <div class="ov-bars" id="ov-exploit"></div>
+        </section>
       </div>
-      <a class="btn sm" href="/dependencies">${ICON_PLUS}New check</a>`,
-  })}
 
-  ${gate}
-  ${loading}
-  <div class="notices" id="scans-notices"></div>
+      <div class="ov-grid">
+        <section aria-labelledby="ov-fix-title">
+          <div class="sec-head"><div><h2 class="sec-title" id="ov-fix-title">Fix first</h2><p class="sec-sub">Open findings ranked by whether an attack is known to work, then by severity.</p></div><a class="small" href="/scans?view=findings" data-go="findings">All findings →</a></div>
+          <div class="tablewrap scroll"><table class="t ws-table"><thead><tr><th>Finding</th><th>Severity</th><th class="c-x">Exploit</th><th class="c-fix">Fix</th><th class="r">Projects</th></tr></thead><tbody id="ov-fix"></tbody></table></div>
+        </section>
+        <section aria-labelledby="ov-proj-title">
+          <div class="sec-head"><div><h2 class="sec-title" id="ov-proj-title">Projects at risk</h2><p class="sec-sub">Open findings by severity.</p></div><a class="small" href="/scans?view=projects" data-go="projects">All projects →</a></div>
+          <div class="tablewrap scroll"><table class="t ws-table"><thead><tr><th>Project</th><th class="r sevh" title="Critical">C</th><th class="r sevh" title="High">H</th><th class="r sevh" title="Medium">M</th><th class="r sevh" title="Low">L</th></tr></thead><tbody id="ov-projects"></tbody></table></div>
+        </section>
+      </div>
 
-  <div id="scans-app" hidden>
-    <section class="stats" id="scans-kpis" style="--cols:5" aria-label="Summary"></section>
+      <div class="ov-grid">
+        <section aria-labelledby="ov-act-title">
+          <div class="sec-head"><div><h2 class="sec-title" id="ov-act-title">Recent scans</h2><p class="sec-sub">What each run changed against the run before it.</p></div><a class="small" href="/scans?view=scans" data-go="scans">All scans →</a></div>
+          <div class="tablewrap scroll"><table class="t ws-table"><thead><tr><th>When</th><th>Project</th><th class="c-src">Source</th><th>Change</th></tr></thead><tbody id="ov-activity"></tbody></table></div>
+        </section>
+        <section aria-labelledby="ov-cov-title">
+          <div class="sec-head"><div><h2 class="sec-title" id="ov-cov-title">Coverage</h2><p class="sec-sub">How fresh the picture is.</p></div></div>
+          <div class="card card-pad ov-cov" id="ov-coverage"></div>
+        </section>
+      </div>
+    </section>`;
+}
 
-    <section class="card card-pad scans-activity" aria-labelledby="activity-title">
-      <div class="sec-head">
-        <div>
-          <h2 class="sec-title" id="activity-title">Activity</h2>
-          <p class="sec-sub">Scans per day over the last 30 days, by the worst thing each one found.</p>
+function findingsView() {
+  return `<section class="ws-view" id="view-findings" aria-label="Findings" hidden>
+      <div class="split ws-split">
+        <aside class="side filters" id="ff" aria-label="Filters">
+          ${filtersHead('ff')}
+          <div class="filters-body" id="ff-body">
+            <div class="filter-group"><label class="lbl" for="ff-q">Search</label><input class="in" id="ff-q" type="search" placeholder="Package or advisory" autocomplete="off"></div>
+            <div class="filter-group"><div class="lbl">Severity</div><div id="ff-sev"></div></div>
+            <div class="filter-group"><div class="lbl">Exploit</div><div id="ff-x"></div></div>
+            <div class="filter-group"><div class="lbl">Ecosystem</div><div id="ff-eco"></div></div>
+            <div class="filter-group"><div class="lbl">Project</div><div id="ff-proj"></div></div>
+          </div>
+        </aside>
+        <div class="main-col">
+          <div class="ws-toolbar">
+            <div class="seg" id="ff-status" role="group" aria-label="Status"><button type="button" data-status="open">Open <span class="n" id="ff-n-open"></span></button><button type="button" data-status="fixed">Fixed <span class="n" id="ff-n-fixed"></span></button></div>
+            <div class="showing" id="ff-showing"></div>
+          </div>
+          <div class="tablewrap scroll" id="ff-wrap">
+            <table class="t ws-table ff-table">
+              <thead id="ff-head"></thead>
+              <tbody id="ff-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty-box ws-none" id="ff-none" hidden><strong id="ff-none-text">No findings match these filters.</strong><p><button type="button" class="filter-more" data-reset="ff">Reset filters</button></p></div>
+          <div class="pager" id="ff-pager"></div>
         </div>
-        <div class="scans-legend" aria-hidden="true">
-          <span><i class="swatch" style="background:var(--crit)"></i>Exploitable</span>
-          <span><i class="swatch" style="background:var(--high)"></i>Vulnerable</span>
-          <span><i class="swatch" style="background:var(--low)"></i>Clean</span>
-          <span><i class="swatch" style="background:var(--med)"></i>Incomplete</span>
-        </div>
       </div>
-      <div class="scans-chart" id="scans-chart"></div>
-    </section>
+    </section>`;
+}
 
-    <div class="list-bar scans-tabs">
-      <div class="tabs" role="tablist" aria-label="View">
-        <button type="button" role="tab" id="tab-projects" aria-controls="view-projects" aria-selected="true">Projects <span class="n" id="n-projects"></span></button>
-        <button type="button" role="tab" id="tab-scans" aria-controls="view-scans" aria-selected="false">All scans <span class="n" id="n-scans"></span></button>
+function projectsView() {
+  return `<section class="ws-view" id="view-projects" aria-label="Projects" hidden>
+      <div class="ws-toolbar">
+        <div class="seg" id="pp-status" role="group" aria-label="Status"><button type="button" data-status="all">All</button><button type="button" data-status="exposed">Exposed</button><button type="button" data-status="clean">Clean</button><button type="button" data-status="stale">Not scanned in 14 days</button></div>
+        <input class="in ws-search" id="pp-q" type="search" placeholder="Find a project" autocomplete="off" aria-label="Find a project">
       </div>
-    </div>
-
-    <section id="view-projects" role="tabpanel" aria-labelledby="tab-projects">
-      <p class="sec-sub scans-view-note">One row per lockfile, from its most recent scan. A project is the file path the scan was run on.</p>
+      <p class="sec-sub ws-note">A project is one lockfile path. Counts are open findings from its scans; a run that could not reach the advisory source changes nothing.</p>
       <div class="tablewrap scroll">
-        <table class="t scans-table">
+        <table class="t ws-table pp-table">
           <thead><tr>
-            <th>Project</th><th>Latest findings</th><th class="c-trend">Trend</th><th class="c-change">Change</th><th class="r c-count">Scans</th><th>Last run</th>
+            <th>Project</th><th>Status</th>
+            <th class="r sevh" title="Critical">Crit</th><th class="r sevh" title="High">High</th><th class="r sevh c-ml" title="Medium">Med</th><th class="r sevh c-ml" title="Low">Low</th>
+            <th class="r c-x">Exploitable</th><th class="r c-age">Oldest open</th><th class="c-trend">Trend</th><th>Last scan</th><th class="r c-count">Scans</th>
           </tr></thead>
-          <tbody id="project-rows"></tbody>
+          <tbody id="pp-rows"></tbody>
         </table>
       </div>
-    </section>
+      <div class="empty-box ws-none" id="pp-none" hidden><strong>No projects match.</strong></div>
+    </section>`;
+}
 
-    <section id="view-scans" role="tabpanel" aria-labelledby="tab-scans" hidden>
-      <div class="split">
-        <aside class="side filters" id="scans-filters" aria-label="Filters">
-          <div class="filters-head"><span>Filters</span><button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters-body">Filters<span class="filters-count" id="filters-count"></span></button><button type="button" id="f-reset">Reset</button></div>
-          <div class="filters-body" id="filters-body">
-          <div class="filter-group">
-            <label class="lbl" for="f-q">Search</label>
-            <input class="in" id="f-q" type="search" placeholder="File, key or package" autocomplete="off">
-          </div>
+function scansView() {
+  return `<section class="ws-view" id="view-scans" aria-label="Scans" hidden>
+      <div class="split ws-split">
+        <aside class="side filters" id="sf" aria-label="Filters">
+          ${filtersHead('sf')}
+          <div class="filters-body" id="sf-body">
+          <div class="filter-group"><label class="lbl" for="f-q">Search</label><input class="in" id="f-q" type="search" placeholder="File, key or ecosystem" autocomplete="off"></div>
           <div class="filter-group">
             <div class="lbl">Period</div>
             <div class="seg" id="f-range" role="group" aria-label="Period">
               <button type="button" data-range="1">24h</button><button type="button" data-range="7">7d</button><button type="button" data-range="30">30d</button><button type="button" data-range="all">All</button>
             </div>
           </div>
-          <div class="filter-group"><div class="lbl">Findings</div><div id="f-findings"></div></div>
+          <div class="filter-group"><div class="lbl">Result</div><div id="f-findings"></div></div>
           <div class="filter-group"><div class="lbl">Source</div><div id="f-source"></div></div>
           <div class="filter-group"><div class="lbl">API key</div><div id="f-key"></div></div>
           <div class="filter-group"><div class="lbl">Ecosystem</div><div id="f-eco"></div></div>
@@ -120,46 +195,77 @@ function listBody() {
             <button type="button" class="btn2 sm" id="bulk-clear">Cancel</button>
           </div>
           <div class="tablewrap scroll">
-            <table class="t scans-table">
+            <table class="t ws-table scans-table">
               <thead><tr>
                 <th class="c-check"><input type="checkbox" id="sel-all" aria-label="Select every scan on this page"></th>
                 <th><button type="button" class="sort" data-sort="created_at" aria-sort="descending">When</button></th>
                 <th>Project</th>
                 <th class="c-src">Source</th>
                 <th class="r c-pkgs"><button type="button" class="sort" data-sort="checked">Packages</button></th>
-                <th><button type="button" class="sort" data-sort="risk">Findings</button></th>
+                <th><button type="button" class="sort" data-sort="risk">Result</button></th>
                 <th class="c-change">Change</th>
               </tr></thead>
               <tbody id="scan-rows"></tbody>
             </table>
           </div>
-          <div class="empty-box scans-none" id="scans-none" hidden><strong>No scans match these filters.</strong><p><button type="button" class="filter-more" id="f-reset-2">Reset filters</button></p></div>
+          <div class="empty-box ws-none" id="scans-none" hidden><strong>No scans match these filters.</strong><p><button type="button" class="filter-more" data-reset="sf">Reset filters</button></p></div>
           <div class="pager" id="scans-pager"></div>
+          <div class="scans-foot">
+            <p class="small faint">Deleting a scan removes it from every view here, including the findings it saw.</p>
+            <button type="button" class="btn2 sm danger" id="scans-wipe">Delete all scans</button>
+          </div>
         </div>
       </div>
-    </section>
+    </section>`;
+}
 
-    <section class="scans-foot">
-      <p class="small faint">History keeps findings only — never your lockfile, and never the packages that came back clean.
-        The newest ${escapeHtml(String(config.scanHistoryKeep))} scans are kept. Run checks from the
-        <a href="/dependencies">browser</a>, the <a href="${CLIENT_REPO}" rel="noopener">CLI or GitHub Action</a>, or an
-        <a href="/mcp?show=keys">API key</a>.</p>
-      <button type="button" class="btn2 sm danger" id="scans-wipe">Delete all scans</button>
-    </section>
-  </div>
-
-  <div class="scans-empty" id="scans-empty" hidden>
-    <div class="empty-box">
-      <strong>No scans yet</strong>
-      <p>Run your first check and it will appear here, with every later run of the same lockfile compared against it.</p>
-      <p class="scans-empty-actions"><a class="btn sm" href="/dependencies">Check a lockfile</a>
-        <a class="btn2 sm" href="/mcp?show=keys">Get an API key for CI</a></p>
+function listBody() {
+  return `<div class="ws">
+  ${rail('overview')}
+  <div class="ws-main">
+    <div class="ws-head">
+      <div>
+        <h1 class="page-title" id="ws-title">Overview</h1>
+        <p class="page-sub" id="ws-sub">What is exposed across every lockfile you check, and how it is moving.</p>
+      </div>
+      <div class="page-actions">
+        <div class="seg" id="ws-period" role="group" aria-label="Period" hidden><button type="button" data-period="7">7d</button><button type="button" data-period="30">30d</button><button type="button" data-period="90">90d</button></div>
+        <div class="scans-export" id="scans-export" hidden>
+          <button type="button" class="btn2 sm" data-export="csv">${ICON_DOWNLOAD}CSV</button>
+          <button type="button" class="btn2 sm" data-export="json">${ICON_DOWNLOAD}JSON</button>
+        </div>
+        <a class="btn sm" href="/dependencies">${ICON_PLUS}New check</a>
+      </div>
     </div>
+
+    ${gate}
+    ${loading}
+    <div class="notices" id="scans-notices"></div>
+
+    <div id="scans-app" hidden>
+      ${overviewView()}
+      ${findingsView()}
+      ${projectsView()}
+      ${scansView()}
+    </div>
+
+    <div class="scans-empty" id="scans-empty" hidden>
+      <div class="empty-box">
+        <strong>No scans yet</strong>
+        <p>Run your first check and it will appear here. Every later run of the same lockfile is compared with it, so you can see what is new and what got fixed.</p>
+        <p class="scans-empty-actions"><a class="btn sm" href="/dependencies">Check a lockfile</a>
+          <a class="btn2 sm" href="${CLIENT_REPO}" rel="noopener">Add it to CI</a></p>
+      </div>
+    </div>
+  </div>
   </div>`;
 }
 
 function detailBody(id) {
-  return `<nav class="crumbs" aria-label="Breadcrumb"><a href="/dependencies">Dependencies</a><span>/</span><a href="/scans">Scans</a><span>/</span><span id="scan-crumb">Scan</span></nav>
+  return `<div class="ws">
+  ${rail('scans')}
+  <div class="ws-main">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/scans?view=scans">Scans</a><span>/</span><span id="scan-crumb">Scan</span></nav>
   <div class="page-head">
     <div>
       <h1 class="page-title scan-title" id="scan-title">Scan</h1>
@@ -204,6 +310,8 @@ function detailBody(id) {
   <div class="empty-box" id="scan-missing" hidden>
     <strong>That scan does not exist</strong>
     <p>It may have been deleted, or it belongs to another account. <a href="/scans">Back to your scans</a></p>
+  </div>
+  </div>
   </div>`;
 }
 
@@ -227,6 +335,7 @@ export function scansPage({ origin, view = 'list', id = '', assetVersion }) {
     body,
     current: '/dependencies',
     noindex: true,
+    width: 'wide',
     assetVersion,
   });
 }
