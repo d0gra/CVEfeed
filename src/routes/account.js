@@ -25,11 +25,13 @@ import {
   keysCreatedSince,
   keysPerDay,
   listScans,
+  scanResults,
   supabaseConfigured,
   updateKey,
   verifyUser,
 } from '../lib/supabaseAdmin.js';
 import { normalizeKeyLabel, sameLabel } from '../lib/keyLabel.js';
+import { findingsIndex } from '../lib/scanHistory.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -156,6 +158,28 @@ router.get('/api/scans', requireUser, async (req, res) => {
       scans: page,
       ...(scans.length > limit ? { next: page[page.length - 1].created_at } : {}),
     });
+  } catch (error) {
+    historyError(res, error);
+  }
+});
+
+/**
+ * Every finding across the kept history, compactly: which advisories each scan
+ * saw, and each advisory once. The dashboard works out what is open, what was
+ * fixed and when from this, rather than opening every scan. Read a page at a
+ * time so a large history never sits in memory whole.
+ */
+router.get('/api/scans/findings', requireUser, async (req, res) => {
+  try {
+    const rows = [];
+    let before;
+    for (let page = 0; page < 40 && rows.length < config.scanHistoryKeep; page++) {
+      const batch = await scanResults(req.user.userId, { limit: 25, before });
+      rows.push(...batch);
+      if (batch.length < 25) break;
+      before = batch[batch.length - 1].created_at;
+    }
+    res.set('Cache-Control', 'no-store').json(findingsIndex(rows.slice(0, config.scanHistoryKeep)));
   } catch (error) {
     historyError(res, error);
   }

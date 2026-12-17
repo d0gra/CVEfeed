@@ -100,4 +100,69 @@ export function scanRecord(result, { manifest, onlyExploitable = false } = {}) {
   };
 }
 
-export default { SCAN_SOURCES, MAX_RESULT_BYTES, scanSource, scanLabel, scanRecord };
+const SEVERITIES = new Set(['critical', 'high', 'medium', 'low']);
+const MATURITIES = new Set(['observed', 'weaponized', 'public-exploit', 'proof-of-concept']);
+
+/**
+ * Every finding across a set of stored scans, in a compact shape a dashboard
+ * can work from without downloading each result.
+ *
+ * A finding is one advisory on one package (`ecosystem:package|advisory`),
+ * whatever version it was found at: upgrading to a version that is still
+ * affected does not fix it. Each scan lists the findings it saw, by index
+ * into `findings`, with the version it saw each at.
+ *
+ * What a scan could not see is said, never guessed: a scan filtered to
+ * exploitable findings is marked, and so is one trimmed so far that nothing
+ * is left to compare.
+ *
+ * @param {Array<{id: string, result?: object}>} rows
+ * @returns {{ scans: Array<{id: string, seen: Array<[number, string]>, onlyExploitable?: true, blind?: true}>, findings: object[] }}
+ */
+export function findingsIndex(rows) {
+  const findings = [];
+  const at = new Map();
+  const text = (v, n) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+
+  const scans = (rows ?? []).map((row) => {
+    const result = row?.result ?? {};
+    const seen = new Map();
+    for (const pkg of Array.isArray(result.packages) ? result.packages : []) {
+      if (!pkg || typeof pkg.package !== 'string') continue;
+      for (const v of Array.isArray(pkg.vulnerabilities) ? pkg.vulnerabilities : []) {
+        if (!v || typeof v.id !== 'string') continue;
+        const key = `${pkg.ecosystem ?? ''}:${pkg.package}|${v.id}`;
+        let i = at.get(key);
+        if (i === undefined) {
+          i = findings.length;
+          at.set(key, i);
+          findings.push({ key, ecosystem: pkg.ecosystem ?? null, package: pkg.package, id: v.id });
+        }
+        // Rows come newest first, so the first sight of each field is the
+        // freshest; a trimmed scan only fills what is still missing.
+        const f = findings[i];
+        const severity = String(v.severity ?? '').toLowerCase();
+        f.severity ??= SEVERITIES.has(severity) ? severity : undefined;
+        f.cvss ??= Number.isFinite(v.cvss) ? v.cvss : undefined;
+        f.summary ??= text(v.summary, 240);
+        f.fixedIn ??= Array.isArray(v.fixedIn) && v.fixedIn.length ? v.fixedIn.slice(0, 5).map(String) : undefined;
+        if (v.knownExploited) f.knownExploited = true;
+        const maturity = v.exploitation?.maturity;
+        if (MATURITIES.has(maturity) && !f.maturity) f.maturity = maturity;
+        if (!seen.has(i)) seen.set(i, String(pkg.version ?? ''));
+      }
+    }
+    return {
+      id: row.id,
+      seen: [...seen.entries()],
+      ...(result.onlyExploitable ? { onlyExploitable: true } : {}),
+      ...(result.truncated && !(result.packages ?? []).length && (row.vulnerable ?? result.vulnerablePackages ?? 0) > 0 ? { blind: true } : {}),
+    };
+  });
+
+  // Drop the empty fields, so the payload carries only what is known.
+  for (const f of findings) for (const k of Object.keys(f)) if (f[k] === undefined) delete f[k];
+  return { scans, findings };
+}
+
+export default { SCAN_SOURCES, MAX_RESULT_BYTES, scanSource, scanLabel, scanRecord, findingsIndex };

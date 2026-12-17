@@ -327,6 +327,34 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   check('history pages', out.scans.length === 1 && Boolean(out.next));
 }
 {
+  const res = await call('token-alice', '/account/api/scans/findings');
+  const out = await res.json();
+  check('the findings index answers the owner', res.status === 200 && Array.isArray(out.scans) && Array.isArray(out.findings), `got ${res.status}`);
+  check('it covers every kept scan', out.scans.length === scans.filter((s) => s.owner === USERS['token-alice'].id).length);
+  check('it names each advisory once', out.findings.some((f) => f.id === 'GHSA-test-0000-0001') && new Set(out.findings.map((f) => f.key)).size === out.findings.length);
+  check('scans point at findings by index', out.scans.every((s) => s.seen.every(([i]) => out.findings[i])));
+  check('the index never names the clean packages', !JSON.stringify(out).includes('secret-internal-pkg'));
+  const bob = await (await call('token-bob', '/account/api/scans/findings')).json();
+  check("another person's findings index is empty", bob.scans.length === 0 && bob.findings.length === 0);
+  const viaKey = await call(aliceKey, '/account/api/scans/findings');
+  check('the findings index needs a website session', viaKey.status === 401);
+}
+{
+  const { findingsIndex } = await import('../src/lib/scanHistory.js');
+  const out = findingsIndex([
+    { id: 'new', result: { packages: [{ ecosystem: 'npm', package: 'a', version: '2', vulnerabilities: [{ id: 'X', severity: 'HIGH', summary: 'y'.repeat(500) }] }] } },
+    { id: 'old', result: { onlyExploitable: true, packages: [{ ecosystem: 'npm', package: 'a', version: '1', vulnerabilities: [{ id: 'X', knownExploited: true }, { id: 'X' }] }] } },
+    { id: 'trim', vulnerable: 2, result: { truncated: true, packages: [] } },
+    { id: 'junk', result: { packages: [null, { package: 'b', vulnerabilities: [null, { id: 3 }] }] } },
+  ]);
+  check('one finding across versions of a package', out.findings.length === 1 && out.scans[0].seen[0][1] === '2' && out.scans[1].seen[0][1] === '1');
+  check('severity is normalised and prose capped', out.findings[0].severity === 'high' && out.findings[0].summary.length === 240);
+  check('exploit evidence from any scan is kept', out.findings[0].knownExploited === true);
+  check('a filtered scan says so', out.scans[1].onlyExploitable === true && !out.scans[0].onlyExploitable);
+  check('a scan trimmed to nothing is marked blind', out.scans[2].blind === true);
+  check('malformed rows are skipped, not thrown', out.scans[3].seen.length === 0);
+}
+{
   const res = await call('token-alice', `/account/api/scans/${firstScanId}`);
   const out = await res.json();
   check('the owner opens a scan in full', res.status === 200 && out.result?.packages?.length === 1);

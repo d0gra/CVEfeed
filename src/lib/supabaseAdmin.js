@@ -409,6 +409,19 @@ export async function listScans(owner, { limit = 20, before } = {}) {
   return Array.isArray(rows) ? rows : [];
 }
 
+/**
+ * Stored results, newest first, a page at a time: only what findingsIndex
+ * reads, so a dashboard can be built without fetching scans one by one.
+ */
+export async function scanResults(owner, { limit = 25, before } = {}) {
+  const n = Math.min(Math.max(Number.parseInt(limit, 10) || 25, 1), 50);
+  const page = before ? `&created_at=lt.${encodeURIComponent(before)}` : '';
+  const rows = await rest(
+    `dep_scans?owner=eq.${encodeURIComponent(owner)}${page}&select=id,created_at,vulnerable,result&order=created_at.desc&limit=${n}`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
 /** One scan in full - only if it is the owner's. Someone else's id finds nothing. */
 export async function getScan(owner, id) {
   return first(
@@ -448,6 +461,7 @@ export default {
   verifyAdmin,
   accountSnapshot,
   activeKeys,
+  scanResults,
   activeKeyCount,
   keysCreatedSince,
   authorizeKey,
