@@ -36,10 +36,17 @@ export function depsPage({ origin, canonical, assetVersion }) {
   const body = `<article class="doc doc-wide">
     <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Dependency check</span></nav>
 
-    <h1>Check what you actually ship</h1>
-    <p class="lede">Paste a lockfile. Every package is resolved at its exact installed version
-    against OSV.dev, then ordered by whether an exploit for it actually exists \u2014 so what comes
-    back is a short worklist rather than a wall of advisories.</p>
+    <h1>Know which dependencies can actually hurt you</h1>
+    <p class="lede">Paste a lockfile and get back a patch list, not a wall of advisories. Every
+    package is matched at its exact installed version, and every finding is ranked by whether
+    working exploit code exists for it — so the first line of the result is the first thing to fix.</p>
+
+    <ul class="dep-points">
+      <li><strong>Exact versions</strong><span>4.17.15 and 4.17.21 are not the same answer. Matched by ecosystem, name and version — no keyword guessing.</span></li>
+      <li><strong>Exploit-first ranking</strong><span>Metasploit modules, Exploit-DB entries, public PoCs, Nuclei templates and CISA KEV, surfaced per finding.</span></li>
+      <li><strong>A fix, not just a flag</strong><span>Patch first tells you which packages to upgrade, in what order, and to which version.</span></li>
+      <li><strong>Free, no signup</strong><span>In the browser, over HTTP, or as an MCP tool your agent calls itself.</span></li>
+    </ul>
 
     <form class="dep-form" id="dep-form">
       <label class="dep-label" for="dep-input">Your manifest or lockfile</label>
@@ -62,29 +69,28 @@ export function depsPage({ origin, canonical, assetVersion }) {
     <section class="dep-results" id="dep-results" aria-live="polite" hidden></section>
 
     <section class="block">
-      <h2>Why this is not the search box</h2>
-      <p>Free-text search matches words in advisory text. That is the wrong shape of question for
-      installed software, in three ways that better ranking would not fix. It has no ecosystem, so
-      the npm package <code>zip</code> and the crates.io crate <code>zip</code> look like the same
-      thing when they are unrelated software by unrelated authors. It has no versions, so 4.17.15
-      and 4.17.21 are indistinguishable when only one of them is vulnerable. And it only knows the
-      advisories in this feed\u2019s window, where a dependency check needs every advisory ever
-      published against that package.</p>
-      <p>This resolves coordinates instead \u2014 an ecosystem, a name, a version \u2014 through
-      <a href="https://osv.dev" rel="noopener" target="_blank">OSV.dev</a>, the database the
-      ecosystems themselves publish into and which records affected version ranges.</p>
+      <h2>Built for the question you actually have</h2>
+      <p>“Am I affected?” is a question about installed software, and keyword search can’t
+      answer it. It doesn’t know ecosystems, so the npm package <code>zip</code> and the crates.io
+      crate <code>zip</code> look identical. It doesn’t know versions, so a patched release and a
+      vulnerable one read the same. And it only sees recent headlines, when your lockfile needs every
+      advisory ever published against every package in it.</p>
+      <p>The dependency check works on coordinates instead — ecosystem, package, exact version —
+      matched against affected version ranges across the full history of each package. Same-name
+      packages in different ecosystems never get mixed up, and a version that has been patched
+      never shows up as vulnerable.</p>
     </section>
 
     <section class="block">
-      <h2>And why not just <code>npm audit</code></h2>
-      <p><code>npm audit</code> tells you which advisories apply. It cannot tell you which of them
-      anyone could act on, so it sorts by a severity label and leaves you forty rows that all look
-      equally urgent. Every finding here also carries whether exploit code exists and how reachable
-      it is \u2014 a Metasploit module, an archived Exploit-DB entry, published proof-of-concept
-      code, a Nuclei template \u2014 and the list is ordered by that first.</p>
-      <p>Which reorders the work: a moderate with a working module is a worse afternoon than a
-      critical nobody has written anything for. <strong>Patch first</strong> at the top of the
-      result is that ordering, with the version to upgrade to.</p>
+      <h2>Why not just <code>npm audit</code>?</h2>
+      <p>Audit tools tell you what applies. They can’t tell you what matters, so they sort by a
+      severity label and hand you forty rows that all look equally urgent. Here every finding also
+      carries its real-world threat: known exploitation in the wild, a Metasploit module, an archived
+      Exploit-DB entry, published proof-of-concept code, a Nuclei template, plus CVSS and EPSS
+      — and the list is ordered by that first.</p>
+      <p>That changes the work. A moderate with a working exploit is a worse afternoon than a critical
+      nobody has written anything for. <strong>Patch first</strong>, at the top of every result, is
+      that ordering made actionable: the package, the reason, and the version to upgrade to.</p>
     </section>
 
     <section class="block">
@@ -96,8 +102,9 @@ export function depsPage({ origin, canonical, assetVersion }) {
     </section>
 
     <section class="block">
-      <h2>From a script, or an agent</h2>
-      <p>The same check over HTTP, with no key:</p>
+      <h2>Put it in CI, or hand it to your agent</h2>
+      <p>The same check over HTTP, with no API key — drop it into a pipeline and fail the build
+      on anything exploitable:</p>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/dependencies/check \\
   -H 'Content-Type: application/json' \\
   --data "{\\"manifest\\": $(jq -Rs . &lt; package-lock.json)}"</code></pre>
@@ -107,7 +114,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
 
     <section class="callout callout-exploit">
       <h2>What a clean result means</h2>
-      <p>No advisory is known for that exact version, in the databases consulted. It is not a
+      <p>No advisory is known for that exact version in any of the sources we check. It is not a
       statement that the package is safe, that your configuration is safe, or that nothing will be
       published tomorrow.</p>
       <p class="aside">Exploit maturity says whether exploit code exists publicly \u2014 not whether
@@ -122,7 +129,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
   return layout({
     title: 'Check your dependencies for exploitable vulnerabilities | cvefeed',
     description:
-      'Paste a lockfile and see the vulnerabilities in your exact installed versions, ordered by whether a public exploit exists. npm, PyPI, Go, Cargo, RubyGems.',
+      'Free dependency vulnerability scanner. Paste a lockfile and get the vulnerabilities in your exact installed versions, ranked by real exploit availability, with the version to upgrade to. npm, PyPI, Go, Cargo, RubyGems, Composer.',
     canonical,
     body,
     current: '/dependencies',
@@ -137,7 +144,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
         operatingSystem: 'Any',
         url: canonical,
         description:
-          'Resolves a manifest or lockfile against OSV.dev and reports the vulnerabilities affecting each exact installed version, enriched with whether public exploit code exists.',
+          'Checks a manifest or lockfile at each exact installed version and reports the vulnerabilities affecting it, ranked by whether public exploit code exists, with the version to upgrade to.',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       },
     ],
