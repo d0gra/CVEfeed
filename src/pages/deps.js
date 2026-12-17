@@ -55,28 +55,11 @@ export function depsPage({ origin, canonical, assetVersion }) {
       <li><strong>A fix, not just a flag</strong><span>Patch first tells you which packages to upgrade, in what order, and to which version.</span></li>
       <li><strong>${gated ? 'Free, with history' : 'Free, no signup'}</strong><span>${
         gated
-          ? 'Sign in with GitHub once. Every check is saved to your history, from the browser, the CLI, CI or your agent.'
+          ? 'Sign in with GitHub once. Every check is saved to Scans, from the browser, the CLI or CI, and compared with the last run.'
           : 'In the browser, over HTTP, or as an MCP tool your agent calls itself.'
       }</span></li>
     </ul>
 
-    <section class="dep-history" id="history" aria-labelledby="history-title" hidden>
-      <header class="dep-history-head">
-        <h2 id="history-title">Your scans</h2>
-        <span class="dep-history-meta" id="history-meta"></span>
-        <button type="button" class="quiet" id="history-clear" hidden>Clear history</button>
-      </header>
-      <div class="dep-history-wrap">
-        <table class="dep-history-table">
-          <thead><tr><th>When</th><th>Source</th><th>File</th><th class="num">Packages</th><th>Findings</th><th><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody id="history-rows"></tbody>
-        </table>
-      </div>
-      <p class="dep-history-empty" id="history-empty" hidden>No scans yet. Run a check below, or from the
-        <a href="${CLIENT_REPO}" rel="noopener">CLI or GitHub Action</a>, and it will appear here.</p>
-      <p class="dep-history-note" id="history-note" role="status"></p>
-      <button type="button" class="quiet dep-history-more" id="history-more" hidden>Show older scans</button>
-    </section>
 
     <form class="dep-form" id="dep-form" data-gated="${gated ? '1' : ''}">
       <label class="dep-label" for="dep-input">Your manifest or lockfile</label>
@@ -141,7 +124,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
         gated
           ? `<p>The <a href="${CLIENT_REPO}" rel="noopener">cvefeed client</a> runs the same check from a terminal
       or a GitHub Action and fails the build on anything exploitable. It needs an
-      <a href="/mcp?show=keys">API key</a>, and every run shows up in your history above.</p>
+      <a href="/mcp?show=keys">API key</a>, and every run lands in <a href="/scans">Scans</a>, compared with the run before it.</p>
       <pre><code>- uses: d0gra/cvefeed-client@v0
   with:
     api-key: \${{ secrets.CVEFEED_API_KEY }}</code></pre>

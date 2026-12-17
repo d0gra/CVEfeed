@@ -46,7 +46,8 @@ const router = Router();
 
 // Counted per signed-in account; requests without a valid token, per address.
 router.use(createLimiter({ windowMs: config.rateWindowMs, max: config.apiRateMax, keyFor: accountKey }));
-router.use(json({ limit: '4kb' }));
+// 8kb fits a bulk delete of 100 scan ids; nothing else here is close.
+router.use(json({ limit: '8kb' }));
 
 async function requireUser(req, res, next) {
   if (!supabaseConfigured()) {
@@ -145,7 +146,7 @@ router.patch('/api/keys/:id', requireUser, async (req, res) => {
 router.get('/api/scans', requireUser, async (req, res) => {
   const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : undefined;
   try {
-    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 50);
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
     const [scans, labels] = await Promise.all([
       listScans(req.user.userId, { limit: limit + 1, before }),
       keyLabels(req.user.userId),
@@ -180,6 +181,22 @@ router.delete('/api/scans/:id', requireUser, async (req, res) => {
     const deleted = await deleteScans(req.user.userId, req.params.id);
     if (!deleted) return res.status(404).json({ error: 'No scan with that id.' });
     res.set('Cache-Control', 'no-store').json({ deleted });
+  } catch (error) {
+    historyError(res, error);
+  }
+});
+
+/**
+ * Forget several scans at once: { "ids": [...] }, at most 100. Ids that are
+ * not yours, or not there, are skipped rather than reported, as for one.
+ */
+router.post('/api/scans/delete', requireUser, async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : null;
+  if (!ids || !ids.length || ids.length > 100 || !ids.every((id) => typeof id === 'string' && UUID.test(id))) {
+    return res.status(400).json({ error: 'Send { "ids": [...] } with 1 to 100 scan ids.', code: 'ids_invalid' });
+  }
+  try {
+    res.set('Cache-Control', 'no-store').json({ deleted: await deleteScans(req.user.userId, [...new Set(ids)]) });
   } catch (error) {
     historyError(res, error);
   }

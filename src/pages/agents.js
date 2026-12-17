@@ -180,7 +180,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
             <button type="button" class="copy-btn" id="acct-signout">Sign out</button>
           </div>
           <div class="budgets" id="acct-budgets"></div>
-          <a class="acct-link" href="/dependencies#history">Your dependency scans <span aria-hidden="true">&rarr;</span></a>
+          <a class="acct-link" href="/scans">Your scans <span aria-hidden="true">&rarr;</span></a>
         </div>
 
         ${installSection(endpoint)}

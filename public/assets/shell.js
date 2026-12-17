@@ -26,7 +26,11 @@
       if (!raw) return;
       var session = JSON.parse(raw);
       if (!session || !session.token || (session.expiresAt && Date.now() > session.expiresAt - 60000)) return;
-      slot.innerHTML = '<a class="account-chip" href="/mcp" title="Your account, API keys and allowance">' +
+      // Signed in: your scans sit beside the account, where a product keeps
+      // the things that are yours.
+      slot.innerHTML = '<a class="shell-link account-scans" href="/scans"' +
+        (location.pathname.indexOf('/scans') === 0 ? ' aria-current="page"' : '') + '>Scans</a>' +
+        '<a class="account-chip" href="/mcp" title="Your account, API keys and allowance">' +
         '<span class="avatar">You</span><span>Account</span></a>';
     } catch (e) { /* storage refused: stay signed out in the header */ }
   })();

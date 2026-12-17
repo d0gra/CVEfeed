@@ -18,8 +18,9 @@ import { issueChallenge, turnstileSiteKey, usingTurnstile } from '../lib/captcha
 import { originFor } from '../pages/layout.js';
 import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
+import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -42,6 +43,30 @@ const byNewest = (a, b) => Date.parse(b.published ?? 0) - Date.parse(a.published
 router.get('/dependencies', (req, res) => {
   const origin = originFor(req);
   html(res, depsPage({ origin, canonical: `${origin}/dependencies`, assetVersion }));
+});
+
+/**
+ * Scans: the signed-in account's dependency-check history. Private, so the
+ * frame is served to anyone and the rows are fetched by the page with the
+ * session; no-store so a shared cache never keeps someone's frame around.
+ * Without accounts there is no history, and so no page.
+ */
+const SCAN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const privatePage = (res, markup, status = 200) =>
+  res.status(status).type('html').set('Cache-Control', 'no-store').send(markup);
+
+router.get('/scans', (req, res, next) => {
+  if (!supabaseConfigured()) return next();
+  privatePage(res, scansPage({ origin: originFor(req), view: 'list', assetVersion }));
+});
+
+router.get('/scans/:id', (req, res, next) => {
+  if (!supabaseConfigured()) return next();
+  const origin = originFor(req);
+  if (!SCAN_ID.test(req.params.id)) {
+    return html(res, notFoundPage({ id: req.params.id, origin, canonical: '', assetVersion }), 404);
+  }
+  privatePage(res, scansPage({ origin, view: 'detail', id: req.params.id.toLowerCase(), assetVersion }));
 });
 
 // The name people reach for; one canonical URL for the page itself.
@@ -460,6 +485,7 @@ router.get('/robots.txt', (req, res) => {
         'Disallow: /moderate',
         'Disallow: /oauth/',
         'Disallow: /signin',
+        'Disallow: /scans',
         'Disallow: /admin/',
         'Disallow: /api/',
         '',

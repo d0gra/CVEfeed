@@ -96,8 +96,9 @@ const fake = http.createServer(async (req, res) => {
   }
   if (path === '/rest/v1/dep_scans') {
     const owner = eq('owner');
-    const id = eq('id');
-    let rows = scans.filter((s) => s.owner === owner && (!id || s.id === id));
+    const idq = url.searchParams.get('id') ?? '';
+    const ids = idq.startsWith('in.(') ? idq.slice(4, -1).split(',') : idq ? [idq.replace(/^eq\./, '')] : null;
+    let rows = scans.filter((s) => s.owner === owner && (!ids || ids.includes(s.id)));
     if (req.method === 'DELETE') {
       for (const r of rows) scans.splice(scans.indexOf(r), 1);
       return json(200, rows);
@@ -349,6 +350,34 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   check('the owner deletes one scan', res.status === 200 && !scans.some((s) => s.id === firstScanId));
   const bad = await call('token-alice', '/account/api/scans/not-a-uuid');
   check('a malformed id is simply not found', bad.status === 404);
+}
+{
+  const mine = scans.filter((s) => s.owner === USERS['token-alice'].id).map((s) => s.id);
+  check('two scans are left to bulk-delete', mine.length === 2, `got ${mine.length}`);
+  const theirs = await call('token-bob', '/account/api/scans/delete', { method: 'POST', body: { ids: mine } });
+  check("bulk delete skips someone else's scans", theirs.status === 200 && (await theirs.json()).deleted === 0 && mine.every((id) => scans.some((s) => s.id === id)));
+  const empty = await call('token-alice', '/account/api/scans/delete', { method: 'POST', body: { ids: [] } });
+  const junk = await call('token-alice', '/account/api/scans/delete', { method: 'POST', body: { ids: ['x'] } });
+  const many = await call('token-alice', '/account/api/scans/delete', { method: 'POST', body: { ids: Array.from({ length: 101 }, () => mine[0]) } });
+  check('bulk delete refuses no ids, bad ids and more than 100', empty.status === 400 && junk.status === 400 && many.status === 400);
+  check('a refused bulk delete deleted nothing', mine.every((id) => scans.some((s) => s.id === id)));
+  const ok = await call('token-alice', '/account/api/scans/delete', { method: 'POST', body: { ids: [...mine, mine[0]] } });
+  check('the owner bulk-deletes their scans', ok.status === 200 && (await ok.json()).deleted === 2 && !scans.some((s) => mine.includes(s.id)));
+  const viaKey = await call(aliceKey, '/account/api/scans/delete', { method: 'POST', body: { ids: mine } });
+  check('bulk delete needs a website session', viaKey.status === 401);
+}
+{
+  const list = await realFetch(`${base}/scans`);
+  const page = await list.text();
+  check('/scans is served', list.status === 200 && page.includes('id="scans-app"'));
+  check('/scans is never cached or indexed', list.headers.get('cache-control') === 'no-store' && page.includes('noindex'));
+  check('/scans carries no one\'s data in its markup', !page.includes('GHSA-test-0000-0001') && !page.includes('ci runner'));
+  const one = await realFetch(`${base}/scans/${firstScanId}`);
+  check('/scans/:id is served for any well-formed id', one.status === 200 && (await one.text()).includes(`data-scan-id="${firstScanId}"`));
+  const bad = await realFetch(`${base}/scans/not-a-scan`);
+  check('/scans/:id 404s a malformed id', bad.status === 404);
+  const depsPage = await (await realFetch(`${base}/dependencies`)).text();
+  check('/dependencies points at /scans rather than embedding history', !depsPage.includes('id="history"') && depsPage.includes('href="/scans"'));
 }
 
 /* ---------- revoked keys, outages, churn ---------- */

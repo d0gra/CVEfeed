@@ -4,6 +4,7 @@ export { cvePage, notFoundPage } from './cve.js';
 export { layout, originFor, escapeHtml } from './layout.js';
 export { earnPage } from './earn.js';
 export { depsPage } from './deps.js';
+export { scansPage } from './scans.js';
 export { hubPage, hubIndexPage, hubMissingPage, hubPath, slugFor, HUB_KINDS } from './hubs.js';
 export { termsPage } from './legal.js';
 export { aboutPage } from './about.js';

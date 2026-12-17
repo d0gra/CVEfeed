@@ -418,9 +418,17 @@ export async function getScan(owner, id) {
   );
 }
 
-/** Delete one scan, or all of them when id is omitted. Owner-scoped either way. */
+/**
+ * Delete one scan, several (an array of ids), or all of them when id is
+ * omitted. Owner-scoped either way: someone else's id deletes nothing.
+ */
 export async function deleteScans(owner, id) {
-  const one = id ? `&id=eq.${encodeURIComponent(id)}` : '';
+  if (Array.isArray(id) && !id.length) return 0;
+  const one = Array.isArray(id)
+    ? `&id=in.(${id.map((v) => encodeURIComponent(v)).join(',')})`
+    : id
+      ? `&id=eq.${encodeURIComponent(id)}`
+      : '';
   const rows = await rest(`dep_scans?owner=eq.${encodeURIComponent(owner)}${one}`, {
     method: 'DELETE',
     prefer: 'return=representation',
