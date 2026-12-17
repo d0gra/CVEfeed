@@ -18,6 +18,77 @@
 
   /* ---------- account ---------- */
 
+  /** The signed-in user's email, from the session token's own claims (no request). */
+  function sessionEmail() {
+    try {
+      var s = JSON.parse(localStorage.getItem('cvefeed.sb.token') || 'null');
+      var part = s && s.token && String(s.token).split('.')[1];
+      if (!part) return '';
+      var json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+      return String(JSON.parse(decodeURIComponent(escape(json))).email || '');
+    } catch (e) { return ''; }
+  }
+
+  /**
+   * The account menu: what is yours (scans, keys, usage), connecting an
+   * agent, and signing out, from any page. A menu button: Enter, Space or a
+   * click opens it, arrows move, Escape and a click elsewhere close it.
+   */
+  function menu(slot) {
+    var button = slot.querySelector('.account-chip');
+    var pop = slot.querySelector('.account-pop');
+    if (!button || !pop) return;
+
+    var email = sessionEmail();
+    if (email) {
+      slot.querySelectorAll('[data-account-initial]').forEach(function (n) { n.textContent = email.charAt(0).toUpperCase(); });
+      var line = slot.querySelector('[data-account-email]');
+      if (line) { line.textContent = email; line.title = email; }
+    }
+    if (/^\/account(\/|$)/.test(location.pathname)) button.setAttribute('aria-current', 'page');
+    pop.querySelectorAll('a[role="menuitem"]').forEach(function (a) {
+      if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
+    });
+
+    var items = function () { return Array.prototype.slice.call(pop.querySelectorAll('[role="menuitem"]')); };
+    function open(focusFirst) {
+      pop.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      if (focusFirst) items()[0].focus();
+    }
+    function close(refocus) {
+      if (pop.hidden) return;
+      pop.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      if (refocus) button.focus();
+    }
+    button.addEventListener('click', function () { if (pop.hidden) open(false); else close(false); });
+    button.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); open(true); }
+    });
+    pop.addEventListener('keydown', function (event) {
+      var list = items();
+      var at = list.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') { event.preventDefault(); list[(at + 1) % list.length].focus(); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); list[(at - 1 + list.length) % list.length].focus(); }
+      else if (event.key === 'Escape') { event.preventDefault(); close(true); }
+      else if (event.key === 'Tab') close(false);
+    });
+    document.addEventListener('click', function (event) {
+      if (!slot.contains(event.target)) close(false);
+    });
+
+    var out = pop.querySelector('[data-signout]');
+    if (out) out.addEventListener('click', function () {
+      try { localStorage.removeItem('cvefeed.sb.token'); localStorage.removeItem('cvefeed.sb.checked'); sessionStorage.removeItem('cvefeed.sb.token'); } catch (e) { /* ignore */ }
+      document.documentElement.setAttribute('data-auth', 'out');
+      close(false);
+      // A private page has nothing left to show; elsewhere, stay put.
+      if (/^\/(scans|account)(\/|$)/.test(location.pathname)) location.assign('/');
+      else toast('Signed out');
+    });
+  }
+
   // Both states of the account corner are in the markup, and the auth hint in
   // <head> already chose one before the first paint. What is left: mark the
   // scans link when on /scans, bring a sign-in back to this page, and follow
@@ -25,8 +96,7 @@
   (function account() {
     var slot = document.querySelector('[data-account]');
     if (!slot) return;
-    var scans = slot.querySelector('.account-scans');
-    if (scans && location.pathname.indexOf('/scans') === 0) scans.setAttribute('aria-current', 'page');
+    menu(slot);
     var signin = slot.querySelector('[data-signin]');
     var here = location.pathname + location.search;
     if (signin && location.pathname !== '/signin') {

@@ -49,7 +49,7 @@ const bounded = (map, max = 1000) => {
 /** Is the HTTP dependency check gated? On wherever there are accounts to gate it with. */
 export const depsAuthRequired = () => config.depsRequireAuth && supabaseConfigured();
 
-export const KEY_HELP = `${(config.siteUrl || 'https://cve.zerocrew.in').replace(/\/+$/, '')}/mcp#keys`;
+export const KEY_HELP = `${(config.siteUrl || 'https://cve.zerocrew.in').replace(/\/+$/, '')}/account/keys`;
 
 function bearer(req) {
   return /^Bearer\s+(\S+)$/i.exec((req.get?.('authorization') ?? '').trim())?.[1] ?? null;

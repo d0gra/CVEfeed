@@ -18,6 +18,7 @@ const onlyExploitable = document.getElementById('dep-exploitable');
 const detected = document.getElementById('dep-detected');
 const results = document.getElementById('dep-results');
 const exampleButton = document.getElementById('dep-example');
+const project = document.getElementById('dep-project');
 
 /* Links from before /scans existed: /dependencies#scan=<id> and #history. */
 {
@@ -163,7 +164,7 @@ if (form && input && results) {
   function stash() {
     try {
       const manifest = input.value.trim();
-      if (manifest) sessionStorage.setItem(PENDING, JSON.stringify({ manifest, onlyExploitable: Boolean(onlyExploitable?.checked) }));
+      if (manifest) sessionStorage.setItem(PENDING, JSON.stringify({ manifest, project: project?.value.trim() ?? '', onlyExploitable: Boolean(onlyExploitable?.checked) }));
     } catch {
       /* storage refused or the lockfile is too big for it: they paste again */
     }
@@ -188,13 +189,58 @@ if (form && input && results) {
   }
 
   /** Where a finished check was saved, and the way to it. */
-  function savedBanner(scanId) {
+  function savedBanner(scanId, name) {
     const bar = el('div', 'dep-scan-banner');
     const text = el('div', 'dep-scan-banner-text');
-    text.append(el('strong', null, 'Saved to your scans'), el('span', null, 'Compare it with earlier runs of this lockfile, or export it.'));
+    text.append(
+      el('strong', null, name ? `Saved to ${name}` : 'Saved to your scans'),
+      el('span', null, 'Compare it with earlier checks of this project, or export it.'),
+    );
     const open = Object.assign(el('a', 'copy-btn', 'Open scan →'), { href: `/scans/${encodeURIComponent(scanId)}` });
     bar.append(text, open);
     return bar;
+  }
+
+  /* ---------- the project ---------- */
+
+  const LAST_PROJECT = 'cvefeed.deps.project';
+  const hintEl = document.getElementById('dep-project-hint');
+  const HINT = hintEl?.textContent ?? '';
+  function projectHint(text, bad) {
+    if (!hintEl) return;
+    hintEl.textContent = text || HINT;
+    hintEl.classList.toggle('is-bad', Boolean(bad));
+  }
+  function remember(name) {
+    try {
+      if (name) localStorage.setItem(LAST_PROJECT, name);
+    } catch {
+      /* storage refused: they type it next time */
+    }
+  }
+  if (project) {
+    project.addEventListener('input', () => {
+      if (project.getAttribute('aria-invalid')) {
+        project.removeAttribute('aria-invalid');
+        projectHint('');
+      }
+    });
+    try {
+      project.value = localStorage.getItem(LAST_PROJECT) ?? '';
+    } catch {
+      /* nothing remembered */
+    }
+    // The projects already in your history, offered as you type, so the next
+    // check of the same lockfile lands beside the last one.
+    if (token()) {
+      fetch('/account/api/scans?limit=100', { headers: { Authorization: `Bearer ${token()}` } })
+        .then((r) => (r.ok ? r.json() : { scans: [] }))
+        .then(({ scans = [] }) => {
+          const names = [...new Set(scans.map((s) => s.label).filter(Boolean))].slice(0, 50);
+          document.getElementById('dep-project-list')?.replaceChildren(...names.map((n) => Object.assign(document.createElement('option'), { value: n })));
+        })
+        .catch(() => {});
+    }
   }
 
   /* ---------- progress ---------- */
@@ -255,7 +301,7 @@ if (form && input && results) {
   const TIMEOUT_MS = 120_000;
   let inFlight = false;
 
-  async function runCheck({ manifest, onlyExploitable: exploitableOnly }) {
+  async function runCheck({ manifest, project: name = '', onlyExploitable: exploitableOnly }) {
     if (inFlight) return;
     inFlight = true;
     setBusy('Checking…');
@@ -273,7 +319,7 @@ if (form && input && results) {
       const response = await fetch('/api/dependencies/check', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ manifest, onlyExploitable: exploitableOnly }),
+        body: JSON.stringify({ manifest, onlyExploitable: exploitableOnly, ...(name ? { label: name } : {}) }),
         signal: controller.signal,
       });
       const data = await response.json().catch(() => ({}));
@@ -293,7 +339,10 @@ if (form && input && results) {
         return;
       }
       render(data);
-      if (data.scanId) results.prepend(savedBanner(data.scanId));
+      if (data.scanId) {
+        results.prepend(savedBanner(data.scanId, name));
+        remember(name);
+      }
     } catch (error) {
       renderError(
         error.name === 'AbortError'
@@ -313,6 +362,15 @@ if (form && input && results) {
     event.preventDefault();
     if (inFlight) return;
 
+    // A saved check needs a project to file it under: asked for here, before
+    // anything is sent, so history never fills with unnamed pastes.
+    const name = project ? project.value.replace(/\s+/g, ' ').trim() : '';
+    if (project && !name) {
+      project.setAttribute('aria-invalid', 'true');
+      projectHint('Name the project this lockfile belongs to, so the check is saved under it.', true);
+      project.focus();
+      return;
+    }
     const manifest = input.value.trim();
     if (!manifest) {
       renderError('Paste a manifest or lockfile first.');
@@ -324,7 +382,7 @@ if (form && input && results) {
       goSignIn(submit);
       return;
     }
-    runCheck({ manifest, onlyExploitable: Boolean(onlyExploitable?.checked) });
+    runCheck({ manifest, project: name, onlyExploitable: Boolean(onlyExploitable?.checked) });
   });
 
   /* ---------- arriving ---------- */
@@ -333,9 +391,17 @@ if (form && input && results) {
     const pending = takeStash();
     if (pending?.manifest) {
       input.value = pending.manifest;
+      if (project && pending.project) project.value = pending.project;
       if (onlyExploitable) onlyExploitable.checked = Boolean(pending.onlyExploitable);
       showDetected();
-      runCheck(pending);
+      // Signed in from the account line before naming a project: ask first.
+      if (project && !pending.project) {
+        project.setAttribute('aria-invalid', 'true');
+        projectHint('Name the project this lockfile belongs to, then run the check.', true);
+        project.focus();
+      } else {
+        runCheck(pending);
+      }
     }
   }
 }

@@ -62,6 +62,17 @@ export function depsPage({ origin, canonical, assetVersion }) {
 
 
     <form class="dep-form" id="dep-form" data-gated="${gated ? '1' : ''}">
+      ${
+        gated
+          ? `<div class="dep-project">
+        <label class="dep-label" for="dep-project">Project</label>
+        <input id="dep-project" class="in dep-project-input" type="text" maxlength="120" autocomplete="off" spellcheck="false"
+          list="dep-project-list" placeholder="e.g. acme/web-app" aria-describedby="dep-project-hint">
+        <datalist id="dep-project-list"></datalist>
+        <p class="dep-project-hint" id="dep-project-hint">The check is saved under this name, and compared with the last check of the same project.</p>
+      </div>`
+          : ''
+      }
       <label class="dep-label" for="dep-input">Your manifest or lockfile</label>
       <textarea id="dep-input" class="dep-input" spellcheck="false" rows="12"
         placeholder="Paste package-lock.json, yarn.lock, requirements.txt, go.mod, Cargo.lock, Gemfile.lock, composer.lock&hellip;"></textarea>
@@ -135,7 +146,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
         gated
           ? `<p>The <a href="${CLIENT_REPO}" rel="noopener">cvefeed client</a> runs the same check from a terminal
       or a GitHub Action and fails the build on anything exploitable. It needs an
-      <a href="/mcp?show=keys">API key</a>, and every run lands in <a href="/scans">Scans</a>, compared with the run before it.</p>
+      <a href="/account/keys">API key</a>, and every run lands in <a href="/scans">Scans</a>, compared with the run before it.</p>
       <pre><code>- uses: d0gra/cvefeed-client@v0
   with:
     api-key: \${{ secrets.CVEFEED_API_KEY }}</code></pre>

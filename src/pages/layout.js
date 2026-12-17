@@ -50,6 +50,8 @@ export const NAV = [
   ['/ai-stack', 'AI stack'],
   ['/vendor', 'Vendors'],
   ['/dependencies', 'Dependencies'],
+  // Yours, once signed in: the workspace with your findings, projects and runs.
+  ['/scans', 'Scans', 'in'],
 ];
 export const NAV_AUX = ['/mcp', 'API & MCP'];
 
@@ -92,8 +94,20 @@ export const AUTH_HINT = `<script>(function(){var d=document.documentElement,a='
  */
 export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
       <a class="btn" style="height:34px" href="/signin" data-when="out" data-signin>Sign in</a>
-      <a class="shell-link account-scans" href="/scans" data-when="in">Scans</a>
-      <a class="account-chip" href="/mcp" title="Your account, API keys and allowance" data-when="in"><span class="avatar">You</span><span>Account</span></a>
+      <div class="account-menu" data-when="in">
+        <button type="button" class="account-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" title="Your account">
+          <span class="avatar" data-account-initial>You</span><span>Account</span>
+          <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        </button>
+        <div class="account-pop" id="account-menu" role="menu" hidden>
+          <div class="account-pop-head"><span class="avatar" data-account-initial>You</span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub">with GitHub</div></div></div>
+          <a role="menuitem" href="/scans">Scans</a>
+          <a role="menuitem" href="/account/keys">API keys</a>
+          <a role="menuitem" href="/account">Usage &amp; profile</a>
+          <a role="menuitem" href="/mcp">Connect an AI agent</a>
+          <button type="button" role="menuitem" class="account-pop-out" data-signout>Sign out</button>
+        </div>
+      </div>
     </div>`;
 
 /**
@@ -108,7 +122,7 @@ export function shellHeader(current = '') {
   // The developer link is in the section row too, shown only on phones,
   // where the right-hand cluster has room for search and the account alone.
   const links =
-    NAV.map(([href, label]) => `<a href="${href}"${here(href)}>${escapeHtml(label)}</a>`).join('') +
+    NAV.map(([href, label, when]) => `<a href="${href}"${here(href)}${when ? ` data-when="${when}"` : ''}>${escapeHtml(label)}</a>`).join('') +
     `<a class="nav-aux" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>`;
 
   return `<header class="shell-header">

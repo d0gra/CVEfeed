@@ -1098,3 +1098,51 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
   .dep-scan-banner { flex-direction: column; align-items: flex-start; }
 }
 .signin-onward { display: flex; align-items: center; gap: 10px; }
+
+/* ---------- the account (/account, /account/keys) ---------- */
+.account-page .ws-main > .scans-gate, .acct-skeleton, .acct-error { margin-top: 22px; }
+.account-page #acct-app { margin-top: 22px; }
+.acct-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.acct-grid + .acct-grid { margin-top: 16px; }
+.acct-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.acct-who { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.acct-avatar { width: 44px; height: 44px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--raised); border: 1px solid var(--line-3); font: 500 18px var(--mono); color: var(--text); }
+.acct-email { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.acct-meta { margin-top: 4px; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.acct-meta .pill { text-transform: capitalize; }
+.acct-actions { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.acct-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.acct-hint { font-size: 12px; color: var(--faint); }
+.account-page .budgets { gap: 16px; margin-top: 14px; }
+.account-page .budget-head { align-items: flex-end; }
+.account-page .budget-head strong { display: block; font-size: 13.5px; font-weight: 500; color: var(--text); }
+.budget-note { display: block; font-size: 12px; color: var(--faint); margin-top: 2px; }
+.budget-count { font: 12px var(--mono); color: var(--muted); }
+.account-page .budget-bar { height: 6px; margin-top: 8px; }
+.account-page .budget-bar span.is-high { background: var(--high); }
+.acct-link-card { display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; transition: border-color .15s; }
+.acct-link-card:hover { border-color: var(--line-3); color: inherit; }
+.acct-link-card strong { font-size: 15px; font-weight: 500; }
+.acct-link-card span:last-child { font-size: 12.5px; color: var(--muted); }
+.acct-keys { margin-top: 0; }
+.acct-keys .key-create .in { flex: 1; }
+.acct-keys-list { margin-top: 26px; }
+.acct-keys-list .key-table .key-name { overflow-wrap: normal; white-space: nowrap; }
+.acct-keys-list .ws-note { margin-top: 14px; }
+.acct-keys-list .key-revoked { margin-top: 14px; }
+
+/* /mcp, signed in: a pointer to the account, then the install steps. */
+.mcp-acct-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .acct-grid, .acct-links { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The project a dependency check is saved under. */
+.dep-project { margin-bottom: 16px; max-width: 420px; }
+.dep-project .in { margin-top: 6px; }
+.dep-project .in[aria-invalid="true"] { border-color: var(--crit); box-shadow: 0 0 0 3px var(--crit-bg); }
+.dep-project-hint { margin: 6px 0 0; font-size: 12px; color: var(--faint); line-height: 1.5; }
+.dep-project-hint.is-bad { color: var(--crit-text); }

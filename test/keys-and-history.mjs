@@ -252,7 +252,7 @@ let aliceKeyId;
   const res = await deps(null);
   const out = await res.json();
   check('no key: 401', res.status === 401, `got ${res.status}`);
-  check('...that says where to get one', out.code === 'key_required' && out.error.includes('/mcp#keys'), out.error);
+  check('...that says where to get one', out.code === 'key_required' && out.error.includes('/account/keys'), out.error);
   check('...with a WWW-Authenticate challenge', /^Bearer /.test(res.headers.get('www-authenticate') ?? ''));
 }
 {

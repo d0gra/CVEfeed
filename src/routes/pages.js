@@ -18,6 +18,7 @@ import { issueChallenge, turnstileSiteKey, usingTurnstile } from '../lib/captcha
 import { originFor } from '../pages/layout.js';
 import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
+import { accountPage } from '../pages/account.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
 import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
@@ -67,6 +68,16 @@ router.get('/scans/:id', (req, res, next) => {
     return html(res, notFoundPage({ id: req.params.id, origin, canonical: '', assetVersion }), 404);
   }
   privatePage(res, scansPage({ origin, view: 'detail', id: req.params.id.toLowerCase(), assetVersion }));
+});
+
+/**
+ * Your account, in the same workspace as Scans: profile and this hour's
+ * allowance, and your API keys. Private frames, filled by the page.
+ */
+router.get(['/account', '/account/keys'], (req, res, next) => {
+  if (!supabaseConfigured()) return next();
+  const view = req.path.endsWith('/keys') ? 'keys' : 'account';
+  privatePage(res, accountPage({ origin: originFor(req), view, assetVersion, supabaseUrl: config.supabaseUrl }));
 });
 
 // The name people reach for; one canonical URL for the page itself.
@@ -353,6 +364,8 @@ router.get('/exploited', async (req, res, next) => {
  */
 export async function agentsPageHandler(req, res, next) {
   if (req.accepts(['html', 'text/event-stream']) !== 'html') return next();
+  // Keys moved to the account; old links (the CLI's error, bookmarks) follow.
+  if (req.query.show === 'keys' && supabaseConfigured()) return res.redirect(302, '/account/keys');
   try {
     const origin = originFor(req);
     const { stats } = await queryFeed({ limit: 1 });

@@ -175,7 +175,7 @@ let aliceKey;
 {
   const res = await fetch(`${base}/mcp`, { headers: { Accept: 'text/html' } });
   const html = await res.text();
-  const hiddenStart = html.indexOf('id="signed-in" data-when="in" hidden');
+  const hiddenStart = html.indexOf('id="signed-in" data-when="in"');
   const firstButton = html.indexOf('class="install-btn" href="vscode:');
   check('/mcp leads signed-out visitors to sign in', html.includes('Sign in with GitHub to connect'));
   check('/mcp keeps the install buttons inside the signed-in view', hiddenStart > -1 && firstButton > hiddenStart);

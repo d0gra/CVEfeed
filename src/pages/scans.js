@@ -13,44 +13,11 @@
 import { escapeHtml, layout } from './layout.js';
 import { sessionHead } from './signin.js';
 import config from '../config.js';
+import { CLIENT_REPO, icon, workspaceRail } from './workspace.js';
 
-const CLIENT_REPO = 'https://github.com/d0gra/cvefeed-client';
-
-const icon = (d, size = 15) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
 const ICON_DOWNLOAD = icon('<path d="M8 2v8m0 0l-3-3m3 3l3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>', 13);
 const ICON_PLUS = icon('<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>', 13);
-const NAV_ICON = {
-  overview: icon('<rect x="2" y="2" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="12" width="5" height="2" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>'),
-  findings: icon('<path d="M8 1.8l5.2 2v3.9c0 3.1-2.2 5.6-5.2 6.5-3-.9-5.2-3.4-5.2-6.5V3.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5v3.2M8 10.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
-  projects: icon('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'),
-  scans: icon('<path d="M2 8h2.5l1.5-4 3 8 1.5-4H14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
-  check: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2v5.6M5.2 8h5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
-  key: icon('<circle cx="5.5" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
-  ci: icon('<path d="M5 4L1.8 8 5 12M11 4l3.2 4L11 12M9.3 2.8L6.7 13.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
-};
-
-/** The workspace's own navigation, the same on every scans page. */
-function rail(active) {
-  const item = (view, label, href) => `<a class="ws-link" href="${href}" data-view="${view}"${active === view ? ' aria-current="page"' : ''}>${NAV_ICON[view]}<span>${label}</span><span class="n" id="n-${view}"></span></a>`;
-  return `<aside class="ws-rail" aria-label="Scans workspace">
-    <div class="ws-rail-title"><span class="lbl">Dependency security</span></div>
-    <nav class="ws-nav" aria-label="Views">
-      ${item('overview', 'Overview', '/scans')}
-      ${item('findings', 'Findings', '/scans?view=findings')}
-      ${item('projects', 'Projects', '/scans?view=projects')}
-      ${item('scans', 'Scans', '/scans?view=scans')}
-    </nav>
-    <div class="ws-rail-sec">
-      <div class="lbl">Run checks</div>
-      <nav class="ws-nav" aria-label="Run checks">
-        <a class="ws-link" href="/dependencies">${NAV_ICON.check}<span>New check</span></a>
-        <a class="ws-link" href="/mcp?show=keys">${NAV_ICON.key}<span>API keys</span></a>
-        <a class="ws-link" href="${CLIENT_REPO}" rel="noopener">${NAV_ICON.ci}<span>CLI &amp; GitHub Action</span></a>
-      </nav>
-    </div>
-    <p class="ws-rail-foot">Findings only, never your lockfile. The newest ${escapeHtml(String(config.scanHistoryKeep))} scans are kept.</p>
-  </aside>`;
-}
+const rail = workspaceRail;
 
 /**
  * Shown to a signed-out visitor. The gate and the skeleton below are both in
