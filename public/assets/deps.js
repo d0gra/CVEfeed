@@ -269,7 +269,7 @@ if (form && input && results) {
         el(
           'p',
           'dep-error',
-          `OSV.dev could not be reached, so this answer is incomplete: ${data.osv.error ?? 'unknown error'}`,
+          `The vulnerability database could not be reached, so this answer is incomplete: ${data.osv.error ?? 'unknown error'}`,
         ),
       );
     }
@@ -283,7 +283,7 @@ if (form && input && results) {
         el(
           'p',
           null,
-          'That means nothing is published against these exact versions in the databases consulted — not that the packages are safe.',
+          'That means nothing is published against these exact versions in any of the sources we check — not that the packages are safe.',
         ),
       );
       results.append(clean);
@@ -324,7 +324,7 @@ if (form && input && results) {
     submit.disabled = true;
     submit.textContent = 'Checking…';
     results.hidden = false;
-    results.replaceChildren(el('p', 'dep-working', 'Resolving every package against OSV.dev…'));
+    results.replaceChildren(el('p', 'dep-working', 'Checking every package at its exact version…'));
 
     try {
       const response = await fetch('/api/dependencies/check', {
