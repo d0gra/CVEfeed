@@ -340,6 +340,20 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   check('the findings index needs a website session', viaKey.status === 401);
 }
 {
+  const { scanCi, scanLabel, scanRecord: record } = await import('../src/lib/scanHistory.js');
+  const ok = scanCi({ ci: { provider: 'github', repo: 'acme/web', ref: 'refs/heads/main', commit: 'ABCDEF1234567', runUrl: 'https://github.com/acme/web/actions/runs/9' } });
+  check('a CI run keeps its repository, branch, commit and link', ok?.repo === 'acme/web' && ok.ref === 'main' && ok.commit === 'abcdef1234567' && ok.runUrl.endsWith('/runs/9'), JSON.stringify(ok));
+  check('an unknown CI system is dropped', scanCi({ ci: { provider: 'evil', repo: 'a/b' } }) === null);
+  const bad = scanCi({ ci: { provider: 'gitlab', repo: '../../etc', ref: 'main; rm -rf', commit: 'zz', runUrl: 'javascript:alert(1)' } });
+  check('fields that do not fit are dropped one by one, not trusted', bad && !bad.repo && !bad.ref && !bad.commit && !bad.runUrl, JSON.stringify(bad));
+  check('a link carrying credentials is dropped', !scanCi({ ci: { provider: 'github', runUrl: 'https://u:p@github.com/x' } }).runUrl);
+  check('a run with no label is named after its repository', scanLabel({ ci: { provider: 'github', repo: 'acme/web' } }, { format: 'package-lock.json' }) === 'acme/web');
+  check('a label sent wins over the repository', scanLabel({ label: 'acme/web/package-lock.json', ci: { provider: 'github', repo: 'acme/web' } }) === 'acme/web/package-lock.json');
+  const kept = record({ checked: 1, packages: [] }, { ci: ok }).row;
+  check('the CI context is kept with the scan', kept.result?.ci?.repo === 'acme/web' || kept.ci?.repo === 'acme/web', JSON.stringify(Object.keys(kept)));
+}
+
+{
   const { findingsIndex } = await import('../src/lib/scanHistory.js');
   const out = findingsIndex([
     { id: 'new', result: { packages: [{ ecosystem: 'npm', package: 'a', version: '2', vulnerabilities: [{ id: 'X', severity: 'HIGH', summary: 'y'.repeat(500) }] }] } },

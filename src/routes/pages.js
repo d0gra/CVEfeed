@@ -19,6 +19,7 @@ import { originFor } from '../pages/layout.js';
 import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
 import { accountPage } from '../pages/account.js';
+import { newProjectPage } from '../pages/onboard.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
 import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
@@ -59,6 +60,13 @@ const privatePage = (res, markup, status = 200) =>
 router.get('/scans', (req, res, next) => {
   if (!supabaseConfigured()) return next();
   privatePage(res, scansPage({ origin: originFor(req), view: 'list', assetVersion }));
+});
+
+// Add a project: the onboarding for the dashboard. Before /scans/:id, which
+// would read "new" as a scan id.
+router.get('/scans/new', (req, res, next) => {
+  if (!supabaseConfigured()) return next();
+  privatePage(res, newProjectPage({ origin: originFor(req), assetVersion, supabaseUrl: config.supabaseUrl }));
 });
 
 router.get('/scans/:id', (req, res, next) => {

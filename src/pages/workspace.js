@@ -19,6 +19,7 @@ export const ICON = {
   findings: icon('<path d="M8 1.8l5.2 2v3.9c0 3.1-2.2 5.6-5.2 6.5-3-.9-5.2-3.4-5.2-6.5V3.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5v3.2M8 10.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
   projects: icon('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'),
   scans: icon('<path d="M2 8h2.5l1.5-4 3 8 1.5-4H14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+  new: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2v5.6M5.2 8h5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   check: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2v5.6M5.2 8h5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   keys: icon('<circle cx="5.5" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   ci: icon('<path d="M5 4L1.8 8 5 12M11 4l3.2 4L11 12M9.3 2.8L6.7 13.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
@@ -39,7 +40,7 @@ export function workspaceRail(active) {
       ${item('findings', 'Findings', '/scans?view=findings', { scansView: true, count: true })}
       ${item('projects', 'Projects', '/scans?view=projects', { scansView: true, count: true })}
       ${item('scans', 'Scans', '/scans?view=scans', { scansView: true, count: true })}
-      <a class="ws-link" href="/dependencies">${ICON.check}<span>New check</span></a>
+      ${item('new', 'Add project', '/scans/new')}
     </nav>
     <div class="ws-rail-sec">
       <div class="lbl">Account</div>
@@ -52,7 +53,7 @@ export function workspaceRail(active) {
       <div class="lbl">Connect</div>
       <nav class="ws-nav" aria-label="Connect">
         <a class="ws-link" href="/mcp">${ICON.agent}<span>AI agents (MCP)</span></a>
-        <a class="ws-link" href="${CLIENT_REPO}" rel="noopener">${ICON.ci}<span>CLI &amp; GitHub Action</span></a>
+        <a class="ws-link" href="/scans/new#ci">${ICON.ci}<span>CI &amp; CLI setup</span></a>
       </nav>
     </div>
     <p class="ws-rail-foot">Findings only, never your lockfile. The newest ${escapeHtml(String(config.scanHistoryKeep))} scans are kept.</p>

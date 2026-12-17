@@ -374,7 +374,66 @@ function skeletonRows(n = 8) {
 
 /* ---------- chips, tabs, notices ---------- */
 
+/* ---------- the search field ---------- */
+
+// Runs on Enter or the button, never per keystroke: a search that finds
+// nothing goes on to ask the upstream registers, and those share one budget
+// across every visitor. Typing "fortinet" must not spend eight lookups.
+const search = { form: el('feed-search'), input: el('feed-q'), clear: el('feed-q-clear') };
+
+function syncSearch() {
+  if (!search.input) return;
+  if (document.activeElement !== search.input) search.input.value = state.q;
+  search.clear.hidden = !search.input.value;
+}
+
+function runSearch(term) {
+  const q = String(term ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (q === state.q) return;
+  const was = Boolean(state.q);
+  state.q = q;
+  state.match = '';
+  // A search looks across everything by default, as a ?q= link does; leaving
+  // it puts the usual window back.
+  if (q && !was && state.days === DEFAULTS.days) state.days = 0;
+  if (!q && was && state.days === 0) state.days = DEFAULTS.days;
+  apply();
+}
+
+if (search.form) {
+  search.form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    runSearch(search.input.value);
+    search.input.blur();
+  });
+  search.input.addEventListener('input', () => {
+    search.clear.hidden = !search.input.value;
+  });
+  search.input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (search.input.value) {
+      search.input.value = '';
+      search.clear.hidden = true;
+    } else {
+      search.input.blur();
+    }
+  });
+  search.clear.addEventListener('click', () => {
+    search.input.value = '';
+    search.clear.hidden = true;
+    runSearch('');
+    search.input.focus();
+  });
+  search.form.querySelector('.feed-search-hints')?.addEventListener('click', (event) => {
+    const b = event.target.closest('[data-try]');
+    if (!b) return;
+    search.input.value = b.dataset.try;
+    runSearch(b.dataset.try);
+  });
+}
+
 function renderControls() {
+  syncSearch();
   const tab = state.exploited && state.sort === 'kevAdded' ? 'kev' : SORT_TO_TAB[state.sort] ?? '';
   dom.tabs.querySelectorAll('[data-tab]').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.tab === tab));

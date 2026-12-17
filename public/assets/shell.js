@@ -487,7 +487,13 @@
     }
     if (isOpen() || typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
 
-    if (event.key === '/') { event.preventDefault(); open(''); return; }
+    if (event.key === '/') {
+      event.preventDefault();
+      // A page with its own search field (the feed) takes "/" there.
+      var own = document.querySelector('[data-page-search]');
+      if (own) { own.focus(); own.select(); } else open('');
+      return;
+    }
     if (event.key === 'Escape') {
       var t = document.getElementById('shell-toast');
       if (t) t.hidden = true;

@@ -29,11 +29,50 @@ export function scanSource(req, principal) {
   return 'api';
 }
 
+/** CI systems a client may say it ran in; anything else is dropped. */
+export const CI_PROVIDERS = ['github', 'gitlab', 'bitbucket', 'azure', 'circleci', 'jenkins', 'buildkite', 'git'];
+
+const oneLine = (v, max) =>
+  typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, max) : '';
+
+/**
+ * Where a CI run came from, as the client read it from its environment:
+ * provider, repository, branch, commit and a link to the run. All of it is the
+ * caller's claim about their own build, shown back to them alone, so it is
+ * validated for shape rather than trusted - and dropped field by field when a
+ * field does not fit, never allowed to fail the check.
+ *
+ * @returns {null | { provider: string, repo?: string, ref?: string, commit?: string, runUrl?: string }}
+ */
+export function scanCi(body) {
+  const ci = body?.ci;
+  if (!ci || typeof ci !== 'object' || Array.isArray(ci)) return null;
+  const provider = oneLine(ci.provider, 20).toLowerCase();
+  if (!CI_PROVIDERS.includes(provider)) return null;
+
+  const out = { provider };
+  const repo = oneLine(ci.repo, 140);
+  // Path segments of a forge address: no empty ones, and none that are only dots.
+  if (/^[\w.-]+(\/[\w.-]+){1,4}$/.test(repo) && !repo.split('/').some((seg) => /^\.+$/.test(seg))) out.repo = repo;
+  const ref = oneLine(ci.ref, 160).replace(/^refs\/(heads|tags)\//, '');
+  if (ref && /^[\w./@+-]+$/.test(ref)) out.ref = ref;
+  const commit = oneLine(ci.commit, 64).toLowerCase();
+  if (/^[0-9a-f]{7,64}$/.test(commit)) out.commit = commit;
+  const runUrl = oneLine(ci.runUrl, 400);
+  try {
+    const u = new URL(runUrl);
+    if (u.protocol === 'https:' && !u.username && !u.password) out.runUrl = u.toString();
+  } catch {
+    /* no link, or not one worth keeping */
+  }
+  return out;
+}
+
 /** A short, human label: the file name the client sent, else the format, else nothing. */
 export function scanLabel(body, manifest) {
   const sent = typeof body?.label === 'string' ? body.label : typeof body?.manifestType === 'string' ? body.manifestType : '';
   const clean = sent.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-  return clean || manifest?.format || null;
+  return clean || scanCi(body)?.repo || manifest?.format || null;
 }
 
 /**
@@ -41,9 +80,11 @@ export function scanLabel(body, manifest) {
  *
  * @returns {{ row: object, truncated: boolean }}
  */
-export function scanRecord(result, { manifest, onlyExploitable = false } = {}) {
+export function scanRecord(result, { manifest, onlyExploitable = false, ci = null } = {}) {
   const kept = {
     ...(manifest ? { manifest } : {}),
+    // Which repository, branch and commit a CI run checked, and its link.
+    ...(ci ? { ci } : {}),
     // So a reopened scan says it was filtered, rather than looking cleaner
     // than the lockfile was.
     ...(onlyExploitable ? { onlyExploitable: true } : {}),
@@ -61,7 +102,7 @@ export function scanRecord(result, { manifest, onlyExploitable = false } = {}) {
     packages: result.packages ?? [],
     ...(result.osv ? { osv: { ok: result.osv.ok, ...(result.osv.error ? { error: result.osv.error } : {}) } } : {}),
     // Deliberately absent: `clean` (the clean packages by name) and anything
-    // from the request body.
+    // else from the request body beyond the validated `ci` above.
   };
 
   let truncated = false;
@@ -165,4 +206,4 @@ export function findingsIndex(rows) {
   return { scans, findings };
 }
 
-export default { SCAN_SOURCES, MAX_RESULT_BYTES, scanSource, scanLabel, scanRecord, findingsIndex };
+export default { SCAN_SOURCES, CI_PROVIDERS, MAX_RESULT_BYTES, scanSource, scanLabel, scanCi, scanRecord, findingsIndex };

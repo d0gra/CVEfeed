@@ -13,7 +13,7 @@
 import { escapeHtml, layout } from './layout.js';
 import { sessionHead } from './signin.js';
 import config from '../config.js';
-import { CLIENT_REPO, icon, workspaceRail } from './workspace.js';
+import { icon, workspaceRail } from './workspace.js';
 
 const ICON_DOWNLOAD = icon('<path d="M8 2v8m0 0l-3-3m3 3l3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>', 13);
 const ICON_PLUS = icon('<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>', 13);
@@ -205,7 +205,7 @@ function listBody() {
           <button type="button" class="btn2 sm" data-export="csv">${ICON_DOWNLOAD}CSV</button>
           <button type="button" class="btn2 sm" data-export="json">${ICON_DOWNLOAD}JSON</button>
         </div>
-        <a class="btn sm" href="/dependencies">${ICON_PLUS}New check</a>
+        <a class="btn sm" href="/scans/new">${ICON_PLUS}Add project</a>
       </div>
     </div>
 
@@ -221,12 +221,34 @@ function listBody() {
     </div>
 
     <div class="scans-empty" id="scans-empty" data-when="in" hidden>
-      <div class="empty-box">
-        <strong>No scans yet</strong>
-        <p>Run your first check and it will appear here. Every later run of the same lockfile is compared with it, so you can see what is new and what got fixed.</p>
-        <p class="scans-empty-actions"><a class="btn sm" href="/dependencies">Check a lockfile</a>
-          <a class="btn2 sm" href="${CLIENT_REPO}" rel="noopener">Add it to CI</a></p>
-      </div>
+      <section class="ob-welcome card">
+        <div class="ob-welcome-head">
+          <span class="lbl">Get started</span>
+          <h2>Add your first project</h2>
+          <p>Bring in a lockfile and this dashboard ranks what is in it by whether anyone can exploit it. Each later check of the same project is compared with the last, so you see what is new and what got fixed.</p>
+        </div>
+        <div class="ob-welcome-grid">
+          <a class="ob-welcome-card is-primary" href="/scans/new#github">
+            <span class="ob-badge">Recommended</span>
+            <strong>Connect GitHub Actions</strong>
+            <span>Checks every push and pull request. The project is named after the repository.</span>
+            <span class="ob-welcome-go">Set up in 2 minutes →</span>
+          </a>
+          <a class="ob-welcome-card" href="/scans/new#ci">
+            <strong>Other CI or a terminal</strong>
+            <span>GitLab, Bitbucket, CircleCI, Jenkins or any shell, through one command.</span>
+            <span class="ob-welcome-go">Get the snippet →</span>
+          </a>
+          <a class="ob-welcome-card" href="/scans/new#upload">
+            <strong>Upload a lockfile</strong>
+            <span>A one-off check in the browser, nothing to install.</span>
+            <span class="ob-welcome-go">Check one now →</span>
+          </a>
+        </div>
+        <ol class="ob-welcome-steps" aria-label="What happens next">
+          <li><b>1</b> Add a project</li><li><b>2</b> See what is exploitable, ranked</li><li><b>3</b> Fix, re-run, and watch it close</li>
+        </ol>
+      </section>
     </div>
   </div>
   </div>`;

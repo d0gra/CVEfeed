@@ -22,7 +22,7 @@ import { suggestFor } from '../lib/suggest.js';
 import { MANIFEST_TYPE_IDS, describeManifest, parseManifest } from '../lib/manifests.js';
 import { createLimiter } from '../lib/ratelimit.js';
 import { authenticateDeps, depsAuthRequired } from '../lib/depsAuth.js';
-import { scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
+import { scanCi, scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
 import { consumeQuota, recordScan } from '../lib/supabaseAdmin.js';
 
 const router = Router();
@@ -269,7 +269,9 @@ async function saveScan(req, body, sweep, manifest) {
   if (!principal?.owner) return null;
   try {
     const onlyExploitable = body.onlyExploitable === true || req.query.onlyExploitable === '1';
-    const { row } = scanRecord(sweep, { manifest, onlyExploitable });
+    // Only a key-holding client runs in CI; a browser session never does.
+    const ci = principal.kind === 'user' ? null : scanCi(body);
+    const { row } = scanRecord(sweep, { manifest, onlyExploitable, ci });
     return await recordScan({
       ...row,
       owner: principal.owner,

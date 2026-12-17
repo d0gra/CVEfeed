@@ -50,9 +50,17 @@ export const NAV = [
   ['/ai-stack', 'AI stack'],
   ['/vendor', 'Vendors'],
   ['/dependencies', 'Dependencies'],
-  // Yours, once signed in: the workspace with your findings, projects and runs.
-  ['/scans', 'Scans', 'in'],
 ];
+
+/**
+ * Yours, once signed in: the workspace with your findings, projects, runs and
+ * account. Not one section among the public ones but where you work, so it is
+ * its own highlighted button beside the account rather than a nav tab.
+ */
+export const DASHBOARD_ICON = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="3.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="7.5" width="5" height="6.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="10" width="5" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+export const dashboardButton = (active = false) =>
+  `<a class="nav-dash" href="/scans" data-when="in"${active ? ' aria-current="page"' : ''}>${DASHBOARD_ICON}<span>Dashboard</span></a>`;
+const inWorkspace = (current) => /^\/(scans|account)(\/|$)/.test(current ?? '');
 export const NAV_AUX = ['/mcp', 'API & MCP'];
 
 /** Which nav entry a path belongs to: /ai-stack/mcp is still the AI stack. */
@@ -101,7 +109,7 @@ export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
         </button>
         <div class="account-pop" id="account-menu" role="menu" hidden>
           <div class="account-pop-head"><span class="avatar" data-account-initial>You</span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub">with GitHub</div></div></div>
-          <a role="menuitem" href="/scans">Scans</a>
+          <a role="menuitem" href="/scans">Dashboard</a>
           <a role="menuitem" href="/account/keys">API keys</a>
           <a role="menuitem" href="/account">Usage &amp; profile</a>
           <a role="menuitem" href="/mcp">Connect an AI agent</a>
@@ -132,6 +140,7 @@ export function shellHeader(current = '') {
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
     <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
+    ${dashboardButton(inWorkspace(current))}
     ${ACCOUNT_SLOT}
   </div>
 </header>`;

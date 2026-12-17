@@ -97,6 +97,36 @@ function sourceBadge(scan) {
   return wrap;
 }
 
+const CI_NAME = { github: 'GitHub Actions', gitlab: 'GitLab CI', bitbucket: 'Bitbucket Pipelines', azure: 'Azure Pipelines', circleci: 'CircleCI', jenkins: 'Jenkins', buildkite: 'Buildkite', git: 'git' };
+
+/** The repository, branch and commit a CI run checked, with a link to the run. */
+function ciLine(ci) {
+  const line = el('p', 'scan-ci');
+  const host = ci.provider === 'gitlab' ? 'https://gitlab.com/' : ci.provider === 'bitbucket' ? 'https://bitbucket.org/' : 'https://github.com/';
+  const repoLink = (path, text, cls) => {
+    // Only for the hosted forges, where the path is the address.
+    if (!['github', 'gitlab', 'bitbucket'].includes(ci.provider) || !ci.repo) return el('span', cls, text);
+    const a = el('a', cls, text);
+    a.href = host + path;
+    a.rel = 'noopener';
+    return a;
+  };
+  if (ci.repo) line.append(repoLink(ci.repo, ci.repo, 'scan-ci-repo'));
+  if (ci.ref) line.append(el('span', 'scan-ci-ref', ci.ref));
+  if (ci.commit) {
+    const path = ci.provider === 'gitlab' ? `${ci.repo}/-/commit/${ci.commit}` : ci.provider === 'bitbucket' ? `${ci.repo}/commits/${ci.commit}` : `${ci.repo}/commit/${ci.commit}`;
+    line.append(repoLink(path, ci.commit.slice(0, 7), 'scan-ci-commit mono'));
+  }
+  line.append(el('span', 'scan-ci-via', CI_NAME[ci.provider] ?? ci.provider));
+  if (ci.runUrl) {
+    const a = el('a', 'scan-ci-run', 'View run ↗');
+    a.href = ci.runUrl;
+    a.rel = 'noopener';
+    line.append(a);
+  }
+  return line;
+}
+
 /** A tiny line of a project's vulnerable count over its runs, oldest first. */
 function sparkline(points, { width = 96, height = 24, current = -1 } = {}) {
   const svg = document.createElementNS(SVG, 'svg');
@@ -1349,6 +1379,7 @@ async function overview() {
     if (!scans.length) {
       $('scans-app').hidden = true;
       $('scans-export').hidden = true;
+      if ($('ws-period')) $('ws-period').hidden = true;
       $('scans-empty').hidden = false;
       history.replaceState(null, '', location.pathname);
       return false;
@@ -1608,6 +1639,9 @@ async function detail() {
   if (scan.key_label) sub.push(`key “${scan.key_label}”`);
   if (scan.ecosystems?.length) sub.push(scan.ecosystems.join(', '));
   $('scan-sub').textContent = sub.join(' · ');
+  const ci = scan.result?.ci;
+  document.querySelector('.scan-ci')?.remove();
+  if (ci && (ci.repo || ci.ref || ci.commit || ci.runUrl)) $('scan-sub').after(ciLine(ci));
 
   const prevResult = prev ? (await api(`/scans/${prev.id}`)).payload?.result : null;
 

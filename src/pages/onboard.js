@@ -1,0 +1,268 @@
+/**
+ * /scans/new: add a project to the dashboard.
+ *
+ * Three ways a lockfile reaches the dashboard, chosen up front rather than
+ * discovered later: a CI step on GitHub Actions (recommended: it runs on every
+ * push and names the project after the repository), any other CI or a
+ * terminal (the same CLI), or a one-off check in the browser. The CI paths are
+ * a short numbered checklist with the key created right here, the secret's
+ * page one click away and a workflow ready to paste; the page then listens for
+ * the first run to land.
+ *
+ * Private, like the rest of the workspace: the server renders the frame and
+ * /assets/onboard.js does the signed-in parts.
+ */
+import { escapeHtml, layout } from './layout.js';
+import { sessionHead } from './signin.js';
+import { CLIENT_REPO, icon, workspaceRail } from './workspace.js';
+
+const DEFAULT_API = 'https://cve.zerocrew.in';
+const CLI = 'npx --yes github:d0gra/cvefeed-client check --fail-on exploit';
+
+const I = {
+  github: icon('<path d="M8 1.5a6.5 6.5 0 0 0-2.06 12.67c.33.06.44-.14.44-.31v-1.1c-1.8.39-2.18-.87-2.18-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.4.04-.4.65.05 1 .67 1 .67.58 1 1.52.71 1.89.54.06-.42.23-.71.41-.87-1.44-.16-2.95-.72-2.95-3.2 0-.71.25-1.29.67-1.74-.07-.16-.29-.82.06-1.72 0 0 .55-.18 1.79.66a6.2 6.2 0 0 1 3.26 0c1.24-.84 1.79-.66 1.79-.66.35.9.13 1.56.06 1.72.42.45.67 1.03.67 1.74 0 2.49-1.52 3.04-2.96 3.2.23.2.44.6.44 1.2v1.79c0 .17.11.37.45.31A6.5 6.5 0 0 0 8 1.5z" fill="currentColor"/>', 18),
+  terminal: icon('<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 18),
+  upload: icon('<path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 18),
+  out: icon('<path d="M6 3H3.5a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1V10M9 2.5h4.5V7M13.5 2.5L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 12),
+  doc: icon('<path d="M4 1.8h5.2L12.5 5v9.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 1.8V5h3.5M6 8h4.5M6 10.6h4.5" fill="none" stroke="currentColor" stroke-width="1.4"/>', 13),
+};
+
+/** The workflow file, with the push branch and service address filled in by the page. */
+export function githubWorkflow({ branch = 'main', api = DEFAULT_API } = {}) {
+  return `name: cvefeed
+on:
+  push:
+    branches: [${branch}]
+  pull_request:
+  schedule:
+    - cron: '17 6 * * 1' # weekly: new advisories reach an unchanged lockfile too
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: d0gra/cvefeed-client@v0
+        with:
+          api-key: \${{ secrets.CVEFEED_API_KEY }}
+          fail-on: exploit${api === DEFAULT_API ? '' : `\n          api-url: ${api}`}
+`;
+}
+
+/** The same check in other CI systems. The key always comes from the system's secret store. */
+export function otherCi(api = DEFAULT_API) {
+  const env = api === DEFAULT_API ? '' : api;
+  return {
+    gitlab: {
+      label: 'GitLab CI',
+      file: '.gitlab-ci.yml',
+      secret: 'Settings → CI/CD → Variables: add CVEFEED_API_KEY, masked and protected.',
+      code: `cvefeed:
+  image: node:20
+  script:
+    - ${CLI}${env ? `\n  variables:\n    CVEFEED_API: ${env}` : ''}
+`,
+    },
+    bitbucket: {
+      label: 'Bitbucket',
+      file: 'bitbucket-pipelines.yml',
+      secret: 'Repository settings → Repository variables: add CVEFEED_API_KEY, secured.',
+      code: `pipelines:
+  default:
+    - step:
+        name: cvefeed
+        image: node:20
+        script:${env ? `\n          - export CVEFEED_API=${env}` : ''}
+          - ${CLI}
+`,
+    },
+    circleci: {
+      label: 'CircleCI',
+      file: '.circleci/config.yml',
+      secret: 'Project settings → Environment variables: add CVEFEED_API_KEY.',
+      code: `version: 2.1
+jobs:
+  cvefeed:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: ${env ? `CVEFEED_API=${env} ` : ''}${CLI}
+workflows:
+  check:
+    jobs: [cvefeed]
+`,
+    },
+    jenkins: {
+      label: 'Jenkins',
+      file: 'Jenkinsfile',
+      secret: 'Manage Jenkins → Credentials: add a Secret text with the id cvefeed-api-key.',
+      code: `stage('cvefeed') {
+  steps {
+    withCredentials([string(credentialsId: 'cvefeed-api-key', variable: 'CVEFEED_API_KEY')]) {
+      sh '${env ? `CVEFEED_API=${env} ` : ''}${CLI}'
+    }
+  }
+}
+`,
+    },
+    shell: {
+      label: 'Terminal',
+      file: 'any shell with Node 20',
+      secret: 'Keep the key in your shell profile or a secrets manager, not in the repository.',
+      code: `export CVEFEED_API_KEY=<your key>${env ? `\nexport CVEFEED_API=${env}` : ''}
+${CLI}
+`,
+    },
+  };
+}
+
+const step = (n, title, body, { id = '' } = {}) => `<li class="ob-step"${id ? ` id="${id}"` : ''}>
+          <span class="ob-step-n" aria-hidden="true">${n}</span>
+          <div class="ob-step-body"><h3 class="ob-step-title">${title}</h3>${body}</div>
+        </li>`;
+
+/** Step one of both CI paths: one key, made here, shown once. */
+const keyStep = (suggested) => `<p class="ob-p">The run signs in with a key and saves each check to this account. Name it after where it runs.</p>
+            <form class="ob-key-form" data-key-form>
+              <label class="sr-only" for="ob-key-label-${suggested}">Key name</label>
+              <input class="in" id="ob-key-label-${suggested}" data-key-label value="${suggested}" maxlength="60" spellcheck="false" autocomplete="off">
+              <button type="submit" class="btn sm" data-key-create>Create key</button>
+              <a class="ob-quiet" href="/account/keys">Use an existing key</a>
+            </form>
+            <p class="ob-msg" data-key-msg role="status" hidden></p>
+            <div class="ob-key" data-key-reveal hidden>
+              <div class="ob-key-head"><strong>Copy it now.</strong> It is shown once; only a hash is stored.</div>
+              <div class="copy-row"><code data-key-value></code><button type="button" class="copy-btn" data-copy="key" aria-label="Copy the key">Copy key</button></div>
+            </div>`;
+
+export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
+  const api = origin || DEFAULT_API;
+  const others = otherCi(api);
+  const tabs = Object.entries(others);
+
+  const body = `<div class="ws">
+  ${workspaceRail('new')}
+  <div class="ws-main ob" data-api="${escapeHtml(api)}">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/scans?view=projects">Projects</a><span>/</span><span>Add a project</span></nav>
+    <div class="ws-head">
+      <div>
+        <h1 class="page-title">Add a project</h1>
+        <p class="page-sub">Choose how your lockfile reaches the dashboard. Every check of a project is compared with its last one, so you see what is new and what got fixed.</p>
+      </div>
+    </div>
+
+    <section class="scans-gate" data-when="out">
+      <div class="empty-box">
+        <strong>Sign in to add a project</strong>
+        <p class="scans-gate-note" id="ob-gate-note" role="status" hidden></p>
+        <p>Free with a GitHub account. Your checks, keys and projects stay with your account.</p>
+        <p><button type="button" class="btn sm" id="ob-signin">Sign in with GitHub</button></p>
+      </div>
+    </section>
+
+    <div data-when="in">
+    <div class="ob-methods" role="tablist" aria-label="How the lockfile arrives">
+      <button type="button" class="ob-method" role="tab" id="tab-github" aria-controls="ob-github" aria-selected="true" data-method="github">
+        <span class="ob-method-icon">${I.github}</span>
+        <span class="ob-method-text"><strong>GitHub Actions <span class="ob-badge">Recommended</span></strong>
+        <span>Checked on every push and pull request, and weekly. Named after the repository automatically.</span></span>
+      </button>
+      <button type="button" class="ob-method" role="tab" id="tab-ci" aria-controls="ob-ci" aria-selected="false" data-method="ci" tabindex="-1">
+        <span class="ob-method-icon">${I.terminal}</span>
+        <span class="ob-method-text"><strong>Other CI or a terminal</strong>
+        <span>GitLab, Bitbucket, CircleCI, Jenkins or any shell with Node 20, through the same CLI.</span></span>
+      </button>
+      <button type="button" class="ob-method" role="tab" id="tab-upload" aria-controls="ob-upload" aria-selected="false" data-method="upload" tabindex="-1">
+        <span class="ob-method-icon">${I.upload}</span>
+        <span class="ob-method-text"><strong>Upload or paste</strong>
+        <span>A one-off check in the browser. Good for a first look; nothing to install.</span></span>
+      </button>
+    </div>
+
+    <section class="ob-panel card" id="ob-github" role="tabpanel" aria-labelledby="tab-github">
+      <div class="ob-panel-head">
+        <div><h2 class="ob-panel-title">Check a GitHub repository on every push</h2>
+        <p class="ob-panel-sub">About two minutes. Each lockfile in the repository becomes a project, named like <code>acme/web-app/package-lock.json</code>, with its branch, commit and a link to the run.</p></div>
+        <a class="btn2 sm" href="${CLIENT_REPO}#github-action" rel="noopener">${I.doc}Action reference</a>
+      </div>
+      <ol class="ob-steps">
+        ${step(1, 'Create an API key', keyStep('github-actions'))}
+        ${step(2, 'Save it as a repository secret', `<p class="ob-p">Name the secret <code>CVEFEED_API_KEY</code> and paste the key as its value.</p>
+            <div class="ob-repo">
+              <label class="ob-field"><span>Repository</span><input class="in" id="ob-repo" placeholder="owner/name" spellcheck="false" autocomplete="off" maxlength="140"></label>
+              <label class="ob-field ob-field-sm"><span>Default branch</span><input class="in" id="ob-branch" value="main" spellcheck="false" autocomplete="off" maxlength="80"></label>
+            </div>
+            <p class="ob-actions">
+              <a class="btn2 sm" id="ob-secret-link" href="https://github.com" rel="noopener" aria-disabled="true">Open the repository's secrets ${I.out}</a>
+              <button type="button" class="btn2 sm" data-copy="secret-name">Copy name</button>
+            </p>`)}
+        ${step(3, 'Add the workflow', `<p class="ob-p">Commit this as <code>.github/workflows/cvefeed.yml</code>. It fails the build only when a dependency has known exploit code.</p>
+            <div class="ob-code"><div class="ob-code-bar"><span>.github/workflows/cvefeed.yml</span><button type="button" class="copy-btn" data-copy="workflow">Copy</button></div>
+            <pre><code id="ob-workflow">${escapeHtml(githubWorkflow({ api }))}</code></pre></div>
+            <p class="ob-actions"><a class="btn sm" id="ob-create-file" href="https://github.com" rel="noopener" aria-disabled="true">Create the file on GitHub ${I.out}</a>
+            <span class="ob-hint" id="ob-create-hint">Enter the repository above to open it pre-filled.</span></p>`)}
+        ${step(4, 'Push, and watch it arrive', `<p class="ob-p">The next push or pull request runs the check. The project shows up here by itself.</p>
+            <div class="ob-wait" data-wait><span class="ob-pulse" aria-hidden="true"></span><span data-wait-text>Waiting for the first run…</span></div>`, { id: 'ob-arrive-github' })}
+      </ol>
+    </section>
+
+    <section class="ob-panel card" id="ob-ci" role="tabpanel" aria-labelledby="tab-ci" hidden>
+      <div class="ob-panel-head">
+        <div><h2 class="ob-panel-title">Check from any CI, or your terminal</h2>
+        <p class="ob-panel-sub">One command. In GitLab, Bitbucket, Azure, CircleCI, Jenkins and Buildkite the project is named after the repository automatically; elsewhere after the git remote, or set <code>CVEFEED_PROJECT</code>.</p></div>
+        <a class="btn2 sm" href="${CLIENT_REPO}#quick-start" rel="noopener">${I.doc}CLI reference</a>
+      </div>
+      <ol class="ob-steps">
+        ${step(1, 'Create an API key', keyStep('ci'))}
+        ${step(2, 'Add the step', `<div class="seg ob-ci-tabs" role="tablist" aria-label="CI system">
+              ${tabs.map(([id, t], i) => `<button type="button" role="tab" data-ci="${id}" aria-selected="${i === 0}">${escapeHtml(t.label)}</button>`).join('')}
+            </div>
+            ${tabs
+              .map(
+                ([id, t], i) => `<div class="ob-ci-pane" data-ci-pane="${id}"${i === 0 ? '' : ' hidden'}>
+              <p class="ob-p ob-secret"><strong>Secret:</strong> ${escapeHtml(t.secret)}</p>
+              <div class="ob-code"><div class="ob-code-bar"><span>${escapeHtml(t.file)}</span><button type="button" class="copy-btn" data-copy="ci-${id}">Copy</button></div>
+              <pre><code id="ob-ci-${id}">${escapeHtml(t.code)}</code></pre></div>
+            </div>`,
+              )
+              .join('')}
+            <p class="ob-hint">Exit codes: <code>0</code> clean or below the bar, <code>1</code> findings at <code>--fail-on</code>, <code>2</code> could not check. Use <code>--fail-on any</code> to fail on every vulnerability, or <code>none</code> to only report.</p>`)}
+        ${step(3, 'Run it, and watch it arrive', `<div class="ob-wait" data-wait><span class="ob-pulse" aria-hidden="true"></span><span data-wait-text>Waiting for the first run…</span></div>`)}
+      </ol>
+    </section>
+
+    <section class="ob-panel card" id="ob-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+      <div class="ob-panel-head">
+        <div><h2 class="ob-panel-title">Check a lockfile in the browser</h2>
+        <p class="ob-panel-sub">Paste it or pick the file. Only the findings are saved, never the lockfile.</p></div>
+      </div>
+      <form class="ob-upload" id="ob-upload-form" action="/dependencies">
+        <label class="ob-field"><span>Project name</span>
+          <input class="in" id="ob-project" name="project" placeholder="e.g. acme/web-app" maxlength="120" spellcheck="false" autocomplete="off" required></label>
+        <button type="submit" class="btn">Continue to the check</button>
+      </form>
+      <p class="ob-formats">Reads <code>package-lock.json</code> <code>yarn.lock</code> <code>npm-shrinkwrap.json</code> <code>package.json</code> <code>poetry.lock</code> <code>Pipfile.lock</code> <code>requirements.txt</code> <code>go.mod</code> <code>Cargo.lock</code> <code>Gemfile.lock</code> <code>composer.lock</code></p>
+    </section>
+
+    <p class="ob-foot">Checks draw on your account's allowance, whichever way they arrive. <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" rel="noopener">What the client sends</a></p>
+    </div>
+  </div>
+  </div>
+  ${sessionHead(supabaseUrl, assetVersion)}
+  <script src="/assets/onboard.js?v=${escapeHtml(assetVersion)}" defer></script>`;
+
+  return layout({
+    title: 'Add a project | cvefeed',
+    description: 'Add a project to your cvefeed dashboard: from GitHub Actions, any CI, or the browser.',
+    canonical: `${origin}/scans/new`,
+    body,
+    current: '/scans',
+    noindex: true,
+    width: 'wide',
+    assetVersion,
+  });
+}
+
+export default { newProjectPage, githubWorkflow, otherCi };

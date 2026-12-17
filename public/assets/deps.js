@@ -226,7 +226,10 @@ if (form && input && results) {
       }
     });
     try {
-      project.value = localStorage.getItem(LAST_PROJECT) ?? '';
+      // A name passed in (from "Add a project") wins over the last one used.
+      const passed = new URLSearchParams(location.search).get('project')?.replace(/\s+/g, ' ').trim().slice(0, 120);
+      project.value = passed || (localStorage.getItem(LAST_PROJECT) ?? '');
+      if (passed) input.focus({ preventScroll: true });
     } catch {
       /* nothing remembered */
     }
