@@ -51,10 +51,18 @@ async function rest(path, { method = 'GET', body, prefer } = {}) {
     throw new Error(`Supabase returned ${response.status} with an unreadable body.`);
   }
   if (!response.ok) {
-    throw new Error(parsed?.message || parsed?.hint || `Supabase returned ${response.status}.`);
+    const error = new Error(parsed?.message || parsed?.hint || `Supabase returned ${response.status}.`);
+    // Kept so a caller can tell a unique violation (23505) or a missing table
+    // (42P01) from an outage, without parsing the message.
+    error.status = response.status;
+    error.code = parsed?.code;
+    throw error;
   }
   return parsed;
 }
+
+const first = (rows) => (Array.isArray(rows) ? rows[0] : rows) ?? null;
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 /* ---------- who is asking ---------- */
 
@@ -183,23 +191,35 @@ const KEY_PREFIX = 'cvf_live_';
  */
 export async function issueKey({ label, ratePerHour, owner = null }) {
   const key = `${KEY_PREFIX}${randomBytes(24).toString('hex')}`;
-  const rows = await rest('mcp_keys', {
-    method: 'POST',
-    prefer: 'return=representation',
-    body: [
-      {
-        label: String(label || 'unnamed').slice(0, 80),
-        // Long enough that a collision against the unique index is not a
-        // practical concern, short enough to be a label rather than a secret.
-        key_prefix: key.slice(0, KEY_PREFIX.length + 12),
-        key_hash: createHash('sha256').update(key).digest('hex'),
-        rate_per_hour: Math.min(Math.max(Number.parseInt(ratePerHour, 10) || 600, 1), 100_000),
-        // A key a user mints is metered against that user by the gateway, so
-        // its own rate_per_hour is informational for owned keys.
-        ...(owner ? { owner } : {}),
-      },
-    ],
-  });
+  let rows;
+  try {
+    rows = await rest('mcp_keys', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: [
+        {
+          label: String(label || 'unnamed').slice(0, 80),
+          // Long enough that a collision against the unique index is not a
+          // practical concern, short enough to be a label rather than a secret.
+          key_prefix: key.slice(0, KEY_PREFIX.length + 12),
+          key_hash: sha256(key),
+          rate_per_hour: Math.min(Math.max(Number.parseInt(ratePerHour, 10) || 600, 1), 100_000),
+          // A key a user mints is metered against that user by the gateway, so
+          // its own rate_per_hour is informational for owned keys.
+          ...(owner ? { owner } : {}),
+        },
+      ],
+    });
+  } catch (error) {
+    // The active-name index: two people racing past the friendly check, or a
+    // name that differs only in case.
+    if (error.code === '23505' && /label/i.test(error.message)) {
+      const named = new Error('You already have an active key with that name. Pick another.');
+      named.code = 'duplicate_label';
+      throw named;
+    }
+    throw error;
+  }
   const row = Array.isArray(rows) ? rows[0] : rows;
   // Never echo the hash back, even to its owner.
   if (row) delete row.key_hash;
@@ -234,6 +254,9 @@ export async function updateKey(id, { disabled, ratePerHour }, { owner } = {}) {
 
 const KEY_LIMIT_PER_USER = 3;
 export const keyLimitPerUser = KEY_LIMIT_PER_USER;
+// Keys minted per rolling 24 hours, revoked ones included: the cap on churn.
+const KEYS_PER_DAY = 10;
+export const keysPerDay = KEYS_PER_DAY;
 
 /**
  * Everything the account panel shows for one person, in one round.
@@ -271,15 +294,144 @@ export async function accountSnapshot({ userId, email, admin }) {
     budgets: { calls: budget('calls'), deps: budget('deps'), web: budget('web') },
     keys: Array.isArray(keys) ? keys : [],
     keyLimit: KEY_LIMIT_PER_USER,
+    keysPerDay: KEYS_PER_DAY,
   };
+}
+
+/**
+ * This person's active keys, for the per-user cap and the name check.
+ *
+ * Throws rather than answering "none" when the read fails: a cap that opens
+ * whenever Supabase hiccups is not a cap.
+ */
+export async function activeKeys(userId) {
+  const rows = await rest(
+    `mcp_keys_public?owner=eq.${encodeURIComponent(userId)}&active=is.true&select=id,label`,
+  );
+  return Array.isArray(rows) ? rows : [];
 }
 
 /** How many live keys this person has, for the per-user cap. */
 export async function activeKeyCount(userId) {
+  return (await activeKeys(userId)).length;
+}
+
+/**
+ * How many keys this person has minted since a moment, revoked or not.
+ *
+ * The active cap alone allowed an endless mint-and-revoke loop; this is the
+ * second limit, on churn.
+ */
+export async function keysCreatedSince(userId, since) {
   const rows = await rest(
-    `mcp_keys_public?owner=eq.${encodeURIComponent(userId)}&active=is.true&select=id`,
-  ).catch(() => []);
+    `mcp_keys_public?owner=eq.${encodeURIComponent(userId)}&created_at=gte.${encodeURIComponent(since.toISOString())}&select=id`,
+  );
   return Array.isArray(rows) ? rows.length : 0;
+}
+
+/* ---------- API keys on the website's own HTTP API ---------- */
+
+/**
+ * Resolve a cvf_ key to who it belongs to, exactly as the MCP gateway does:
+ * same hash, same function, same answer for a revoked key (none).
+ *
+ * @returns {{ keyId, principal, owner, ratePerHour } | null}
+ */
+export async function authorizeKey(key) {
+  const row = first(await rest('rpc/mcp_authorize_key', { method: 'POST', body: { p_key_hash: sha256(key) } }));
+  if (!row) return null;
+  return { keyId: row.key_id, principal: row.principal, owner: row.owner ?? null, ratePerHour: row.rate_per_hour };
+}
+
+/** One account's tier and limits, provisioning the new-account tier on first sight. */
+export async function userQuota(userId, email = null) {
+  return first(await rest('rpc/mcp_user_quota', { method: 'POST', body: { p_user_id: userId, p_email: email } }));
+}
+
+/**
+ * Spend one unit of a fixed-window budget. The same function, and so the same
+ * counters, the MCP gateway charges: a check from the website, the CLI or an
+ * agent all come out of one allowance.
+ */
+export async function consumeQuota(principal, limit) {
+  return first(
+    await rest('rpc/mcp_consume_quota', {
+      method: 'POST',
+      body: { p_principal: principal, p_limit: limit, p_window: '1 hour' },
+    }),
+  );
+}
+
+/** Stamp a key as used. Best effort: a missed stamp is not worth a failed request. */
+export async function touchKey(keyId) {
+  await rest(`mcp_keys?id=eq.${encodeURIComponent(keyId)}`, {
+    method: 'PATCH',
+    body: { last_used_at: new Date().toISOString() },
+  });
+}
+
+/* ---------- scan history ---------- */
+
+const SCAN_SUMMARY_COLUMNS =
+  'id,source,label,manifest_format,ecosystems,checked,vulnerable,advisories,with_exploit,osv_ok,truncated,created_at,key_id';
+
+/** Record one scan; returns its id. The function trims the owner's history. */
+export async function recordScan(scan) {
+  const id = await rest('rpc/dep_scan_record', {
+    method: 'POST',
+    body: {
+      p_owner: scan.owner,
+      p_key_id: scan.keyId ?? null,
+      p_source: scan.source,
+      p_label: scan.label ?? null,
+      p_manifest_format: scan.manifestFormat ?? null,
+      p_ecosystems: scan.ecosystems ?? [],
+      p_checked: scan.checked ?? 0,
+      p_vulnerable: scan.vulnerable ?? 0,
+      p_advisories: scan.advisories ?? 0,
+      p_with_exploit: scan.withExploit ?? 0,
+      p_osv_ok: scan.osvOk !== false,
+      p_truncated: Boolean(scan.truncated),
+      p_result: scan.result,
+      p_keep: scan.keep ?? 100,
+    },
+  });
+  return typeof id === 'string' ? id : (first(id)?.dep_scan_record ?? null);
+}
+
+/** Newest first, summaries only. `before` pages back by creation time. */
+export async function listScans(owner, { limit = 20, before } = {}) {
+  const n = Math.min(Math.max(Number.parseInt(limit, 10) || 20, 1), 100);
+  const page = before ? `&created_at=lt.${encodeURIComponent(before)}` : '';
+  const rows = await rest(
+    `dep_scans?owner=eq.${encodeURIComponent(owner)}${page}&select=${SCAN_SUMMARY_COLUMNS}&order=created_at.desc&limit=${n}`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** One scan in full - only if it is the owner's. Someone else's id finds nothing. */
+export async function getScan(owner, id) {
+  return first(
+    await rest(
+      `dep_scans?id=eq.${encodeURIComponent(id)}&owner=eq.${encodeURIComponent(owner)}&select=${SCAN_SUMMARY_COLUMNS},result&limit=1`,
+    ),
+  );
+}
+
+/** Delete one scan, or all of them when id is omitted. Owner-scoped either way. */
+export async function deleteScans(owner, id) {
+  const one = id ? `&id=eq.${encodeURIComponent(id)}` : '';
+  const rows = await rest(`dep_scans?owner=eq.${encodeURIComponent(owner)}${one}`, {
+    method: 'DELETE',
+    prefer: 'return=representation',
+  });
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+/** Key names by id, for labelling history rows "ci runner" rather than a uuid. */
+export async function keyLabels(owner) {
+  const rows = await rest(`mcp_keys_public?owner=eq.${encodeURIComponent(owner)}&select=id,label`).catch(() => []);
+  return Object.fromEntries((Array.isArray(rows) ? rows : []).map((r) => [r.id, r.label]));
 }
 
 export default {
@@ -287,7 +439,18 @@ export default {
   verifyUser,
   verifyAdmin,
   accountSnapshot,
+  activeKeys,
   activeKeyCount,
+  keysCreatedSince,
+  authorizeKey,
+  userQuota,
+  consumeQuota,
+  touchKey,
+  recordScan,
+  listScans,
+  getScan,
+  deleteScans,
+  keyLabels,
   gatewaySnapshot,
   listUsers,
   setUserTier,

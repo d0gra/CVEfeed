@@ -16,13 +16,31 @@ import { createLimiter } from '../lib/ratelimit.js';
 import { accountKey } from '../lib/accountKey.js';
 import {
   accountSnapshot,
-  activeKeyCount,
+  activeKeys,
+  deleteScans,
+  getScan,
   issueKey,
+  keyLabels,
   keyLimitPerUser,
+  keysCreatedSince,
+  keysPerDay,
+  listScans,
   supabaseConfigured,
   updateKey,
   verifyUser,
 } from '../lib/supabaseAdmin.js';
+import { normalizeKeyLabel, sameLabel } from '../lib/keyLabel.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** History reads that fail because the table is not there yet say so plainly. */
+function historyError(res, error) {
+  const missing = error?.code === '42P01' || error?.code === 'PGRST205' || /dep_scans/.test(error?.message ?? '');
+  res.status(missing ? 503 : 502).json({
+    error: missing ? 'Scan history is not available on this host yet.' : `Your scan history could not be read: ${error.message}`,
+    code: missing ? 'history_unavailable' : 'history_error',
+  });
+}
 
 const router = Router();
 
@@ -58,22 +76,47 @@ router.get('/api/me', requireUser, async (req, res) => {
  * a way to multiply it.
  */
 router.post('/api/keys', requireUser, async (req, res) => {
+  // A name is required: it is the only thing that tells two keys apart.
+  const named = normalizeKeyLabel(req.body?.label);
+  if (!named.ok) return res.status(400).json({ error: named.error, code: 'label_invalid' });
+
   try {
-    if ((await activeKeyCount(req.user.userId)) >= keyLimitPerUser) {
+    const userId = req.user.userId;
+    const [active, recent] = await Promise.all([
+      activeKeys(userId),
+      keysCreatedSince(userId, new Date(Date.now() - 24 * 3_600_000)),
+    ]);
+    if (active.length >= keyLimitPerUser) {
       return res.status(409).json({
-        error: `You already have ${keyLimitPerUser} active keys. Revoke one to create another.`,
+        error: `You already have ${keyLimitPerUser} active keys. Revoke one you no longer use to create another.`,
+        code: 'key_limit',
       });
     }
-    const label = String(req.body?.label ?? '').trim().slice(0, 80) || 'my key';
-    const { key, row } = await issueKey({ label, owner: req.user.userId });
-    console.log(`[cvefeed] ${req.user.email ?? req.user.userId} created key ${row?.key_prefix}`);
+    // The active cap alone allowed an endless create-and-revoke loop.
+    if (recent >= keysPerDay) {
+      return res.status(429).json({
+        error: `You have created ${keysPerDay} keys in the last 24 hours. Try again tomorrow, or reuse an existing key.`,
+        code: 'key_rate',
+      });
+    }
+    if (active.some((k) => sameLabel(k.label, named.label))) {
+      return res.status(409).json({
+        error: `You already have an active key named "${named.label}". Pick another name.`,
+        code: 'duplicate_label',
+      });
+    }
+
+    const { key, row } = await issueKey({ label: named.label, owner: userId });
+    console.log(`[cvefeed] ${req.user.email ?? userId} created key ${row?.key_prefix}`);
     res.status(201).set('Cache-Control', 'no-store').json({
       key,
       prefix: row?.key_prefix,
       id: row?.id,
+      label: row?.label ?? named.label,
       note: 'Copy this now. It is not stored and cannot be shown again.',
     });
   } catch (error) {
+    if (error.code === 'duplicate_label') return res.status(409).json({ error: error.message, code: 'duplicate_label' });
     res.status(502).json({ error: `The key could not be created: ${error.message}` });
   }
 });
@@ -90,6 +133,64 @@ router.patch('/api/keys/:id', requireUser, async (req, res) => {
     // "No key with that id" is also what someone else's key id produces, by
     // design: the answer does not reveal whether the key exists.
     res.status(404).json({ error: error.message });
+  }
+});
+
+/* ---------- scan history ---------- */
+
+/**
+ * Your previous dependency checks, newest first: summaries only, so the list
+ * stays small whatever the scans found. ?before=<created_at> pages back.
+ */
+router.get('/api/scans', requireUser, async (req, res) => {
+  const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : undefined;
+  try {
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 50);
+    const [scans, labels] = await Promise.all([
+      listScans(req.user.userId, { limit: limit + 1, before }),
+      keyLabels(req.user.userId),
+    ]);
+    const page = scans.slice(0, limit).map((s) => ({ ...s, key_label: s.key_id ? (labels[s.key_id] ?? null) : null }));
+    res.set('Cache-Control', 'no-store').json({
+      scans: page,
+      ...(scans.length > limit ? { next: page[page.length - 1].created_at } : {}),
+    });
+  } catch (error) {
+    historyError(res, error);
+  }
+});
+
+/** One scan in full. Someone else's id is "not found", never "forbidden". */
+router.get('/api/scans/:id', requireUser, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No scan with that id.' });
+  try {
+    const scan = await getScan(req.user.userId, req.params.id);
+    if (!scan) return res.status(404).json({ error: 'No scan with that id.' });
+    const labels = scan.key_id ? await keyLabels(req.user.userId) : {};
+    res.set('Cache-Control', 'no-store').json({ ...scan, key_label: scan.key_id ? (labels[scan.key_id] ?? null) : null });
+  } catch (error) {
+    historyError(res, error);
+  }
+});
+
+/** Forget one scan. */
+router.delete('/api/scans/:id', requireUser, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No scan with that id.' });
+  try {
+    const deleted = await deleteScans(req.user.userId, req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'No scan with that id.' });
+    res.set('Cache-Control', 'no-store').json({ deleted });
+  } catch (error) {
+    historyError(res, error);
+  }
+});
+
+/** Forget every scan. The page asks for confirmation; this does not. */
+router.delete('/api/scans', requireUser, async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store').json({ deleted: await deleteScans(req.user.userId) });
+  } catch (error) {
+    historyError(res, error);
   }
 });
 

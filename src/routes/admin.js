@@ -18,6 +18,7 @@ import { adminMcpPage } from '../pages/adminMcp.js';
 import { originFor } from '../pages/layout.js';
 import { assetVersionValue } from './pages.js';
 import { createLimiter } from '../lib/ratelimit.js';
+import { normalizeKeyLabel } from '../lib/keyLabel.js';
 import { accountKey } from '../lib/accountKey.js';
 import { cacheStats } from '../lib/cache.js';
 import { cooldownRemaining } from '../lib/breaker.js';
@@ -161,9 +162,11 @@ router.patch('/api/users/:id', requireAdmin, async (req, res) => {
 
 /** Mint a key. The plaintext is in this response and nowhere else, ever. */
 router.post('/api/keys', requireAdmin, async (req, res, next) => {
+  const named = normalizeKeyLabel(req.body?.label);
+  if (!named.ok) return res.status(400).json({ error: named.error });
   try {
     const { key, row } = await issueKey({
-      label: req.body?.label,
+      label: named.label,
       ratePerHour: req.body?.ratePerHour,
     });
     console.log(`[cvefeed] admin ${req.adminEmail ?? 'unknown'} issued key ${row?.key_prefix}`);

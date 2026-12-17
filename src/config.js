@@ -98,6 +98,12 @@ export const config = {
   // Largest manifest accepted. A package-lock.json for a real project runs to
   // hundreds of kilobytes, well past the 64kb cap on everything else.
   depsMaxManifestBytes: clamp(int(process.env.DEPS_MAX_MANIFEST_KB, 1024), 16, 8192) * 1024,
+  // Whether POST /api/dependencies/check needs an API key or a signed-in
+  // session. Only takes effect where Supabase is configured - a self-hosted
+  // copy with no accounts has nothing to check a key against and stays open.
+  depsRequireAuth: bool(process.env.DEPS_REQUIRE_AUTH, true),
+  // How many scans each account keeps in its history.
+  scanHistoryKeep: clamp(int(process.env.SCAN_HISTORY_KEEP, 100), 1, 1000),
   // Community PoC submissions.
   // Submissions are held for review and never shown publicly until approved;
   // auto-approve is for a trusted, private instance only and is off by default.

@@ -53,6 +53,10 @@ export async function accountKey(req, { verify = verifyUser, enabled = supabaseC
   const fallback = ipKey(req);
   const token = bearer(req);
   if (!token || !enabled()) return fallback;
+  // An API key is not a session token. Asking Supabase Auth about one would
+  // always fail and spend this address's failure budget on a caller doing
+  // nothing wrong; the routes that take keys verify them themselves.
+  if (token.startsWith('cvf_')) return fallback;
 
   const now = Date.now();
   if (!failureBudgetLeft(fallback, now)) return fallback;

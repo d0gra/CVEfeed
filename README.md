@@ -165,9 +165,28 @@ not have and `npm audit` cannot tell you: whether an exploit actually exists.
 
 ```bash
 curl -X POST localhost:3000/api/dependencies/check \
+  -H "Authorization: Bearer $CVEFEED_API_KEY" \
   -H 'Content-Type: application/json' \
   --data "{\"manifest\": $(jq -Rs . < package-lock.json)}"
 ```
+
+**It needs an account.** Where Supabase is configured, the check takes an API
+key (`cvf_live_…`, minted at [`/mcp`](https://cve.zerocrew.in/mcp?show=keys))
+or, from the website, the signed-in session. It is the one request that spends
+someone else's budget, so it is metered on the same `deps` allowance the MCP
+gateway charges: the website, the [CLI and GitHub
+Action](https://github.com/d0gra/cvefeed-client) and an agent all draw on one
+number. A missing, revoked or mistyped key is a `401` that says where to get a
+key; a key that cannot be checked because Supabase is unreachable is a `503`,
+never a pass. A copy with no accounts configured stays open.
+
+**Every check is saved to the account's history**, shown on `/dependencies`
+with where it ran (web, CLI, Action), the key that ran it, and what it found.
+History keeps the findings only: never the lockfile, and never the list of
+packages that came back clean. The last 100 are kept; each can be deleted.
+
+Keys need a name, unique among the account's active keys. An account holds
+three active keys and can mint ten a day, revoked ones included.
 
 Reads `package.json`, `package-lock.json`, `yarn.lock`, `requirements.txt`,
 `poetry.lock`, `Pipfile.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock` and
@@ -606,6 +625,8 @@ Everything is optional. See [`.env.example`](.env.example) for the full list.
 | `CACHE_MAX_ENTRIES` | `500` | Cap on per-CVE cache entries, in memory and on disk. |
 | `DISK_CACHE` | `true` | Keep a JSON snapshot in `.cache/` so restarts are instant. |
 | `REFRESH_TOKEN` | — | Enables `POST /api/refresh`. Unset = endpoint disabled. |
+| `DEPS_REQUIRE_AUTH` | `true` | The dependency check needs an API key or a signed-in session. Only takes effect where Supabase is configured; a copy with no accounts stays open. |
+| `SCAN_HISTORY_KEEP` | `100` | Scans kept per account in its history. |
 
 ### Why a database is optional
 

@@ -73,7 +73,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
             <h2>API keys</h2>
             <div class="mod-auth">
               <label for="ad-label">Label</label>
-              <input id="ad-label" type="text" placeholder="ci runner" maxlength="80">
+              <input id="ad-label" type="text" placeholder="ci runner" maxlength="60" required>
               <label for="ad-rate">Calls/hour</label>
               <input id="ad-rate" type="number" value="600" min="1" max="100000">
               <button type="button" id="ad-issue" class="poc-btn">Issue a key</button>

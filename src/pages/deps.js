@@ -14,6 +14,11 @@
  */
 import { breadcrumbJsonLd, escapeHtml, layout } from './layout.js';
 import { MANIFEST_TYPES } from '../lib/manifests.js';
+import { sessionHead } from './signin.js';
+import { depsAuthRequired } from '../lib/depsAuth.js';
+import config from '../config.js';
+
+const CLIENT_REPO = 'https://github.com/d0gra/cvefeed-client';
 
 const EXAMPLE = `{
   "dependencies": {
@@ -24,6 +29,9 @@ const EXAMPLE = `{
 }`;
 
 export function depsPage({ origin, canonical, assetVersion }) {
+  // Checks need an account wherever there are accounts: the page signs in with
+  // the same GitHub session as /mcp, and every check lands in your history.
+  const gated = depsAuthRequired();
   const formats = Object.entries(MANIFEST_TYPES)
     .map(
       ([name, { ecosystem, exact }]) =>
@@ -45,10 +53,32 @@ export function depsPage({ origin, canonical, assetVersion }) {
       <li><strong>Exact versions</strong><span>4.17.15 and 4.17.21 are not the same answer. Matched by ecosystem, name and version — no keyword guessing.</span></li>
       <li><strong>Exploit-first ranking</strong><span>Metasploit modules, Exploit-DB entries, public PoCs, Nuclei templates and CISA KEV, surfaced per finding.</span></li>
       <li><strong>A fix, not just a flag</strong><span>Patch first tells you which packages to upgrade, in what order, and to which version.</span></li>
-      <li><strong>Free, no signup</strong><span>In the browser, over HTTP, or as an MCP tool your agent calls itself.</span></li>
+      <li><strong>${gated ? 'Free, with history' : 'Free, no signup'}</strong><span>${
+        gated
+          ? 'Sign in with GitHub once. Every check is saved to your history, from the browser, the CLI, CI or your agent.'
+          : 'In the browser, over HTTP, or as an MCP tool your agent calls itself.'
+      }</span></li>
     </ul>
 
-    <form class="dep-form" id="dep-form">
+    <section class="dep-history" id="history" aria-labelledby="history-title" hidden>
+      <header class="dep-history-head">
+        <h2 id="history-title">Your scans</h2>
+        <span class="dep-history-meta" id="history-meta"></span>
+        <button type="button" class="quiet" id="history-clear" hidden>Clear history</button>
+      </header>
+      <div class="dep-history-wrap">
+        <table class="dep-history-table">
+          <thead><tr><th>When</th><th>Source</th><th>File</th><th class="num">Packages</th><th>Findings</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+      </div>
+      <p class="dep-history-empty" id="history-empty" hidden>No scans yet. Run a check below, or from the
+        <a href="${CLIENT_REPO}" rel="noopener">CLI or GitHub Action</a>, and it will appear here.</p>
+      <p class="dep-history-note" id="history-note" role="status"></p>
+      <button type="button" class="quiet dep-history-more" id="history-more" hidden>Show older scans</button>
+    </section>
+
+    <form class="dep-form" id="dep-form" data-gated="${gated ? '1' : ''}">
       <label class="dep-label" for="dep-input">Your manifest or lockfile</label>
       <textarea id="dep-input" class="dep-input" spellcheck="false" rows="12"
         placeholder="Paste package-lock.json, yarn.lock, requirements.txt, go.mod, Cargo.lock, Gemfile.lock, composer.lock&hellip;"></textarea>
@@ -62,8 +92,12 @@ export function depsPage({ origin, canonical, assetVersion }) {
         <button type="button" class="quiet" id="dep-example">Use an example</button>
         <span class="dep-detected" id="dep-detected" aria-live="polite"></span>
       </div>
-      <p class="dep-privacy">Your manifest is used to run the query and is not stored. Only the
-      package names and versions in it are sent upstream \u2014 never the rest of the file.</p>
+      ${gated ? '<p class="dep-account" id="dep-account" aria-live="polite"></p>' : ''}
+      <p class="dep-privacy">${
+        gated
+          ? 'Your lockfile is never stored. Only package names and versions are sent upstream. Your history keeps the findings \u2014 what is vulnerable and what to upgrade to \u2014 visible only to you, and you can delete any scan.'
+          : 'Your manifest is used to run the query and is not stored. Only the package names and versions in it are sent upstream \u2014 never the rest of the file.'
+      }</p>
     </form>
 
     <section class="dep-results" id="dep-results" aria-live="polite" hidden></section>
@@ -103,11 +137,25 @@ export function depsPage({ origin, canonical, assetVersion }) {
 
     <section class="block">
       <h2>Put it in CI, or hand it to your agent</h2>
-      <p>The same check over HTTP, with no API key — drop it into a pipeline and fail the build
+      ${
+        gated
+          ? `<p>The <a href="${CLIENT_REPO}" rel="noopener">cvefeed client</a> runs the same check from a terminal
+      or a GitHub Action and fails the build on anything exploitable. It needs an
+      <a href="/mcp?show=keys">API key</a>, and every run shows up in your history above.</p>
+      <pre><code>- uses: d0gra/cvefeed-client@v0
+  with:
+    api-key: \${{ secrets.CVEFEED_API_KEY }}</code></pre>
+      <p>Or call the API directly with the key as a bearer token:</p>
+      <pre><code>curl -X POST ${escapeHtml(origin)}/api/dependencies/check \\
+  -H "Authorization: Bearer $CVEFEED_API_KEY" \\
+  -H 'Content-Type: application/json' \\
+  --data "{\\"manifest\\": $(jq -Rs . &lt; package-lock.json)}"</code></pre>`
+          : `<p>The same check over HTTP, with no API key — drop it into a pipeline and fail the build
       on anything exploitable:</p>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/dependencies/check \\
   -H 'Content-Type: application/json' \\
-  --data "{\\"manifest\\": $(jq -Rs . &lt; package-lock.json)}"</code></pre>
+  --data "{\\"manifest\\": $(jq -Rs . &lt; package-lock.json)}"</code></pre>`
+      }
       <p>Or as a tool your agent can call itself \u2014 <code>check_dependencies</code> over
       <a href="/mcp">MCP</a>, which parses the lockfile for you.</p>
     </section>
@@ -123,13 +171,14 @@ export function depsPage({ origin, canonical, assetVersion }) {
     </section>
   </article>
 
+  ${gated ? sessionHead(config.supabaseUrl, assetVersion) : ''}
   <script type="application/json" id="dep-example-data">${JSON.stringify(EXAMPLE).replace(/</g, '\\u003c')}</script>
   <script src="/assets/deps.js?v=${escapeHtml(assetVersion)}" type="module"></script>`;
 
   return layout({
     title: 'Check your dependencies for exploitable vulnerabilities | cvefeed',
     description:
-      'Free dependency vulnerability scanner. Paste a lockfile and get the vulnerabilities in your exact installed versions, ranked by real exploit availability, with the version to upgrade to. npm, PyPI, Go, Cargo, RubyGems, Composer.',
+      'Free dependency vulnerability scanner with scan history. Paste a lockfile and get the vulnerabilities in your exact installed versions, ranked by real exploit availability, with the version to upgrade to. npm, PyPI, Go, Cargo, RubyGems, Composer.',
     canonical,
     body,
     current: '/dependencies',

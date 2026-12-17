@@ -1,0 +1,426 @@
+/**
+ * API keys on the HTTP dependency check, key naming, and scan history.
+ *
+ * What has to hold:
+ *   - the dependency check refuses a caller with no key, a made-up key, or a
+ *     revoked one, and says where to get a key
+ *   - a valid key or a website session runs the check, charges the same
+ *     ':deps' budget the MCP gateway charges, and files the scan under the
+ *     key's owner - never anyone else
+ *   - history keeps findings only: never the lockfile, never the clean list
+ *   - one person cannot read, open or delete another's scans
+ *   - keys need a name, names are unique among active keys, and minting is
+ *     capped both by count and by churn
+ *
+ * Runs against a small fake Supabase and a stubbed OSV on local ports.
+ * Nothing leaves the machine.
+ *
+ *   node test/keys-and-history.mjs
+ */
+import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+/* ---------- a fake Supabase ---------- */
+
+const USERS = {
+  'token-alice': { id: 'aaaaaaaa-0000-4000-8000-000000000001', email: 'alice@example.test', app_metadata: {} },
+  'token-bob': { id: 'bbbbbbbb-0000-4000-8000-000000000002', email: 'bob@example.test', app_metadata: {} },
+};
+const keys = []; // { id, owner, label, key_prefix, key_hash, disabled_at, created_at, last_used_at }
+const scans = []; // dep_scans rows
+const buckets = new Map(); // principal -> calls
+const limitsSeen = []; // [principal, limit]
+let nextId = 1;
+let authorizeDown = false;
+const calls = { authUser: 0, touches: 0 };
+
+const uuid = () => `00000000-0000-4000-8000-${String(nextId++).padStart(12, '0')}`;
+
+const fake = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://fake');
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  const body = raw ? JSON.parse(raw) : null;
+  const json = (status, value) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(value === undefined ? '' : JSON.stringify(value));
+  };
+  const eq = (name) => url.searchParams.get(name)?.replace(/^eq\./, '');
+  const path = url.pathname;
+
+  if (path === '/auth/v1/user') {
+    calls.authUser += 1;
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    return USERS[token] ? json(200, USERS[token]) : json(401, { msg: 'invalid JWT' });
+  }
+  if (path === '/rest/v1/rpc/mcp_user_quota') {
+    return json(200, [{ tier: 'new', rate_per_hour: 60, deps_per_hour: 3, web_per_hour: 5 }]);
+  }
+  if (path === '/rest/v1/rpc/mcp_quota_status') return json(200, []);
+  if (path === '/rest/v1/rpc/mcp_authorize_key') {
+    if (authorizeDown) return json(500, { message: 'database is down' });
+    const k = keys.find((x) => x.key_hash === body.p_key_hash && !x.disabled_at);
+    return json(200, k ? [{ key_id: k.id, principal: `key:${k.id}`, rate_per_hour: 600, scopes: ['tools:*'], owner: k.owner }] : []);
+  }
+  if (path === '/rest/v1/rpc/mcp_consume_quota') {
+    const used = (buckets.get(body.p_principal) ?? 0) + 1;
+    buckets.set(body.p_principal, used);
+    limitsSeen.push([body.p_principal, body.p_limit]);
+    return json(200, [{ allowed: used <= body.p_limit, remaining: Math.max(body.p_limit - used, 0), reset_at: new Date(Date.now() + 1800_000).toISOString() }]);
+  }
+  if (path === '/rest/v1/rpc/dep_scan_record') {
+    const row = {
+      id: uuid(),
+      owner: body.p_owner,
+      key_id: body.p_key_id,
+      source: body.p_source,
+      label: body.p_label,
+      manifest_format: body.p_manifest_format,
+      ecosystems: body.p_ecosystems,
+      checked: body.p_checked,
+      vulnerable: body.p_vulnerable,
+      advisories: body.p_advisories,
+      with_exploit: body.p_with_exploit,
+      osv_ok: body.p_osv_ok,
+      truncated: body.p_truncated,
+      result: body.p_result,
+      created_at: new Date(Date.now() + scans.length).toISOString(),
+    };
+    scans.push(row);
+    return json(200, row.id);
+  }
+  if (path === '/rest/v1/dep_scans') {
+    const owner = eq('owner');
+    const id = eq('id');
+    let rows = scans.filter((s) => s.owner === owner && (!id || s.id === id));
+    if (req.method === 'DELETE') {
+      for (const r of rows) scans.splice(scans.indexOf(r), 1);
+      return json(200, rows);
+    }
+    const before = url.searchParams.get('created_at')?.replace(/^lt\./, '');
+    if (before) rows = rows.filter((s) => s.created_at < before);
+    rows = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const withResult = (url.searchParams.get('select') ?? '').includes('result');
+    rows = rows.slice(0, Number(url.searchParams.get('limit') ?? 100)).map(({ result, owner: _o, ...r }) => (withResult ? { ...r, result } : r));
+    return json(200, rows);
+  }
+  if (path === '/rest/v1/mcp_keys_public') {
+    const owner = eq('owner');
+    const activeOnly = url.searchParams.get('active') === 'is.true';
+    const since = url.searchParams.get('created_at')?.replace(/^gte\./, '');
+    const rows = keys
+      .filter((k) => k.owner === owner && (!activeOnly || !k.disabled_at) && (!since || k.created_at >= since))
+      .map(({ key_hash, ...k }) => ({ ...k, active: !k.disabled_at }));
+    return json(200, rows);
+  }
+  if (path === '/rest/v1/mcp_keys' && req.method === 'POST') {
+    const [row] = body;
+    // The unique index on (owner, lower(label)) among active keys.
+    if (keys.some((k) => k.owner === row.owner && !k.disabled_at && k.label.toLowerCase() === row.label.toLowerCase())) {
+      return json(409, { code: '23505', message: 'duplicate key value violates unique constraint "mcp_keys_owner_active_label_idx" (label)' });
+    }
+    const stored = { id: uuid(), disabled_at: null, created_at: new Date().toISOString(), last_used_at: null, ...row };
+    keys.push(stored);
+    return json(201, [stored]);
+  }
+  if (path === '/rest/v1/mcp_keys' && req.method === 'PATCH') {
+    const id = eq('id');
+    const owner = eq('owner');
+    const hit = keys.filter((k) => k.id === id && (owner === undefined || k.owner === owner));
+    for (const k of hit) Object.assign(k, body);
+    if (body.last_used_at) calls.touches += 1;
+    return json(200, hit);
+  }
+  json(404, { message: `fake supabase has no ${req.method} ${path}` });
+});
+await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+
+/* ---------- OSV, stubbed: lodash 4.17.15 has one advisory, the rest are clean ---------- */
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = String(input instanceof Request ? input.url : input);
+  if (url === 'https://api.osv.dev/v1/querybatch') {
+    const { queries } = JSON.parse(init.body);
+    const results = queries.map((q) =>
+      q.package.name === 'lodash' && q.version === '4.17.15' ? { vulns: [{ id: 'GHSA-test-0000-0001' }] } : {},
+    );
+    return new Response(JSON.stringify({ results }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (url.startsWith('https://api.osv.dev/v1/vulns/')) {
+    return new Response(
+      JSON.stringify({
+        id: 'GHSA-test-0000-0001',
+        summary: 'Prototype pollution in lodash',
+        affected: [{ package: { name: 'lodash', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)/.test(url)) return realFetch(input, init);
+  // Anything else would be the network; answer it as unreachable.
+  return new Response('{}', { status: 503 });
+};
+
+process.env.MONGODB_URI = '';
+process.env.DISK_CACHE = 'false';
+process.env.DISK_CACHE_DIR = mkdtempSync(join(tmpdir(), 'cvefeed-keys-'));
+process.env.SUPABASE_URL = `http://127.0.0.1:${fake.address().port}`;
+process.env.SUPABASE_SECRET_KEY = 'sb_secret_for_the_suite_only';
+process.env.MCP_GATEWAY_URL = 'https://example-project.supabase.co/functions/v1/mcp';
+process.env.SITE_URL = 'https://cve.example.test';
+
+const config = (await import('../src/config.js')).default;
+const { createApp } = await import('../src/server.js');
+const { resetDepsAuthState } = await import('../src/lib/depsAuth.js');
+const { normalizeKeyLabel } = await import('../src/lib/keyLabel.js');
+const { scanRecord, scanSource } = await import('../src/lib/scanHistory.js');
+
+let pass = 0;
+let fail = 0;
+const check = (name, cond, extra = '') => {
+  cond ? pass++ : fail++;
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+};
+
+const server = createApp().listen(0);
+await new Promise((resolve) => server.once('listening', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+const call = (token, path, { method = 'GET', body, headers = {} } = {}) =>
+  realFetch(`${base}${path}`, {
+    method,
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  });
+
+const LOCK = JSON.stringify({
+  name: 'app',
+  lockfileVersion: 3,
+  packages: { '': { name: 'app' }, 'node_modules/lodash': { version: '4.17.15' }, 'node_modules/secret-internal-pkg': { version: '1.0.0' } },
+});
+const deps = (token, extra = {}, headers = {}) =>
+  call(token, '/api/dependencies/check', { method: 'POST', body: { manifest: LOCK, manifestType: 'package-lock.json', ...extra }, headers });
+
+/* ---------- key names, as a pure function ---------- */
+
+check('a blank name is refused', !normalizeKeyLabel('   ').ok);
+check('a missing name is refused', !normalizeKeyLabel(undefined).ok);
+check('whitespace is collapsed', normalizeKeyLabel('  ci   runner ').label === 'ci runner');
+check('control and bidi characters are removed', normalizeKeyLabel('ci‮runner\n').label === 'ci runner');
+check('an over-long name is refused', !normalizeKeyLabel('x'.repeat(61)).ok);
+
+/* ---------- minting keys ---------- */
+
+{
+  const res = await call('token-alice', '/account/api/keys', { method: 'POST', body: {} });
+  const out = await res.json();
+  check('a key with no name is refused', res.status === 400 && out.code === 'label_invalid', `got ${res.status}`);
+}
+let aliceKey;
+let aliceKeyId;
+{
+  const res = await call('token-alice', '/account/api/keys', { method: 'POST', body: { label: 'ci runner' } });
+  const out = await res.json();
+  aliceKey = out.key;
+  aliceKeyId = out.id;
+  check('a named key is created', res.status === 201 && /^cvf_live_[0-9a-f]{48}$/.test(out.key ?? ''), `got ${res.status}`);
+  check('the response carries its name', out.label === 'ci runner');
+}
+{
+  const res = await call('token-alice', '/account/api/keys', { method: 'POST', body: { label: 'CI Runner' } });
+  const out = await res.json();
+  check('a second active key with the same name is refused', res.status === 409 && out.code === 'duplicate_label', `got ${res.status}`);
+}
+{
+  const res = await call('token-bob', '/account/api/keys', { method: 'POST', body: { label: 'ci runner' } });
+  check('another person may use the same name', res.status === 201, `got ${res.status}`);
+}
+
+/* ---------- the dependency check needs a key ---------- */
+
+{
+  const res = await deps(null);
+  const out = await res.json();
+  check('no key: 401', res.status === 401, `got ${res.status}`);
+  check('...that says where to get one', out.code === 'key_required' && out.error.includes('/mcp#keys'), out.error);
+  check('...with a WWW-Authenticate challenge', /^Bearer /.test(res.headers.get('www-authenticate') ?? ''));
+}
+{
+  const res = await deps('cvf_live_' + '0'.repeat(48));
+  const out = await res.json();
+  check('a made-up key: 401', res.status === 401 && out.code === 'key_invalid', `got ${res.status}`);
+}
+
+let firstScanId;
+{
+  const before = calls.authUser;
+  const res = await deps(aliceKey, { label: 'apps/web/package-lock.json' }, { 'X-Cvefeed-Source': 'cli' });
+  const out = await res.json();
+  firstScanId = out.scanId;
+  check('a valid key runs the check', res.status === 200 && out.vulnerablePackages === 1, `got ${res.status} ${JSON.stringify(out).slice(0, 160)}`);
+  check('the answer links to the saved scan', typeof out.scanId === 'string');
+  check('the key is never sent to Supabase Auth as if it were a session', calls.authUser === before);
+  check('it charges the owner\'s :deps budget, as the gateway does',
+    limitsSeen.some(([p, l]) => p === `user:${USERS['token-alice'].id}:deps` && l === 3), JSON.stringify(limitsSeen));
+  check('the rate-limit headers are set', res.headers.get('x-ratelimit-limit') === '3');
+}
+{
+  const row = scans.find((s) => s.id === firstScanId);
+  check('the scan is filed under the key\'s owner', row?.owner === USERS['token-alice'].id);
+  check('...with the key that ran it', row?.key_id === aliceKeyId);
+  check('...as a CLI run', row?.source === 'cli');
+  check('...under the label the client sent', row?.label === 'apps/web/package-lock.json');
+  const stored = JSON.stringify(row?.result ?? {});
+  check('history never keeps the lockfile', !stored.includes('lockfileVersion') && !stored.includes(LOCK));
+  check('history never names the clean packages', !stored.includes('secret-internal-pkg'));
+  check('history keeps the findings', stored.includes('GHSA-test-0000-0001') && stored.includes('4.17.21'));
+}
+await new Promise((r) => setTimeout(r, 50));
+check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(keys.find((k) => k.id === aliceKeyId)?.last_used_at));
+
+{
+  const res = await deps('token-alice');
+  const out = await res.json();
+  check('a website session runs the check too', res.status === 200 && Boolean(out.scanId), `got ${res.status}`);
+  check('...and is recorded as a web scan', scans.find((s) => s.id === out.scanId)?.source === 'web');
+}
+{
+  const res = await deps(aliceKey, {}, { 'X-Cvefeed-Source': 'admin-panel' });
+  const out = await res.json();
+  check('an unknown source claim is recorded as plain API use', scans.find((s) => s.id === out.scanId)?.source === 'api');
+}
+{
+  const res = await deps(aliceKey);
+  const out = await res.json();
+  check('a spent budget is a 429', res.status === 429 && out.code === 'deps_budget_spent', `got ${res.status}`);
+  check('...with Retry-After', Number(res.headers.get('retry-after')) > 0);
+}
+{
+  const used = buckets.get(`user:${USERS['token-alice'].id}:deps`);
+  await call(aliceKey, '/api/dependencies/check', { method: 'POST', body: { manifest: '' } });
+  check('a malformed request costs nothing', buckets.get(`user:${USERS['token-alice'].id}:deps`) === used);
+}
+
+/* ---------- history ---------- */
+
+{
+  const res = await call('token-alice', '/account/api/scans');
+  const out = await res.json();
+  check('the owner lists their scans', res.status === 200 && out.scans.length === 3, `got ${out.scans?.length}`);
+  check('the list is summaries, not results', out.scans.every((s) => s.result === undefined));
+  check('rows name the key that ran them', out.scans.some((s) => s.key_label === 'ci runner'));
+  check('newest first', out.scans[0].created_at >= out.scans[out.scans.length - 1].created_at);
+}
+{
+  const res = await call('token-alice', '/account/api/scans?limit=1');
+  const out = await res.json();
+  check('history pages', out.scans.length === 1 && Boolean(out.next));
+}
+{
+  const res = await call('token-alice', `/account/api/scans/${firstScanId}`);
+  const out = await res.json();
+  check('the owner opens a scan in full', res.status === 200 && out.result?.packages?.length === 1);
+}
+{
+  const list = await (await call('token-bob', '/account/api/scans')).json();
+  check("another person's history is empty", list.scans.length === 0);
+  const open = await call('token-bob', `/account/api/scans/${firstScanId}`);
+  check("another person cannot open someone's scan", open.status === 404, `got ${open.status}`);
+  const del = await call('token-bob', `/account/api/scans/${firstScanId}`, { method: 'DELETE' });
+  check("another person cannot delete someone's scan", del.status === 404 && scans.some((s) => s.id === firstScanId));
+  const all = await call('token-bob', '/account/api/scans', { method: 'DELETE' });
+  check("clearing your history leaves everyone else's", all.status === 200 && scans.some((s) => s.id === firstScanId));
+}
+{
+  const res = await call(aliceKey, '/account/api/scans');
+  check('history is read with a website session, not an API key', res.status === 401, `got ${res.status}`);
+}
+{
+  const res = await call('token-alice', `/account/api/scans/${firstScanId}`, { method: 'DELETE' });
+  check('the owner deletes one scan', res.status === 200 && !scans.some((s) => s.id === firstScanId));
+  const bad = await call('token-alice', '/account/api/scans/not-a-uuid');
+  check('a malformed id is simply not found', bad.status === 404);
+}
+
+/* ---------- revoked keys, outages, churn ---------- */
+
+{
+  await call('token-alice', `/account/api/keys/${aliceKeyId}`, { method: 'PATCH', body: { disabled: true } });
+  resetDepsAuthState(); // skip the minute a revoked key may linger in the cache
+  buckets.clear();
+  const res = await deps(aliceKey);
+  check('a revoked key is refused', res.status === 401, `got ${res.status}`);
+}
+{
+  const res = await call('token-alice', '/account/api/keys', { method: 'POST', body: { label: 'ci runner' } });
+  check("a revoked key's name is free again", res.status === 201, `got ${res.status}`);
+}
+{
+  const fresh = await (await call('token-bob', '/account/api/keys', { method: 'POST', body: { label: 'outage probe' } })).json();
+  resetDepsAuthState();
+  authorizeDown = true;
+  const res = await deps(fresh.key);
+  authorizeDown = false;
+  check('a key that cannot be checked is a 503, never let through', res.status === 503, `got ${res.status}`);
+}
+{
+  // Bob has minted 2; mint-and-revoke until the 24-hour churn cap.
+  let last;
+  for (let i = 0; i < 12; i++) {
+    last = await call('token-bob', '/account/api/keys', { method: 'POST', body: { label: `churn ${i}` } });
+    const out = await last.clone().json();
+    if (last.status === 201) await call('token-bob', `/account/api/keys/${out.id}`, { method: 'PATCH', body: { disabled: true } });
+    else break;
+  }
+  const out = await last.json();
+  check('minting is capped per 24 hours, revoked keys included', last.status === 429 && out.code === 'key_rate', `got ${last.status}`);
+}
+
+/* ---------- self-hosted: no accounts, no gate ---------- */
+
+{
+  config.depsRequireAuth = false;
+  const res = await deps(null);
+  config.depsRequireAuth = true;
+  check('with the gate off the check stays open', res.status === 200, `got ${res.status}`);
+}
+
+/* ---------- the stored shape, directly ---------- */
+
+{
+  const big = {
+    checked: 1,
+    vulnerablePackages: 1,
+    advisories: 1,
+    withKnownExploit: 0,
+    clean: ['private-a@1.0.0'],
+    packages: [{ package: 'x', vulnerabilities: [{ id: 'GHSA-1', summary: 'y'.repeat(500_000) }] }],
+    upgrades: [{ package: 'x@1', upgradeTo: '2' }],
+    osv: { ok: true, coordinatesFromCache: 1 },
+  };
+  const { row, truncated } = scanRecord(big, {});
+  check('an oversized result is truncated, not refused', truncated && row.truncated);
+  check('...keeping the worklist', row.result.upgrades?.length === 1);
+  check('...and the advisory ids', row.result.packages[0].vulnerabilities[0].id === 'GHSA-1');
+  check('the clean list is never stored', !JSON.stringify(row.result).includes('private-a'));
+  check('a session is always the website', scanSource({ get: () => 'cli' }, { kind: 'user' }) === 'web');
+  const filtered = scanRecord(
+    { checked: 2, vulnerablePackages: 0, withKnownExploit: 0, notExploitable: ['lodash@4.17.15'], packages: [], osv: { ok: true } },
+    { onlyExploitable: true },
+  ).row;
+  check('a filtered scan never reads as clean in history', filtered.vulnerable === 1 && filtered.result.onlyExploitable === true);
+}
+
+server.close();
+fake.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exitCode = 1;

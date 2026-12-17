@@ -21,6 +21,9 @@ import { readCoordinates } from '../lib/coordinates.js';
 import { suggestFor } from '../lib/suggest.js';
 import { MANIFEST_TYPE_IDS, describeManifest, parseManifest } from '../lib/manifests.js';
 import { createLimiter } from '../lib/ratelimit.js';
+import { authenticateDeps, depsAuthRequired } from '../lib/depsAuth.js';
+import { scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
+import { consumeQuota, recordScan } from '../lib/supabaseAdmin.js';
 
 const router = Router();
 
@@ -207,7 +210,81 @@ function requireModerator(req, res) {
 const depsLimiter = createLimiter({ windowMs: 3_600_000, max: config.depsRateMax });
 const depsBody = json({ limit: config.depsMaxManifestBytes });
 
-router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next) => {
+/**
+ * Who is asking, before the body is read: an unauthenticated caller should not
+ * get to make this server parse a megabyte. The principal rides on req for the
+ * handler to meter and to file the result under.
+ */
+async function depsCaller(req, res, next) {
+  if (!depsAuthRequired()) return next();
+  try {
+    const verdict = await authenticateDeps(req);
+    if (!verdict.ok) {
+      if (verdict.status === 401) res.set('WWW-Authenticate', `Bearer realm="cvefeed", error="${verdict.code === 'key_required' ? 'invalid_request' : 'invalid_token'}"`);
+      return res.status(verdict.status).json({ error: verdict.error, code: verdict.code });
+    }
+    req.depsPrincipal = verdict.principal;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * Spend one unit of the caller's dependency budget - the same counter the MCP
+ * gateway charges, so the website, the CLI and an agent share one allowance.
+ * A counter that cannot be reached lets the check through, as the gateway does:
+ * the caller has already proved who they are.
+ */
+async function chargeDeps(req, res) {
+  const principal = req.depsPrincipal;
+  if (!principal) return true;
+  let verdict = null;
+  try {
+    verdict = await consumeQuota(`${principal.id}:deps`, principal.depsLimit);
+  } catch (error) {
+    console.error(`[cvefeed] deps quota check failed: ${error.message}`);
+    return true;
+  }
+  if (!verdict) return true;
+  res.set('X-RateLimit-Limit', String(principal.depsLimit));
+  res.set('X-RateLimit-Remaining', String(Math.max(verdict.remaining ?? 0, 0)));
+  if (verdict.allowed) return true;
+  const retryAfter = Math.max(1, Math.round((Date.parse(verdict.reset_at) - Date.now()) / 1000));
+  res.set('Retry-After', String(retryAfter));
+  res.status(429).json({
+    error: `Your dependency-check budget of ${principal.depsLimit} an hour is spent. It resets in ${Math.ceil(retryAfter / 60)} min.`,
+    code: 'deps_budget_spent',
+    retryAfter,
+  });
+  return false;
+}
+
+/**
+ * File a finished check under its owner. Never fails the check: history is a
+ * convenience on top of an answer the caller already has.
+ */
+async function saveScan(req, body, sweep, manifest) {
+  const principal = req.depsPrincipal;
+  if (!principal?.owner) return null;
+  try {
+    const onlyExploitable = body.onlyExploitable === true || req.query.onlyExploitable === '1';
+    const { row } = scanRecord(sweep, { manifest, onlyExploitable });
+    return await recordScan({
+      ...row,
+      owner: principal.owner,
+      keyId: principal.keyId,
+      source: scanSource(req, principal),
+      label: scanLabel(body, manifest),
+      keep: config.scanHistoryKeep,
+    });
+  } catch (error) {
+    console.error(`[cvefeed] scan not saved to history: ${error.message}`);
+    return null;
+  }
+}
+
+router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req, res, next) => {
   try {
     const body = req.body ?? {};
     // Checked one by one: a bad item is reported back, never allowed to fail
@@ -236,6 +313,10 @@ router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next)
       });
     }
 
+    // Charged only once there is something to check: a malformed request
+    // costs nothing from the allowance.
+    if (!(await chargeDeps(req, res))) return;
+
     const sweep = await sweepDependencies({
       packages,
       onlyExploitable: body.onlyExploitable === true || req.query.onlyExploitable === '1',
@@ -245,7 +326,9 @@ router.post('/dependencies/check', depsLimiter, depsBody, async (req, res, next)
     // A sweep that could not reach OSV is a failed check, not an empty one.
     if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
 
-    res.json({ ...(manifest ? { manifest } : {}), ...(rejected.length ? { rejected } : {}), ...sweep });
+    const answer = { ...(manifest ? { manifest } : {}), ...(rejected.length ? { rejected } : {}), ...sweep };
+    const scanId = await saveScan(req, body, answer, manifest);
+    res.json({ ...answer, ...(scanId ? { scanId } : {}) });
   } catch (error) {
     next(error);
   }

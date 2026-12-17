@@ -34,6 +34,7 @@ import { sessionHead } from './signin.js';
 import config from '../config.js';
 
 const SERVER_NAME = 'cvefeed';
+const CLIENT_REPO = 'https://github.com/d0gra/cvefeed-client';
 
 export const TOOLS = [
   ['check_dependencies', 'Paste a lockfile; get the vulnerable packages at their exact versions, ordered by whether exploit code exists.'],
@@ -179,30 +180,72 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
             <button type="button" class="copy-btn" id="acct-signout">Sign out</button>
           </div>
           <div class="budgets" id="acct-budgets"></div>
+          <a class="acct-link" href="/dependencies#history">Your dependency scans <span aria-hidden="true">&rarr;</span></a>
         </div>
 
         ${installSection(endpoint)}
 
-        <details class="key-option" id="keys">
-          <summary>No browser? Use an API key</summary>
-          <p>For CI or an agent that can't open a browser. A key draws on the same allowance as your
-             account; it is a second way in, not a second budget.</p>
-          <div class="key-create">
-            <input id="key-label" type="text" maxlength="80" placeholder="Label, e.g. ci runner">
-            <button type="button" class="copy-btn" id="key-create">Create key</button>
+        <section class="keys-card" id="keys" aria-labelledby="keys-title"
+          data-endpoint="${escapeHtml(endpoint)}" data-api="${escapeHtml(origin)}">
+          <header class="keys-head">
+            <div>
+              <h2 id="keys-title">API keys</h2>
+              <p>For the <a href="${CLIENT_REPO}" rel="noopener">CLI and GitHub Action</a>, CI, and agents
+                 that can't open a browser. A key draws on your account's allowance: a second way in,
+                 not a second budget.</p>
+            </div>
+            <span class="keys-count" id="keys-count" aria-live="polite"></span>
+          </header>
+
+          <form class="key-create" id="key-form" novalidate>
+            <label class="sr-only" for="key-label">Key name</label>
+            <input id="key-label" name="label" type="text" maxlength="60" required autocomplete="off"
+              spellcheck="false" placeholder="Name it after where it runs, e.g. github-actions">
+            <button type="submit" class="dep-go" id="key-create">Create key</button>
+          </form>
+          <p class="key-msg" id="key-msg" role="status" aria-live="polite"></p>
+
+          <div class="key-reveal" id="key-new" hidden>
+            <div class="key-reveal-head">
+              <strong>Copy <span id="key-new-name"></span> now</strong>
+              <span>It is shown once. Only a hash is stored, so it cannot be shown again.</span>
+            </div>
+            <div class="copy-row">
+              <code id="key-new-value"></code>
+              <button type="button" class="copy-btn" data-copy-from="key-new-value">Copy key</button>
+            </div>
+            <div class="key-uses">
+              <div class="key-use">
+                <span class="key-use-label">Terminal</span>
+                <pre><code id="key-use-cli"></code></pre>
+                <button type="button" class="copy-btn" data-copy-from="key-use-cli">Copy</button>
+              </div>
+              <div class="key-use">
+                <span class="key-use-label">GitHub Action &middot; save the key as the repository secret <code>CVEFEED_API_KEY</code></span>
+                <pre><code id="key-use-action"></code></pre>
+                <button type="button" class="copy-btn" data-copy-from="key-use-action">Copy</button>
+              </div>
+              <div class="key-use">
+                <span class="key-use-label">MCP client with no browser</span>
+                <pre><code id="key-use-mcp"></code></pre>
+                <button type="button" class="copy-btn" data-copy-from="key-use-mcp">Copy</button>
+              </div>
+            </div>
+            <button type="button" class="quiet" id="key-new-done">Done, I've saved it</button>
           </div>
-          <pre class="ad-newkey" id="key-new" hidden></pre>
-          <ul class="key-list" id="key-list"></ul>
-          <pre><code>{
-  "mcpServers": {
-    "${SERVER_NAME}": {
-      "type": "http",
-      "url": "${escapeHtml(endpoint)}",
-      "headers": { "Authorization": "Bearer cvf_live_..." }
-    }
-  }
-}</code></pre>
-        </details>
+
+          <div class="key-table-wrap">
+            <table class="key-table" id="key-table" hidden>
+              <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="key-rows"></tbody>
+            </table>
+          </div>
+          <p class="key-empty" id="key-empty" hidden>No keys yet. Create one to run the CLI or the GitHub Action.</p>
+          <details class="key-revoked" id="key-revoked" hidden>
+            <summary id="key-revoked-summary"></summary>
+            <ul id="key-revoked-list"></ul>
+          </details>
+        </section>
       </div>
     </section>`
     : `<section class="install">
@@ -327,29 +370,158 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
       });
     }
 
-    function renderKeys(keys) {
-      var list = el('key-list');
-      list.textContent = '';
-      keys.forEach(function (k) {
-        var li = document.createElement('li');
-        var name = document.createElement('span');
-        name.textContent = k.key_prefix + '...  ' + k.label + (k.active ? '' : '  (revoked)');
-        li.appendChild(name);
-        if (k.active) {
-          var revoke = document.createElement('button');
-          revoke.type = 'button';
-          revoke.className = 'copy-btn';
-          revoke.textContent = 'Revoke';
-          revoke.addEventListener('click', function () {
-            revoke.disabled = true;
-            api('/keys/' + encodeURIComponent(k.id), { method: 'PATCH', body: JSON.stringify({ disabled: true }) })
-              .then(load);
-          });
-          li.appendChild(revoke);
+    /* ---------- keys ---------- */
+
+    var keyState = { active: 0, limit: 3, perDay: 10 };
+
+    function node(tag, className, text) {
+      var n = document.createElement(tag);
+      if (className) n.className = className;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+
+    function when(iso) {
+      if (!iso) return 'Never';
+      var t = Date.parse(iso);
+      if (!isFinite(t)) return 'Never';
+      var s = Math.round((Date.now() - t) / 1000);
+      if (s < 60) return 'Just now';
+      if (s < 3600) return Math.round(s / 60) + ' min ago';
+      if (s < 86400) return Math.round(s / 3600) + ' h ago';
+      if (s < 86400 * 30) return Math.round(s / 86400) + ' d ago';
+      return new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    }
+    function exact(iso) { return iso ? new Date(iso).toLocaleString() : ''; }
+
+    function keyMessage(text, bad) {
+      var msg = el('key-msg');
+      /* Any new message replaces the "at the cap" note, so clearing that note
+         later must not wipe what replaced it. */
+      msg.removeAttribute('data-cap');
+      msg.textContent = text || '';
+      msg.classList.toggle('is-bad', Boolean(bad));
+    }
+
+    function revokeButton(k) {
+      var wrap = node('span', 'key-actions');
+      var revoke = node('button', 'copy-btn', 'Revoke');
+      revoke.type = 'button';
+      revoke.setAttribute('aria-label', 'Revoke ' + k.label);
+      var timer = null;
+      revoke.addEventListener('click', function () {
+        /* Two presses: the first arms it, the second revokes. A revoked key
+           stops working everywhere within a minute, which is worth a pause. */
+        if (!revoke.classList.contains('is-armed')) {
+          revoke.classList.add('is-armed');
+          revoke.textContent = 'Confirm revoke';
+          timer = setTimeout(function () { revoke.classList.remove('is-armed'); revoke.textContent = 'Revoke'; }, 4000);
+          return;
         }
+        clearTimeout(timer);
+        revoke.disabled = true;
+        revoke.textContent = 'Revoking...';
+        api('/keys/' + encodeURIComponent(k.id), { method: 'PATCH', body: JSON.stringify({ disabled: true }) })
+          .then(function (r) {
+            if (!r.ok) { revoke.disabled = false; revoke.textContent = 'Revoke'; revoke.classList.remove('is-armed'); keyMessage(r.payload.error || 'The key could not be revoked.', true); return; }
+            keyMessage('Revoked ' + k.label + '. Anything using it stops working within a minute.');
+            load();
+          });
+      });
+      wrap.appendChild(revoke);
+      return wrap;
+    }
+
+    function renderKeys(me) {
+      var keys = me.keys || [];
+      var active = keys.filter(function (k) { return k.active; });
+      var revoked = keys.filter(function (k) { return !k.active; });
+      keyState = { active: active.length, limit: me.keyLimit || 3, perDay: me.keysPerDay || 10 };
+
+      el('keys-count').textContent = active.length + ' of ' + keyState.limit + ' active';
+      el('keys-count').classList.toggle('is-full', active.length >= keyState.limit);
+
+      var rows = el('key-rows');
+      rows.textContent = '';
+      active.forEach(function (k) {
+        var tr = document.createElement('tr');
+        var name = node('td', 'key-name', k.label);
+        var prefix = node('td', 'key-prefix');
+        prefix.appendChild(node('code', null, k.key_prefix + '\\u2026'));
+        var created = node('td', 'key-when', when(k.created_at));
+        created.title = exact(k.created_at);
+        var used = node('td', 'key-when' + (k.last_used_at ? '' : ' is-never'), when(k.last_used_at));
+        if (k.last_used_at) used.title = exact(k.last_used_at);
+        var actions = document.createElement('td');
+        actions.appendChild(revokeButton(k));
+        [name, prefix, created, used, actions].forEach(function (c) { tr.appendChild(c); });
+        rows.appendChild(tr);
+      });
+      el('key-table').hidden = active.length === 0;
+      el('key-empty').hidden = active.length > 0;
+
+      var revokedWrap = el('key-revoked');
+      var list = el('key-revoked-list');
+      list.textContent = '';
+      revoked.slice(0, 10).forEach(function (k) {
+        var li = document.createElement('li');
+        li.appendChild(node('span', 'key-name', k.label));
+        li.appendChild(node('code', null, k.key_prefix + '\\u2026'));
+        li.appendChild(node('span', 'key-when', 'revoked ' + when(k.disabled_at)));
         list.appendChild(li);
       });
+      el('key-revoked-summary').textContent = 'Revoked keys (' + revoked.length + ')';
+      revokedWrap.hidden = revoked.length === 0;
+
+      var full = active.length >= keyState.limit;
+      var msg = el('key-msg');
+      el('key-label').disabled = full;
+      el('key-create').disabled = full;
+      if (full && !msg.textContent) {
+        keyMessage('You have ' + keyState.limit + ' active keys, the most an account can hold. Revoke one you no longer use to make another.');
+        msg.setAttribute('data-cap', '1');
+      } else if (!full && msg.getAttribute('data-cap')) {
+        msg.removeAttribute('data-cap');
+        keyMessage('');
+      }
     }
+
+    function showNewKey(created) {
+      var card = el('keys');
+      var endpoint = card.getAttribute('data-endpoint');
+      var origin = card.getAttribute('data-api');
+      var key = created.key;
+      var custom = origin && origin !== 'https://cve.zerocrew.in';
+      el('key-new-name').textContent = '\\u201c' + (created.label || 'your key') + '\\u201d';
+      el('key-new-value').textContent = key;
+      el('key-use-cli').textContent =
+        'export CVEFEED_API_KEY=' + key + '\\n' +
+        (custom ? 'export CVEFEED_API=' + origin + '\\n' : '') +
+        'npx github:d0gra/cvefeed-client check';
+      el('key-use-action').textContent =
+        '- uses: d0gra/cvefeed-client@v0\\n' +
+        '  with:\\n' +
+        '    api-key: \\u0024{{ secrets.CVEFEED_API_KEY }}' +
+        (custom ? '\\n    api-url: ' + origin : '');
+      el('key-use-mcp').textContent = JSON.stringify({
+        mcpServers: { cvefeed: { type: 'http', url: endpoint, headers: { Authorization: 'Bearer ' + key } } }
+      }, null, 2);
+      el('key-new').hidden = false;
+      el('key-new').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    function hideNewKey() {
+      /* Clear the plaintext from the page, not just from view. */
+      ['key-new-value', 'key-use-cli', 'key-use-action', 'key-use-mcp'].forEach(function (id) { el(id).textContent = ''; });
+      el('key-new').hidden = true;
+    }
+
+    document.querySelectorAll('[data-copy-from]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var source = el(button.getAttribute('data-copy-from'));
+        if (source && source.textContent) copy(source.textContent, button);
+      });
+    });
 
     function showSignedOut(message) {
       el('signed-in').hidden = true;
@@ -365,28 +537,65 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         el('acct-email').textContent = me.email || 'your GitHub account';
         el('acct-tier').textContent = me.tier;
         renderBudgets(me.budgets || {});
-        renderKeys(me.keys || []);
+        renderKeys(me);
         el('signed-out').hidden = true;
         el('signed-in').hidden = false;
       }).catch(function () { showSignedOut('Could not reach your account.'); });
     }
 
     el('acct-signout').addEventListener('click', function () { session.signOut(); showSignedOut(''); });
-    el('signin-link').addEventListener('click', function (event) { event.preventDefault(); session.signIn('/mcp'); });
-    el('key-create').addEventListener('click', function () {
+    /* Arriving from a "create a key" link (the CLI's error, the dependency
+       page) lands on the keys card, before and after signing in. */
+    var wantsKeys = window.location.hash === '#keys' || new URLSearchParams(window.location.search).get('show') === 'keys';
+    el('signin-link').addEventListener('click', function (event) {
+      event.preventDefault();
+      session.signIn(wantsKeys ? '/mcp?show=keys' : '/mcp');
+    });
+
+    el('key-new-done').addEventListener('click', hideNewKey);
+    el('key-label').addEventListener('input', function () {
+      if (el('key-label').getAttribute('aria-invalid')) { el('key-label').removeAttribute('aria-invalid'); keyMessage(''); }
+    });
+    el('key-form').addEventListener('submit', function (event) {
+      event.preventDefault();
+      var input = el('key-label');
+      var label = input.value.replace(/\\s+/g, ' ').trim();
+      if (!label) {
+        input.setAttribute('aria-invalid', 'true');
+        keyMessage('Give the key a name first, so you can tell it apart later.', true);
+        input.focus();
+        return;
+      }
       var button = el('key-create');
       button.disabled = true;
-      api('/keys', { method: 'POST', body: JSON.stringify({ label: el('key-label').value }) }).then(function (r) {
+      button.textContent = 'Creating...';
+      keyMessage('');
+      api('/keys', { method: 'POST', body: JSON.stringify({ label: label }) }).then(function (r) {
         button.disabled = false;
-        var box = el('key-new');
-        box.hidden = false;
+        button.textContent = 'Create key';
+        if (!r.ok) {
+          if (r.payload.code === 'label_invalid' || r.payload.code === 'duplicate_label') input.setAttribute('aria-invalid', 'true');
+          keyMessage(r.payload.error || 'The key could not be created.', true);
+          if (r.status === 401) { session.signOut(); showSignedOut('Your session has ended. Sign in again.'); }
+          return;
+        }
+        input.value = '';
+        input.removeAttribute('aria-invalid');
         /* Shown once. Nothing stores the plaintext, here or in Postgres. */
-        box.textContent = r.ok ? r.payload.key + '\\n\\n' + r.payload.note : (r.payload.error || 'The key could not be created.');
-        if (r.ok) { el('key-label').value = ''; load(); }
+        showNewKey(r.payload);
+        load();
+      }).catch(function () {
+        button.disabled = false;
+        button.textContent = 'Create key';
+        keyMessage('Could not reach your account. Check your connection and try again.', true);
       });
     });
 
-    if (session.getToken()) load();
+    if (session.getToken()) {
+      load().then(function () {
+        if (wantsKeys && !el('signed-in').hidden) el('keys').scrollIntoView({ block: 'start' });
+      });
+    }
   })();
   </script>`;
 

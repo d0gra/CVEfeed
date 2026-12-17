@@ -344,10 +344,19 @@ if (!live) {
   const post = async (body) => {
     const response = await fetch(new URL('/api/dependencies/check', liveBase), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        // A server with accounts configured needs a key for this route.
+        ...(process.env.CVEFEED_API_KEY ? { Authorization: `Bearer ${process.env.CVEFEED_API_KEY}` } : {}),
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(120_000),
     });
+    if (response.status === 401) {
+      throttled = true;
+      console.log('      (this server needs an API key; set CVEFEED_API_KEY to run the live sweep)');
+      throw new Error('rate limited');
+    }
     if (response.status === 429) {
       throttled = true;
       throw new Error('rate limited');

@@ -328,6 +328,6 @@ ${TOOLS.map(([name, text]) => `- \`${name}\` - ${text}`).join('\n')}
 
 - \`GET ${origin}/api/feed\` - the feed, with query, severity, source, stack, exploited, sort and paging
 - \`GET ${origin}/api/cve/:id\` - one record
-- \`POST ${origin}/api/dependencies/check\` - dependency sweep
+- \`POST ${origin}/api/dependencies/check\` - dependency sweep (needs an API key from ${origin}/mcp as a bearer token)
 `;
 }

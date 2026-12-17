@@ -158,7 +158,7 @@ let aliceKey;
   for (let i = 0; i < 3; i++) {
     await as('token-alice', '/account/api/keys', { method: 'POST', body: JSON.stringify({ label: `k${i}` }) });
   }
-  const res = await as('token-alice', '/account/api/keys', { method: 'POST', body: '{}' });
+  const res = await as('token-alice', '/account/api/keys', { method: 'POST', body: JSON.stringify({ label: 'one too many' }) });
   check('keys are capped per person', res.status === 409, `got ${res.status}`);
 }
 
