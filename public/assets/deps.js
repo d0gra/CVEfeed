@@ -334,7 +334,9 @@ if (form && input && results) {
         renderError(
           response.status === 429
             ? data.error || 'Too many checks. Try again shortly.'
-            : data.error || `The check failed (HTTP ${response.status}).`,
+            : response.status === 413
+              ? 'That lockfile is larger than one check accepts. Split it (one per workspace or service) and check each part.'
+              : data.error || `The check failed (HTTP ${response.status}).`,
         );
         return;
       }

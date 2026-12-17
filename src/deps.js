@@ -34,6 +34,8 @@ import { normalizeSeverity, severityRank } from './lib/severity.js';
 import { MATURITY, attachSignals } from './exploits.js';
 import { findRecordsByIds } from './store/cveStore.js';
 import { cached } from './lib/cache.js';
+import { TokenBucket } from './lib/ratelimit.js';
+import { cooldownRemaining, mayCall, record as recordCall } from './lib/breaker.js';
 import { compare as compareVersions, fixFor, planUpgrade } from './lib/versions.js';
 import {
   coordinateKey,
@@ -60,6 +62,25 @@ const EXTRACT_SHAPE = 2;
 
 /* ---------- upstream ---------- */
 
+/**
+ * The service's own budget at OSV.dev, across every caller of this process.
+ *
+ * The per-IP and per-account limits cap what one person can ask for; these
+ * cap what all of them together cost OSV. A batch query is one request however
+ * many packages it covers, so batches get a small bucket; advisory detail is a
+ * request per advisory, so it gets a larger one. Both are spent only on cache
+ * misses: a lockfile checked again within hours costs nothing upstream.
+ *
+ * When either runs dry the check still answers, and says exactly what it did
+ * not cover; it never waits on, or retries against, a budget it has spent.
+ */
+export const OSV_BREAKER = 'osv';
+const batchBucket = config.osvBatchBurst > 0 ? new TokenBucket(config.osvBatchBurst, config.osvBatchRefillPerSec) : null;
+const detailBucket = config.osvDetailBurst > 0 ? new TokenBucket(config.osvDetailBurst, config.osvDetailRefillPerSec) : null;
+
+/** A refusal from OSV (as opposed to a missing advisory): back off, do not repeat. */
+const isRefusal = (error) => error?.status === 429 || error?.status === 403;
+
 /** Resolve coordinates to OSV advisory ids, in batches. */
 async function queryBatch(coordinates) {
   const ids = new Array(coordinates.length).fill(null);
@@ -73,6 +94,11 @@ async function queryBatch(coordinates) {
       })),
     };
 
+    if (batchBucket && !batchBucket.tryTake()) {
+      const busy = new Error('cvefeed has used its share of OSV.dev queries for the moment; try again in a minute.');
+      busy.budget = true;
+      throw busy;
+    }
     const response = await fetchJson(OSV_BATCH, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -158,11 +184,20 @@ async function fetchVulnDetails(ids, { concurrency = 6 } = {}) {
   const out = new Map();
   const failed = [];
   const queue = [...ids];
+  // Set on the first refusal or when the budget runs out: the rest of the
+  // queue is left alone rather than spent against an upstream saying no.
+  let halted = null;
 
   const worker = async () => {
     for (;;) {
+      if (halted) return;
       const id = queue.shift();
       if (!id) return;
+      if (detailBucket && !detailBucket.tryTake()) {
+        halted = 'budget';
+        queue.unshift(id);
+        return;
+      }
       try {
         // Also memoised in-process for the life of a request burst, which
         // matters when several callers sweep overlapping lockfiles at once.
@@ -174,12 +209,16 @@ async function fetchVulnDetails(ids, { concurrency = 6 } = {}) {
         if (entry.value?.id) out.set(id, entry.value);
       } catch (error) {
         failed.push({ id, error: error.message });
+        if (isRefusal(error)) {
+          halted = 'refused';
+          recordCall(OSV_BREAKER, false);
+        }
       }
     }
   };
 
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
-  return { details: out, failed };
+  return { details: out, failed, skipped: queue.length, halted };
 }
 
 /* ---------- assembly ---------- */
@@ -346,9 +385,13 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
   let osvError;
   let queriedUpstream = 0;
 
-  if (pending.length) {
+  if (pending.length && !mayCall(OSV_BREAKER)) {
+    osvOk = false;
+    osvError = `OSV.dev refused recent requests, so cvefeed is leaving it alone for ${Math.max(1, Math.ceil(cooldownRemaining(OSV_BREAKER) / 60))} min.`;
+  } else if (pending.length) {
     try {
       const answers = await queryBatch(pending.map((i) => coordinates[i]));
+      recordCall(OSV_BREAKER, true);
       queriedUpstream = pending.length;
       const toStore = [];
       for (let p = 0; p < pending.length; p += 1) {
@@ -360,6 +403,8 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     } catch (error) {
       osvOk = false;
       osvError = error.message;
+      // Our own budget running out says nothing about OSV's health.
+      if (!error.budget) recordCall(OSV_BREAKER, false);
     }
   }
 
@@ -368,9 +413,11 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     return {
       // A 4xx is OSV refusing the query, not OSV being down; saying "could not
       // be reached" sent callers to retry something that would never work.
-      error: /\b4\d\d\b/.test(String(osvError))
-        ? `OSV.dev rejected the query, so nothing could be checked: ${osvError}`
-        : `OSV.dev could not be reached, so nothing could be checked: ${osvError}`,
+      error: /^(cvefeed|OSV\.dev refused)/.test(String(osvError))
+        ? `Nothing could be checked: ${osvError}`
+        : /\b4\d\d\b/.test(String(osvError))
+          ? `OSV.dev rejected the query, so nothing could be checked: ${osvError}`
+          : `OSV.dev could not be reached, so nothing could be checked: ${osvError}`,
       checked: 0,
       osv: { ok: false, error: osvError },
     };
@@ -383,6 +430,8 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
 
   let details = new Map();
   let detailFailures = [];
+  let detailsSkipped = 0;
+  let detailsHalted = null;
   if (capped.length) {
     let stored = null;
     try {
@@ -397,8 +446,12 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
 
     const missing = capped.filter((id) => !details.has(id));
     if (missing.length) {
-      const fetched = await fetchVulnDetails(missing);
+      const fetched = mayCall(OSV_BREAKER)
+        ? await fetchVulnDetails(missing)
+        : { details: new Map(), failed: [], skipped: missing.length, halted: 'refused' };
       detailFailures = fetched.failed;
+      detailsSkipped = fetched.skipped;
+      detailsHalted = fetched.halted;
       for (const [id, value] of fetched.details) details.set(id, value);
       putVulns([...fetched.details.values()]).catch(() => {});
     }
@@ -529,8 +582,16 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       ...(osvError ? { error: osvError } : {}),
       coordinatesFromCache: coordinates.length - queriedUpstream,
       coordinatesQueriedUpstream: queriedUpstream,
-      ...(allIds.length > capped.length
-        ? { advisoriesNotDetailed: allIds.length - capped.length, note: `Capped at ${config.depsMaxAdvisories} advisory lookups; split the manifest to cover the rest.` }
+      ...(allIds.length - capped.length + detailsSkipped > 0
+        ? {
+            advisoriesNotDetailed: allIds.length - capped.length + detailsSkipped,
+            note:
+              detailsHalted === 'budget'
+                ? 'cvefeed has used its share of OSV.dev lookups for the moment; check again in a few minutes for the rest.'
+                : detailsHalted === 'refused'
+                  ? 'OSV.dev is refusing lookups right now; check again later for the rest.'
+                  : `Capped at ${config.depsMaxAdvisories} advisory lookups; split the manifest to cover the rest.`,
+          }
         : {}),
       ...(detailFailures.length ? { advisoryLookupFailures: detailFailures.length } : {}),
     },

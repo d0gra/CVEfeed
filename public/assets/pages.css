@@ -1146,3 +1146,12 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
 .dep-project .in[aria-invalid="true"] { border-color: var(--crit); box-shadow: 0 0 0 3px var(--crit-bg); }
 .dep-project-hint { margin: 6px 0 0; font-size: 12px; color: var(--faint); line-height: 1.5; }
 .dep-project-hint.is-bad { color: var(--crit-text); }
+
+/* A result that did not cover the whole lockfile: unmissable, never a footnote. */
+.dep-incomplete { border: 1px solid rgba(255, 179, 107, .45); background: var(--high-bg, rgba(255, 154, 61, .08)); border-radius: 8px; padding: 12px 14px; margin: 0 0 18px; }
+.dep-incomplete strong { display: block; font-size: 13.5px; color: var(--high-text, var(--high)); margin-bottom: 4px; }
+.dep-incomplete p { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--text-2, var(--ink)); }
+
+/* Projects: the row's own delete. */
+.pp-table .c-act { width: 1%; white-space: nowrap; }
+.pp-table .c-act .btn2.is-armed { border-color: var(--crit); color: var(--crit-text); }

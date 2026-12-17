@@ -121,13 +121,13 @@ function projectsView() {
         <div class="seg" id="pp-status" role="group" aria-label="Status"><button type="button" data-status="all">All</button><button type="button" data-status="exposed">Exposed</button><button type="button" data-status="clean">Clean</button><button type="button" data-status="stale">Not scanned in 14 days</button></div>
         <input class="in ws-search" id="pp-q" type="search" placeholder="Find a project" autocomplete="off" aria-label="Find a project">
       </div>
-      <p class="sec-sub ws-note">A project is one lockfile path. Counts are open findings from its scans; a run that could not reach the advisory source changes nothing.</p>
+      <p class="sec-sub ws-note">A project is the name a check is saved under: the one you give on the dependency check, or the lockfile path from the CLI. Counts are open findings from its scans; a run that could not reach the advisory source changes nothing.</p>
       <div class="tablewrap scroll">
         <table class="t ws-table pp-table">
           <thead><tr>
             <th>Project</th><th>Status</th>
             <th class="r sevh" title="Critical">Crit</th><th class="r sevh" title="High">High</th><th class="r sevh c-ml" title="Medium">Med</th><th class="r sevh c-ml" title="Low">Low</th>
-            <th class="r c-x">Exploitable</th><th class="r c-age">Oldest open</th><th class="c-trend">Trend</th><th>Last scan</th><th class="r c-count">Scans</th>
+            <th class="r c-x">Exploitable</th><th class="r c-age">Oldest open</th><th class="c-trend">Trend</th><th>Last scan</th><th class="r c-count">Scans</th><th class="r c-act"><span class="sr-only">Actions</span></th>
           </tr></thead>
           <tbody id="pp-rows"></tbody>
         </table>

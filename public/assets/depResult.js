@@ -168,12 +168,32 @@ export function renderResult(container, data, { summary = true } = {}) {
     );
     container.append(note);
     if (data.manifest.note) container.append(el('p', 'dep-approx', data.manifest.note));
-    if (data.manifest.notChecked) {
-      container.append(el('p', 'dep-approx', `${data.manifest.notChecked} packages past the cap were not checked.`));
-    }
   }
 
   if (summary) container.append(summaryBar(data));
+
+  // Part of the lockfile, or part of the advisories, went unchecked. Say so
+  // plainly and up top: a short result here is an incomplete one, not a
+  // cleaner one.
+  const skipped = data.manifest?.notChecked ?? 0;
+  const undetailed = data.osv?.advisoriesNotDetailed ?? 0;
+  if (skipped || undetailed) {
+    const box = el('div', 'dep-incomplete');
+    box.setAttribute('role', 'note');
+    box.append(el('strong', null, 'Incomplete result'));
+    if (skipped) {
+      const found = data.manifest.packagesFound ?? skipped + (data.checked ?? 0);
+      box.append(el('p', null,
+        `This lockfile lists ${found} packages; one check covers at most ${data.manifest.truncatedAt ?? found - skipped}, so the last ${skipped} were not checked at all and may hold vulnerabilities. Split the lockfile (for example one per workspace or service) and check each part.`));
+    }
+    if (undetailed) {
+      box.append(el('p', null,
+        `${undetailed} ${undetailed === 1 ? 'advisory was' : 'advisories were'} matched but not looked up in detail, so ${undetailed === 1 ? 'its' : 'their'} severity, exploit evidence and fixed version are missing below. ${
+          /share|refusing/.test(data.osv.note ?? '') ? data.osv.note : 'Check a smaller lockfile for the full picture.'
+        }`));
+    }
+    container.append(box);
+  }
 
   // A failed upstream must never look like a clean bill of health.
   if (data.osv && data.osv.ok === false) {

@@ -86,18 +86,31 @@ export const config = {
   // budget even when every lookup spends one request against it. 0 disables.
   lookupBurst: clamp(int(process.env.LOOKUP_BURST, 15), 0, 10_000),
   lookupRefillPerSec: Number.parseFloat(process.env.LOOKUP_REFILL_PER_SEC || '0.2') || 0.2,
-  // Dependency sweeps. One batched OSV query covers up to a thousand
-  // coordinates, so the cap here is about the advisory detail fan-out that
-  // follows it rather than about the batch itself.
-  depsMaxPackages: clamp(int(process.env.DEPS_MAX_PACKAGES, 600), 1, 2000),
-  depsMaxAdvisories: clamp(int(process.env.DEPS_MAX_ADVISORIES, 250), 1, 2000),
+  // Dependency sweeps. One batched OSV query covers a thousand coordinates
+  // and the sweep pages through them, so packages are cheap: the cost is the
+  // advisory detail fan-out, which has its own cap. A real app's lockfile
+  // runs to several hundred packages; at 600 a typical one lost a quarter of
+  // its packages unchecked, which is a wrong answer, not a slow one.
+  depsMaxPackages: clamp(int(process.env.DEPS_MAX_PACKAGES, 2000), 1, 5000),
+  depsMaxAdvisories: clamp(int(process.env.DEPS_MAX_ADVISORIES, 500), 1, 2000),
+  // What the whole service may ask of OSV.dev, whoever is asking. OSV
+  // publishes no hard quota but asks clients to batch and be reasonable;
+  // these keep a busy hour (or one abusive caller) from turning into a flood.
+  // Batches: a burst of 20, then one every 10s (360 an hour). Advisory detail:
+  // a burst of 1,500, then 4 a second (~14,000 an hour). Only cache misses
+  // spend either. 0 disables a bucket.
+  osvBatchBurst: clamp(int(process.env.OSV_BATCH_BURST, 20), 0, 10_000),
+  osvBatchRefillPerSec: Number.parseFloat(process.env.OSV_BATCH_REFILL_PER_SEC || '0.1') || 0.1,
+  osvDetailBurst: clamp(int(process.env.OSV_DETAIL_BURST, 1500), 0, 100_000),
+  osvDetailRefillPerSec: Number.parseFloat(process.env.OSV_DETAIL_REFILL_PER_SEC || '4') || 4,
   // Sweeps per IP per hour. The expensive request on the service, so it gets
   // its own budget rather than sharing the general API allowance - but loose
   // enough that a CI job checking its lockfile on every commit fits inside it.
   depsRateMax: clamp(int(process.env.DEPS_RATE_MAX, 60), 0, 10_000),
   // Largest manifest accepted. A package-lock.json for a real project runs to
-  // hundreds of kilobytes, well past the 64kb cap on everything else.
-  depsMaxManifestBytes: clamp(int(process.env.DEPS_MAX_MANIFEST_KB, 1024), 16, 8192) * 1024,
+  // hundreds of kilobytes, and one at the package cap runs past a megabyte -
+  // well past the 64kb cap on everything else.
+  depsMaxManifestBytes: clamp(int(process.env.DEPS_MAX_MANIFEST_KB, 4096), 16, 8192) * 1024,
   // Whether POST /api/dependencies/check needs an API key or a signed-in
   // session. Only takes effect where Supabase is configured - a self-hosted
   // copy with no accounts has nothing to check a key against and stays open.

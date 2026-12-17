@@ -1078,6 +1078,38 @@ async function overview() {
       .sort((a, b) => projectRisk(b) - projectRisk(a) || Date.parse(b.latest.created_at) - Date.parse(a.latest.created_at));
   }
 
+  /**
+   * Forget a project: every scan saved under its name, in batches the API
+   * takes (100 at a time). Stops at the first refusal and says how far it got,
+   * so a half-deleted project is never reported as gone.
+   */
+  async function deleteProject(p) {
+    const ids = p.runs.map((s) => s.id);
+    const gone = new Set();
+    let failed = null;
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      const r = await api('/scans/delete', { method: 'POST', body: JSON.stringify({ ids: batch }) });
+      if (r.status === 401) return showGate('Your session has ended. Sign in again to pick up where you left off.');
+      if (!r.ok) {
+        failed = r.payload.error || 'The project could not be deleted.';
+        break;
+      }
+      for (const id of batch) gone.add(id);
+    }
+    if (gone.size) {
+      scans = scans.filter((s) => !gone.has(s.id));
+      for (const id of gone) selected.delete(id);
+    }
+    if (failed) {
+      notice(gone.size ? `${failed} ${plural(gone.size, 'scan')} of ${p.name} were deleted before that.` : failed, 'error');
+    } else {
+      if (state.project === p.name) state.project = '';
+      notice(`Deleted ${p.name} and its ${plural(gone.size, 'scan')}.`);
+    }
+    if (gone.size && reindex()) render();
+  }
+
   function renderProjects() {
     for (const b of $('pp-status').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.status === state.pstatus));
     if ($('pp-q').value !== state.pq) $('pp-q').value = state.pq;
@@ -1115,6 +1147,17 @@ async function overview() {
         runs.addEventListener('click', () => go('scans', { project: p.name, page: 1 }));
         count.append(runs);
 
+        const actions = el('td', 'r c-act');
+        const remove = el('button', 'btn2 sm', 'Delete');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `Delete the project ${p.name} and its ${plural(p.runs.length, 'scan')}`);
+        twoPress(remove, {
+          confirmText: `Delete ${plural(p.runs.length, 'scan')}?`,
+          resetText: 'Delete',
+          action: () => deleteProject(p),
+        });
+        actions.append(remove);
+
         tr.append(
           name,
           status,
@@ -1127,6 +1170,7 @@ async function overview() {
           trend,
           last,
           count,
+          actions,
         );
         clickableRow(tr, `/scans/${p.latest.id}`);
         return tr;
