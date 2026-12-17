@@ -85,8 +85,13 @@ for (const [kind, path] of Object.entries(HUB_PATHS)) {
   router.get(`/${path}`, async (req, res, next) => {
     try {
       const names = await hubNames();
-      if (!names) return html(res, notFoundPage({ id: path, origin: originFor(req), canonical: '', assetVersion }), 404);
       const origin = originFor(req);
+      // No record store (a self-hosted copy without a database): the
+      // directory cannot be built, but the page the nav links to still says
+      // so in its own words, not as a missing CVE.
+      if (!names) {
+        return html(res, hubIndexPage({ kind, names: [], unavailable: true, origin, canonical: `${origin}/${path}`, assetVersion }), 503);
+      }
       html(res, hubIndexPage({ kind, names: names[`${kind}s`] ?? [], origin, canonical: `${origin}/${path}`, assetVersion }));
     } catch (error) {
       next(error);

@@ -289,7 +289,7 @@ export function hubMissingPage({ kind, name, matches = [], total = 0, origin, ca
 }
 
 /** The directory: every hub of one kind, so they are reachable without a sitemap. */
-export function hubIndexPage({ kind, names, origin, canonical, assetVersion }) {
+export function hubIndexPage({ kind, names, origin, canonical, assetVersion, unavailable = false }) {
   const spec = KINDS[kind];
   const max = Math.max(1, ...names.map((n) => n.count));
 
@@ -328,7 +328,9 @@ export function hubIndexPage({ kind, names, origin, canonical, assetVersion }) {
           <div class="empty-box" data-list-empty hidden style="margin-top:12px"><strong>No ${escapeHtml(spec.plural)} match</strong><p>Try fewer letters, or search everything with ⌘K.</p></div>
           <div class="pager"><span data-list-count></span><button type="button" class="btn2 sm" data-list-more hidden>Show more</button></div>
           ${LIST_SCRIPT}`
-        : `<div class="empty-box"><strong>No ${escapeHtml(spec.plural)} yet</strong><p>The directory fills in as records are stored.</p></div>`
+        : unavailable
+          ? `<div class="empty-box"><strong>The directory is not available on this server</strong><p>It is built from the record store, which this server is running without. <button type="button" class="filter-more" data-palette-open>Search with ⌘K</button> or browse the <a href="/feed">feed</a>.</p></div>`
+          : `<div class="empty-box"><strong>No ${escapeHtml(spec.plural)} yet</strong><p>The directory fills in as records are stored.</p></div>`
     }
   </section>`;
 

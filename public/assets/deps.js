@@ -99,48 +99,65 @@ if (form && input && results) {
     });
   }
 
+  /** Results arrive below the form; bring them into view if they are not. */
+  function reveal() {
+    const top = results.getBoundingClientRect().top;
+    if (top > window.innerHeight - 120 || top < 0) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   const render = (data) => renderResult(results, data);
-  const renderError = (message) => drawError(results, message);
+
+  /** The server's format error names an API field; on the page, say what to do. */
+  function friendly(message) {
+    if (/^Could not tell which manifest format/.test(message)) {
+      return 'That does not look like a manifest or lockfile we can read. Paste the whole file — package-lock.json, yarn.lock, requirements.txt, poetry.lock, go.mod, Cargo.lock, Gemfile.lock or composer.lock.';
+    }
+    return message;
+  }
+  const renderError = (message) => {
+    drawError(results, friendly(message));
+    reveal();
+  };
 
   /* ---------- the account ---------- */
 
   // Checks need an account where the server says so. session.js is a classic
   // script loaded ahead of this module, so it is already there when gated.
+  // Which account line and button label show is decided before the first
+  // paint by data-auth on <html>; nothing here swaps text on arrival.
   const gated = form.dataset.gated === '1';
   const session = window.CvefeedSession ?? null;
   const token = () => (gated && session ? session.getToken() : null);
-  const account = document.getElementById('dep-account');
   const PENDING = 'cvefeed.deps.pending';
-  const IDLE_LABEL = () => (gated && !token() ? 'Sign in and check' : 'Check dependencies');
+  const busyText = submit.querySelector('.dep-go-busy-text');
+
+  /** The button says what is happening, with a spinner, and cannot be pressed twice. */
+  function setBusy(text) {
+    submit.disabled = Boolean(text);
+    submit.classList.toggle('is-working', Boolean(text));
+    submit.setAttribute('aria-busy', text ? 'true' : 'false');
+    const busy = submit.querySelector('.dep-go-busy');
+    if (busy) busy.hidden = !text;
+    if (text && busyText) busyText.textContent = text;
+  }
+
+  function goSignIn(trigger) {
+    if (!session) {
+      renderError('Sign-in is not available on this page right now. Reload and try again.');
+      return;
+    }
+    stash();
+    if (trigger === submit) setBusy('Redirecting to GitHub…');
+    session.signIn('/dependencies', trigger);
+  }
 
   function signInButton(text) {
     const button = el('button', 'quiet dep-signin', text);
     button.type = 'button';
-    button.addEventListener('click', () => {
-      stash();
-      session?.signIn('/dependencies');
-    });
+    button.addEventListener('click', () => goSignIn(button));
     return button;
   }
-
-  function showAccount() {
-    if (!account) return;
-    account.replaceChildren();
-    if (token()) {
-      account.append(
-        el('span', 'dep-account-dot'),
-        document.createTextNode('Signed in. Each check is saved to '),
-        Object.assign(el('a', null, 'Scans'), { href: '/scans' }),
-        document.createTextNode(', where you can compare it with the last run.'),
-      );
-    } else {
-      account.append(
-        document.createTextNode('Free with a GitHub account, and every check is saved to your scans. '),
-        signInButton('Sign in with GitHub'),
-      );
-    }
-    submit.textContent = IDLE_LABEL();
-  }
+  document.getElementById('dep-account-signin')?.addEventListener('click', (event) => goSignIn(event.currentTarget));
 
   /** Keep what was pasted across the GitHub round trip, in this tab only. */
   function stash() {
@@ -167,6 +184,7 @@ if (form && input && results) {
     box.append(document.createTextNode(`${message} `), signInButton('Sign in again'));
     results.replaceChildren(box);
     results.hidden = false;
+    reveal();
   }
 
   /** Where a finished check was saved, and the way to it. */
@@ -179,18 +197,76 @@ if (form && input && results) {
     return bar;
   }
 
+  /* ---------- progress ---------- */
+
+  /**
+   * What the page shows while a check runs: a live spinner, the stages of
+   * the work and the time so far, above a skeleton of the result in its
+   * final shape, so nothing jumps when the answer lands. The stages advance
+   * on a clock, not on the server's word; they describe the work, and the
+   * elapsed time is the honest part.
+   */
+  const STAGES = ['Reading your lockfile', 'Matching every package at its exact version', 'Ranking findings by exploit evidence'];
+  function progress() {
+    const guess = guessFormat(input.value);
+    const box = el('div', 'dep-progress');
+    box.setAttribute('role', 'status');
+    const head = el('div', 'dep-progress-head');
+    const title = el('strong', null, guess ? `Checking your ${guess}` : 'Checking your dependencies');
+    const clock = el('span', 'dep-progress-time', '0s');
+    head.append(el('span', 'spinner lg'), title, clock);
+    const steps = el('ol', 'dep-steps');
+    const items = STAGES.map((text) => steps.appendChild(el('li', null, text)));
+    const hint = el('p', 'dep-progress-hint');
+    box.append(head, steps, hint);
+
+    const skeleton = el('div', 'dep-skeleton');
+    skeleton.setAttribute('aria-hidden', 'true');
+    const stats = el('div', 'dep-summary');
+    for (let i = 0; i < 4; i++) {
+      const stat = el('div', 'dep-stat');
+      stat.append(el('div', 'skel', ''), el('div', 'skel w60', ''));
+      stats.append(stat);
+    }
+    skeleton.append(stats);
+    for (let i = 0; i < 3; i++) {
+      const row = el('div', 'dep-skel-row');
+      row.append(el('div', 'skel', ''), el('div', 'skel w60', ''));
+      skeleton.append(row);
+    }
+
+    const started = Date.now();
+    const tick = () => {
+      const secs = Math.floor((Date.now() - started) / 1000);
+      clock.textContent = `${secs}s`;
+      const at = secs < 1 ? 0 : secs < 3 ? 1 : 2;
+      items.forEach((li, i) => {
+        li.className = i < at ? 'is-done' : i === at ? 'is-now' : '';
+      });
+      if (secs >= 12) hint.textContent = 'Large lockfiles take longer: every package is looked up on its own. Keep this tab open.';
+    };
+    tick();
+    const timer = setInterval(tick, 500);
+    return { nodes: [box, skeleton], stop: () => clearInterval(timer) };
+  }
+
   /* ---------- submitting ---------- */
 
+  const TIMEOUT_MS = 120_000;
   let inFlight = false;
 
   async function runCheck({ manifest, onlyExploitable: exploitableOnly }) {
     if (inFlight) return;
     inFlight = true;
-    submit.disabled = true;
-    submit.textContent = 'Checking…';
+    setBusy('Checking…');
+    const shown = progress();
     results.hidden = false;
-    results.replaceChildren(el('p', 'dep-working', 'Checking every package at its exact version…'));
+    results.setAttribute('aria-busy', 'true');
+    results.replaceChildren(...shown.nodes);
+    reveal();
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (token()) headers.Authorization = `Bearer ${token()}`;
@@ -198,13 +274,14 @@ if (form && input && results) {
         method: 'POST',
         headers,
         body: JSON.stringify({ manifest, onlyExploitable: exploitableOnly }),
+        signal: controller.signal,
       });
       const data = await response.json().catch(() => ({}));
 
       if (response.status === 401 && gated) {
+        const hadSession = Boolean(token());
         session?.signOut();
-        showAccount();
-        signedOutError(token() ? 'Your session has ended.' : 'Sign in with GitHub to run the check.');
+        signedOutError(hadSession ? 'Your session has ended.' : 'Sign in with GitHub to run the check.');
         return;
       }
       if (!response.ok) {
@@ -218,11 +295,17 @@ if (form && input && results) {
       render(data);
       if (data.scanId) results.prepend(savedBanner(data.scanId));
     } catch (error) {
-      renderError(`The check could not be run: ${error.message}`);
+      renderError(
+        error.name === 'AbortError'
+          ? 'The check took too long to answer. Try again, or check a smaller lockfile.'
+          : `The check could not be run: ${error.message}`,
+      );
     } finally {
+      clearTimeout(timeout);
+      shown.stop();
+      results.removeAttribute('aria-busy');
       inFlight = false;
-      submit.disabled = false;
-      submit.textContent = IDLE_LABEL();
+      setBusy(null);
     }
   }
 
@@ -233,16 +316,12 @@ if (form && input && results) {
     const manifest = input.value.trim();
     if (!manifest) {
       renderError('Paste a manifest or lockfile first.');
+      input.focus({ preventScroll: true });
       return;
     }
     // Signed out: keep the paste, sign in, and run it on the way back.
     if (gated && !token()) {
-      if (!session) {
-        renderError('Sign-in is not available on this page right now. Reload and try again.');
-        return;
-      }
-      stash();
-      session.signIn('/dependencies');
+      goSignIn(submit);
       return;
     }
     runCheck({ manifest, onlyExploitable: Boolean(onlyExploitable?.checked) });
@@ -250,7 +329,6 @@ if (form && input && results) {
 
   /* ---------- arriving ---------- */
 
-  showAccount();
   if (token()) {
     const pending = takeStash();
     if (pending?.manifest) {

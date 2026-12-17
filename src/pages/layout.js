@@ -70,6 +70,33 @@ export const ICON_OUT = `<svg width="11" height="11" viewBox="0 0 12 12" aria-hi
 export const ICON_CHECK = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`;
 
 /**
+ * Whether this browser holds a live session, decided before the first paint.
+ *
+ * The session lives in localStorage, which the server cannot see, so every
+ * page used to arrive signed out and switch once a script ran: a "Sign in"
+ * button that turned into the account, a sign-in prompt that turned into
+ * keys. This runs in <head>, ahead of any markup, and marks <html> with
+ * data-auth="in" or "out"; the stylesheet shows [data-when="in"] or
+ * [data-when="out"] to match. session.js keeps the mark current when a
+ * session is claimed, ends or is refused by the server.
+ *
+ * It mirrors CvefeedSession.getToken(): the same key, the same minute of
+ * grace before expiry, and a token arriving in the URL fragment from GitHub
+ * counts as signed in. public/index.html carries a copy; keep them in step.
+ */
+export const AUTH_HINT = `<script>(function(){var d=document.documentElement,a='out';try{if(/[#&]access_token=/.test(location.hash))a='in';else{var s=JSON.parse(localStorage.getItem('cvefeed.sb.token')||sessionStorage.getItem('cvefeed.sb.token')||'null');if(s&&s.token&&(!s.expiresAt||Date.now()<s.expiresAt-60000))a='in';}}catch(e){}d.setAttribute('data-auth',a);})();</script>`;
+
+/**
+ * Both states of the header's account corner, server-rendered; the auth hint
+ * picks one before paint, so neither appears and then swaps for the other.
+ */
+export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
+      <a class="btn" style="height:34px" href="/signin" data-when="out" data-signin>Sign in</a>
+      <a class="shell-link account-scans" href="/scans" data-when="in">Scans</a>
+      <a class="account-chip" href="/mcp" title="Your account, API keys and allowance" data-when="in"><span class="avatar">You</span><span>Account</span></a>
+    </div>`;
+
+/**
  * The header every page shares: brand, sections, the ⌘K search and the
  * account. public/index.html carries a copy of this markup, because the
  * dashboard is a static file; keep the two in step.
@@ -91,7 +118,7 @@ export function shellHeader(current = '') {
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
     <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
-    <div class="account-slot" data-account><a class="btn" style="height:34px" href="/signin">Sign in</a></div>
+    ${ACCOUNT_SLOT}
   </div>
 </header>`;
 }
@@ -155,6 +182,7 @@ ${shellFooter()}`;
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${AUTH_HINT}
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <link rel="canonical" href="${escapeHtml(canonical)}">

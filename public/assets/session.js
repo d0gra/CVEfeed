@@ -32,8 +32,17 @@
       return stored ? JSON.parse(stored) : memory;
     } catch (e) { return memory; }
   }
+  /* The auth hint in <head> drew the page for one state; keep <html> on the
+     state that is true now, so [data-when] markup follows without a reload. */
+  function mark(signedIn) {
+    var root = document.documentElement;
+    if (root) root.setAttribute('data-auth', signedIn ? 'in' : 'out');
+  }
+  var on = function (type, handler) { if (window.addEventListener) window.addEventListener(type, handler); };
+
   function write(value) {
     memory = value || null;
+    mark(Boolean(value));
     try {
       if (value) localStorage.setItem(KEY, JSON.stringify(value));
       else { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); }
@@ -56,6 +65,31 @@
     return typeof next === 'string' && next.charAt(0) === '/' && next.charAt(1) !== '/' ? next : '/mcp';
   }
 
+  /* Another tab signed in or out: follow it. */
+  on('storage', function (event) {
+    if (event.key === KEY || event.key === null) mark(Boolean(window.CvefeedSession.getToken()));
+  });
+
+  /* Leaving for GitHub takes a moment; the control that started it says so,
+     and cannot be pressed twice. Coming Back restores the page from cache,
+     so the busy state is undone there. */
+  var busy = [];
+  function markBusy(trigger) {
+    if (!trigger || !trigger.classList || trigger === document.body) return;
+    trigger.classList.add('is-busy');
+    trigger.setAttribute('aria-busy', 'true');
+    if (trigger.tagName === 'BUTTON') trigger.disabled = true;
+    busy.push(trigger);
+  }
+  on('pageshow', function (event) {
+    if (!event.persisted) return;
+    busy.splice(0).forEach(function (t) {
+      t.classList.remove('is-busy');
+      t.removeAttribute('aria-busy');
+      if (t.tagName === 'BUTTON') t.disabled = false;
+    });
+  });
+
   window.CvefeedSession = {
     getToken: function () {
       var s = read();
@@ -65,8 +99,15 @@
       if (s.expiresAt && Date.now() > s.expiresAt - 60000) { write(null); return null; }
       return s.token;
     },
-    signIn: function (next) {
+    /** When the session runs out, so a page can say so before a request fails. */
+    expiresAt: function () {
+      var s = read();
+      return s && s.token ? s.expiresAt || null : null;
+    },
+    signIn: function (next, trigger) {
       if (!AUTH) return;
+      var active = document.activeElement || null;
+      markBusy(trigger || (active && /^(BUTTON|A)$/.test(active.tagName) ? active : null));
       var back = window.location.origin + safeNext(next || window.location.pathname + window.location.search);
       window.location.assign(AUTH + '/authorize?provider=github&redirect_to=' + encodeURIComponent(back));
     },

@@ -25,12 +25,15 @@ export function signinPage({ canonical, assetVersion, supabaseUrl }) {
       <h1>Sign in to cvefeed</h1>
       ${
         configured
-          ? `<p class="muted">One click with GitHub. You can see exactly what you have used once you are in.</p>
+          ? `<p class="muted signin-onward" data-when="in" role="status"><span class="spinner"></span> You are signed in. Taking you back…</p>
+          <div data-when="out">
+          <p class="muted">One click with GitHub. You can see exactly what you have used once you are in.</p>
           <button type="button" id="signin-github" class="install-btn signin-btn">
             ${brandIcon('github')}<span>Continue with GitHub</span>
           </button>
           <p class="small faint">We read your GitHub profile and email to identify your account, and
              nothing else. No password is stored here.</p>
+          </div>
           ${sessionHead(supabaseUrl, assetVersion)}
           <script>
           (function () {
@@ -38,8 +41,8 @@ export function signinPage({ canonical, assetVersion, supabaseUrl }) {
             var target = window.CvefeedSession.safeNext(next);
             /* Already signed in, or just arrived back from GitHub: go on. */
             if (window.CvefeedSession.getToken()) { window.location.replace(target); return; }
-            document.getElementById('signin-github').addEventListener('click', function () {
-              window.CvefeedSession.signIn(target);
+            document.getElementById('signin-github').addEventListener('click', function (event) {
+              window.CvefeedSession.signIn(target, event.currentTarget);
             });
           })();
           </script>`

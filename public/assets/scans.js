@@ -176,7 +176,7 @@ function exportScans(scans, format) {
 }
 
 /** A button that asks once more before it acts. */
-function twoPress(button, { confirmText, action, resetText = button.textContent }) {
+function twoPress(button, { confirmText, action, resetText = button.textContent, busyText = 'Deleting…' }) {
   let timer = null;
   button.addEventListener('click', async () => {
     if (!button.classList.contains('is-armed')) {
@@ -191,10 +191,15 @@ function twoPress(button, { confirmText, action, resetText = button.textContent 
     clearTimeout(timer);
     button.classList.remove('is-armed');
     button.disabled = true;
+    button.classList.add('is-busy');
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = typeof busyText === 'function' ? busyText() : busyText;
     try {
       await action();
     } finally {
       button.disabled = false;
+      button.classList.remove('is-busy');
+      button.removeAttribute('aria-busy');
       button.textContent = resetText;
     }
   });
@@ -232,8 +237,7 @@ function indexProjects(scans) {
 function failed(r) {
   $('scans-loading').hidden = true;
   if (r.status === 401) {
-    session?.signOut();
-    showGate();
+    showGate('Your session has ended. Sign in again to pick up where you left off.');
     return;
   }
   notice(
@@ -244,11 +248,18 @@ function failed(r) {
   );
 }
 
-function showGate() {
+/** Signed out, or the server refused the session: the gate shows by data-auth. */
+function showGate(message) {
+  const note = $('scans-gate-note');
+  if (note && message) {
+    note.textContent = message;
+    note.hidden = false;
+  }
+  if (session) session.signOut();
+  else document.documentElement.setAttribute('data-auth', 'out');
   $('scans-loading').hidden = true;
-  $('scans-gate').hidden = false;
-  $('scans-signin')?.addEventListener('click', () => session?.signIn(location.pathname + location.search));
 }
+$('scans-signin')?.addEventListener('click', (event) => session?.signIn(location.pathname + location.search, event.currentTarget));
 
 /* =====================================================================
  * The workspace: /scans
@@ -668,10 +679,12 @@ async function overview() {
 
   /* ---------- state, kept in the URL ---------- */
 
-  const params = new URLSearchParams(location.search);
+  /** The whole view state from a query string: on arrival, and on Back. */
+  const stateFrom = (search) => {
+  const params = new URLSearchParams(search);
   const set = (name) => new Set((params.get(name) ?? '').split(',').filter(Boolean));
   const requested = params.get('view');
-  const state = {
+  return {
     view: VIEWS.includes(requested) ? requested : params.get('project') ? 'scans' : 'overview',
     period: ['7', '90'].includes(params.get('period')) ? Number(params.get('period')) : 30,
     // findings
@@ -697,6 +710,8 @@ async function overview() {
     dir: params.get('dir') === 'asc' ? 'asc' : 'desc',
     page: Math.max(Number.parseInt(params.get('page'), 10) || 1, 1),
   };
+  };
+  const state = stateFrom(location.search);
   const selected = new Set();
   const expanded = new Set();
 
@@ -1306,7 +1321,13 @@ async function overview() {
       go(a.dataset.view ?? a.dataset.go);
     });
   }
-  window.addEventListener('popstate', () => location.reload());
+  // Back and Forward between views redraw from the URL, with no reload and
+  // no skeleton: the history is already in the page.
+  window.addEventListener('popstate', () => {
+    Object.assign(state, stateFrom(location.search));
+    selected.clear();
+    render();
+  });
 
   for (const b of $('ws-period').querySelectorAll('button')) {
     b.addEventListener('click', () => {
@@ -1645,7 +1666,8 @@ async function detail() {
 /* ---------- start ---------- */
 
 if (root) {
-  if (!session || !token()) showGate();
+  const hinted = document.documentElement.getAttribute('data-auth') === 'in';
+  if (!session || !token()) showGate(hinted ? 'Your session has ended. Sign in again to pick up where you left off.' : '');
   else if (root.dataset.view === 'detail') detail();
   else overview();
 }

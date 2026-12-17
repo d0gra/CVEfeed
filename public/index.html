@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Auth hint: a copy of AUTH_HINT in src/pages/layout.js; keep them in step. -->
+<script>(function(){var d=document.documentElement,a='out';try{if(/[#&]access_token=/.test(location.hash))a='in';else{var s=JSON.parse(localStorage.getItem('cvefeed.sb.token')||sessionStorage.getItem('cvefeed.sb.token')||'null');if(s&&s.token&&(!s.expiresAt||Date.now()<s.expiresAt-60000))a='in';}}catch(e){}d.setAttribute('data-auth',a);})();</script>
 <title>Live CVE feed ranked by exploitation | cvefeed</title>
 <meta name="description" content="Every new CVE, ranked by evidence that someone can exploit it: attacks in the wild, Metasploit modules, public PoC code and federal deadlines.">
 <link rel="canonical" href="__SITE_URL__/feed">
@@ -41,7 +43,11 @@
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.5"/></svg><span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
     <a class="shell-link" href="/mcp">API &amp; MCP</a>
-    <div class="account-slot" data-account><a class="btn" style="height:34px" href="/signin">Sign in</a></div>
+    <div class="account-slot" data-account>
+      <a class="btn" style="height:34px" href="/signin" data-when="out" data-signin>Sign in</a>
+      <a class="shell-link account-scans" href="/scans" data-when="in">Scans</a>
+      <a class="account-chip" href="/mcp" title="Your account, API keys and allowance" data-when="in"><span class="avatar">You</span><span>Account</span></a>
+    </div>
   </div>
 </header>
 

@@ -164,7 +164,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
 
   const connect = gated
     ? `<section class="install">
-      <div id="signed-out">
+      <div id="signed-out" data-when="out">
         <a class="install-btn signin-btn" id="signin-link" href="/signin?next=%2Fmcp">
           ${brandIcon('github')}<span>Sign in with GitHub to connect</span>
         </a>
@@ -173,7 +173,16 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         <p class="install-status" id="signin-status" role="status"></p>
       </div>
 
-      <div id="signed-in" hidden>
+      <div class="account-panel acct-loading" id="acct-loading" data-when="in" role="status" aria-label="Loading your account">
+        <div class="account-head"><span class="skel" style="width:240px"></span></div>
+        <div class="budgets">${'<div class="budget"><div class="skel w60"></div><div class="skel" style="margin-top:10px;height:6px"></div></div>'.repeat(3)}</div>
+      </div>
+      <div class="account-panel acct-error" id="acct-error" data-when="in" role="alert" hidden>
+        <span id="acct-error-text">Your account could not be loaded.</span>
+        <button type="button" class="copy-btn" id="acct-retry">Try again</button>
+      </div>
+
+      <div id="signed-in" data-when="in" hidden>
         <div class="account-panel">
           <div class="account-head">
             <span>Signed in as <strong id="acct-email"></strong> &middot; <span id="acct-tier"></span> tier</span>
@@ -415,7 +424,8 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         if (!revoke.classList.contains('is-armed')) {
           revoke.classList.add('is-armed');
           revoke.textContent = 'Confirm revoke';
-          timer = setTimeout(function () { revoke.classList.remove('is-armed'); revoke.textContent = 'Revoke'; }, 4000);
+          revoke.setAttribute('aria-label', 'Confirm revoking ' + k.label);
+          timer = setTimeout(function () { revoke.classList.remove('is-armed'); revoke.textContent = 'Revoke'; revoke.setAttribute('aria-label', 'Revoke ' + k.label); }, 5000);
           return;
         }
         clearTimeout(timer);
@@ -423,9 +433,13 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         revoke.textContent = 'Revoking...';
         api('/keys/' + encodeURIComponent(k.id), { method: 'PATCH', body: JSON.stringify({ disabled: true }) })
           .then(function (r) {
+            if (r.status === 401) { showSignedOut('Your session has ended. Sign in again.'); return; }
             if (!r.ok) { revoke.disabled = false; revoke.textContent = 'Revoke'; revoke.classList.remove('is-armed'); keyMessage(r.payload.error || 'The key could not be revoked.', true); return; }
             keyMessage('Revoked ' + k.label + '. Anything using it stops working within a minute.');
             load();
+          }, function () {
+            revoke.disabled = false; revoke.textContent = 'Revoke'; revoke.classList.remove('is-armed');
+            keyMessage('Could not reach your account. Check your connection and try again.', true);
           });
       });
       wrap.appendChild(revoke);
@@ -523,27 +537,56 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
       });
     });
 
+    /* Which block shows is mostly the stylesheet's call: data-auth on <html>
+       hides the signed-in blocks when signed out and the reverse, from the
+       first paint. Here: signing out (which flips data-auth), the loading
+       skeleton, and a failure that is not the session's fault. */
     function showSignedOut(message) {
+      session.signOut();
       el('signed-in').hidden = true;
-      el('signed-out').hidden = false;
+      el('acct-loading').hidden = true;
+      el('acct-error').hidden = true;
       el('signin-status').textContent = message || '';
     }
 
+    function showError(message) {
+      el('acct-loading').hidden = true;
+      el('acct-error-text').textContent = message;
+      el('acct-error').hidden = false;
+    }
+
+    var loaded = false;
     function load() {
       return api('/me').then(function (r) {
-        if (r.status === 401) { session.signOut(); showSignedOut('Your session has ended. Sign in again.'); return; }
-        if (!r.ok) { showSignedOut(r.payload.error || 'Your account could not be loaded.'); return; }
+        if (r.status === 401) { showSignedOut('Your session has ended. Sign in again.'); return; }
+        if (!r.ok) {
+          /* A refresh after a key change can fail while the panel is up: say
+             so beside the keys rather than tearing the panel down. */
+          if (loaded) keyMessage(r.payload.error || 'Your account could not be refreshed.', true);
+          else showError(r.payload.error || 'Your account could not be loaded.');
+          return;
+        }
         var me = r.payload;
         el('acct-email').textContent = me.email || 'your GitHub account';
         el('acct-tier').textContent = me.tier;
         renderBudgets(me.budgets || {});
         renderKeys(me);
-        el('signed-out').hidden = true;
+        loaded = true;
+        el('acct-loading').hidden = true;
+        el('acct-error').hidden = true;
         el('signed-in').hidden = false;
-      }).catch(function () { showSignedOut('Could not reach your account.'); });
+      }).catch(function () {
+        if (loaded) keyMessage('Could not reach your account. Check your connection.', true);
+        else showError('Could not reach your account. Check your connection and try again.');
+      });
     }
 
-    el('acct-signout').addEventListener('click', function () { session.signOut(); showSignedOut(''); });
+    el('acct-retry').addEventListener('click', function () {
+      el('acct-error').hidden = true;
+      el('acct-loading').hidden = false;
+      load();
+    });
+    el('acct-signout').addEventListener('click', function () { showSignedOut(''); });
     /* Arriving from a "create a key" link (the CLI's error, the dependency
        page) lands on the keys card, before and after signing in. */
     var wantsKeys = window.location.hash === '#keys' || new URLSearchParams(window.location.search).get('show') === 'keys';
@@ -576,7 +619,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         if (!r.ok) {
           if (r.payload.code === 'label_invalid' || r.payload.code === 'duplicate_label') input.setAttribute('aria-invalid', 'true');
           keyMessage(r.payload.error || 'The key could not be created.', true);
-          if (r.status === 401) { session.signOut(); showSignedOut('Your session has ended. Sign in again.'); }
+          if (r.status === 401) showSignedOut('Your session has ended. Sign in again.');
           return;
         }
         input.value = '';
@@ -591,7 +634,11 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
       });
     });
 
-    if (session.getToken()) {
+    var hinted = document.documentElement.getAttribute('data-auth') === 'in';
+    if (!session.getToken()) {
+      /* The hint said signed in but the session has just run out. */
+      showSignedOut(hinted ? 'Your session has ended. Sign in again.' : '');
+    } else {
       load().then(function () {
         if (wantsKeys && !el('signed-in').hidden) el('keys').scrollIntoView({ block: 'start' });
       });

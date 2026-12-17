@@ -67,7 +67,11 @@ export function depsPage({ origin, canonical, assetVersion }) {
         placeholder="Paste package-lock.json, yarn.lock, requirements.txt, go.mod, Cargo.lock, Gemfile.lock, composer.lock&hellip;"></textarea>
 
       <div class="dep-controls">
-        <button type="submit" id="dep-submit" class="dep-go">Check dependencies</button>
+        <button type="submit" id="dep-submit" class="dep-go">${
+          gated
+            ? '<span class="dep-go-idle" data-when="out">Sign in and check</span><span class="dep-go-idle" data-when="in">Check dependencies</span>'
+            : '<span class="dep-go-idle">Check dependencies</span>'
+        }<span class="dep-go-busy" hidden><span class="spinner"></span><span class="dep-go-busy-text">Checking…</span></span></button>
         <label class="toggle">
           <input type="checkbox" id="dep-exploitable">
           <span>Only what is exploitable</span>
@@ -75,7 +79,14 @@ export function depsPage({ origin, canonical, assetVersion }) {
         <button type="button" class="quiet" id="dep-example">Use an example</button>
         <span class="dep-detected" id="dep-detected" aria-live="polite"></span>
       </div>
-      ${gated ? '<p class="dep-account" id="dep-account" aria-live="polite"></p>' : ''}
+      ${
+        gated
+          ? `<p class="dep-account" id="dep-account" data-when="out">Free with a GitHub account, and every check is saved to your scans.
+        <button type="button" class="quiet dep-signin" id="dep-account-signin">Sign in with GitHub</button></p>
+      <p class="dep-account" data-when="in"><span class="dep-account-dot"></span>Signed in. Each check is saved to
+        <a href="/scans">Scans</a>, where you can compare it with the last run.</p>`
+          : ''
+      }
       <p class="dep-privacy">${
         gated
           ? 'Your lockfile is never stored. Only package names and versions are sent upstream. Your history keeps the findings \u2014 what is vulnerable and what to upgrade to \u2014 visible only to you, and you can delete any scan.'

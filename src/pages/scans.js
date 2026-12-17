@@ -52,17 +52,21 @@ function rail(active) {
   </aside>`;
 }
 
-/** Shown to a signed-out visitor, and to anyone while the session is checked. */
-const gate = `<section class="scans-gate" id="scans-gate" hidden>
+/**
+ * Shown to a signed-out visitor. The gate and the skeleton below are both in
+ * the markup; data-auth on <html>, set before the first paint, shows one.
+ */
+const gate = `<section class="scans-gate" id="scans-gate" data-when="out">
     <div class="empty-box">
       <strong>Sign in to see your scans</strong>
+      <p class="scans-gate-note" id="scans-gate-note" role="status" hidden></p>
       <p>Every dependency check you run — in the browser, from the CLI, in CI or from an agent — is kept here,
       with what it found and what changed since the last run.</p>
       <p><button type="button" class="btn sm" id="scans-signin">Sign in with GitHub</button></p>
     </div>
   </section>`;
 
-const loading = `<div class="scans-loading" id="scans-loading" role="status" aria-label="Loading your scans">
+const loading = `<div class="scans-loading" id="scans-loading" data-when="in" role="status" aria-label="Loading your scans">
     <div class="stats" style="--cols:6">${'<div class="stat"><div class="skel"></div><div class="skel w60"></div></div>'.repeat(6)}</div>
     <div class="ov-grid"><div class="card card-pad"><div class="skel"></div><div class="skel w60"></div><div class="skel-block"></div></div><div class="card card-pad"><div class="skel"></div><div class="skel w60"></div></div></div>
   </div>`;
@@ -242,14 +246,14 @@ function listBody() {
     ${loading}
     <div class="notices" id="scans-notices"></div>
 
-    <div id="scans-app" hidden>
+    <div id="scans-app" data-when="in" hidden>
       ${overviewView()}
       ${findingsView()}
       ${projectsView()}
       ${scansView()}
     </div>
 
-    <div class="scans-empty" id="scans-empty" hidden>
+    <div class="scans-empty" id="scans-empty" data-when="in" hidden>
       <div class="empty-box">
         <strong>No scans yet</strong>
         <p>Run your first check and it will appear here. Every later run of the same lockfile is compared with it, so you can see what is new and what got fixed.</p>
@@ -284,7 +288,7 @@ function detailBody(id) {
   ${loading}
   <div class="notices" id="scans-notices"></div>
 
-  <div id="scan-app" data-scan-id="${escapeHtml(id)}" hidden>
+  <div id="scan-app" data-scan-id="${escapeHtml(id)}" data-when="in" hidden>
     <section class="stats" id="scan-kpis" style="--cols:5" aria-label="Summary"></section>
     <div class="split wide-gap">
       <div class="main-col">
@@ -333,7 +337,8 @@ export function scansPage({ origin, view = 'list', id = '', assetVersion }) {
     description: 'Your dependency-check history: what is exposed across your lockfiles, and what changed between scans.',
     canonical: `${origin}${detail ? `/scans/${id}` : '/scans'}`,
     body,
-    current: '/dependencies',
+    // Scans has its own link in the account corner; no section is current.
+    current: '/scans',
     noindex: true,
     width: 'wide',
     assetVersion,

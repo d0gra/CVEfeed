@@ -18,27 +18,62 @@
 
   /* ---------- account ---------- */
 
+  // Both states of the account corner are in the markup, and the auth hint in
+  // <head> already chose one before the first paint. What is left: mark the
+  // scans link when on /scans, bring a sign-in back to this page, and follow
+  // another tab that signs in or out.
   (function account() {
     var slot = document.querySelector('[data-account]');
     if (!slot) return;
+    var scans = slot.querySelector('.account-scans');
+    if (scans && location.pathname.indexOf('/scans') === 0) scans.setAttribute('aria-current', 'page');
+    var signin = slot.querySelector('[data-signin]');
+    var here = location.pathname + location.search;
+    if (signin && location.pathname !== '/signin') {
+      signin.setAttribute('href', '/signin?next=' + encodeURIComponent(here));
+    }
+    window.addEventListener('storage', function (event) {
+      if (event.key !== 'cvefeed.sb.token' && event.key !== null) return;
+      var live = false;
+      try {
+        var s = JSON.parse(localStorage.getItem('cvefeed.sb.token') || 'null');
+        live = Boolean(s && s.token && (!s.expiresAt || Date.now() < s.expiresAt - 60000));
+      } catch (e) { /* storage refused: leave the page as it is */ return; }
+      document.documentElement.setAttribute('data-auth', live ? 'in' : 'out');
+    });
+
+    // The header trusts the stored token, which the server may no longer
+    // honour (signed out elsewhere, revoked). Pages that make no account call
+    // would show "Account" for a dead session, so ask once every few minutes.
+    // Only a 401 ends it: an outage (503) or no network leaves things alone.
+    if (document.documentElement.getAttribute('data-auth') !== 'in' || !window.fetch) return;
+    var CHECKED = 'cvefeed.sb.checked';
+    var session;
+    try { session = JSON.parse(localStorage.getItem('cvefeed.sb.token') || 'null'); } catch (e) { return; }
+    if (!session || !session.token) return;
+    var tag = String(session.token).slice(-16);
     try {
-      var raw = localStorage.getItem('cvefeed.sb.token');
-      if (!raw) return;
-      var session = JSON.parse(raw);
-      if (!session || !session.token || (session.expiresAt && Date.now() > session.expiresAt - 60000)) return;
-      // Signed in: your scans sit beside the account, where a product keeps
-      // the things that are yours.
-      slot.innerHTML = '<a class="shell-link account-scans" href="/scans"' +
-        (location.pathname.indexOf('/scans') === 0 ? ' aria-current="page"' : '') + '>Scans</a>' +
-        '<a class="account-chip" href="/mcp" title="Your account, API keys and allowance">' +
-        '<span class="avatar">You</span><span>Account</span></a>';
-    } catch (e) { /* storage refused: stay signed out in the header */ }
+      var last = JSON.parse(localStorage.getItem(CHECKED) || 'null');
+      if (last && last.tag === tag && Date.now() - last.at < 5 * 60000) return;
+    } catch (e) { /* check anyway */ }
+    fetch('/account/api/session', { headers: { Authorization: 'Bearer ' + session.token }, cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) {
+          try { localStorage.removeItem('cvefeed.sb.token'); localStorage.removeItem(CHECKED); } catch (e) { /* ignore */ }
+          document.documentElement.setAttribute('data-auth', 'out');
+          toast('Your session has ended. Sign in again.', { notice: true });
+        } else if (r.ok) {
+          try { localStorage.setItem(CHECKED, JSON.stringify({ tag: tag, at: Date.now() })); } catch (e) { /* ignore */ }
+        }
+      }, function () { /* offline: say nothing */ });
   })();
 
   /* ---------- copy ---------- */
 
   var toastTimer = null;
-  function toast(text) {
+  function toast(text, opts) {
+    var notice = opts && opts.notice; // news, not a confirmation: no tick, longer
+
     var el = document.getElementById('shell-toast');
     if (!el) {
       el = document.createElement('div');
@@ -47,11 +82,11 @@
       el.setAttribute('role', 'status');
       document.body.appendChild(el);
     }
-    el.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' +
+    el.innerHTML = (notice ? '' : '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>') +
       esc(text) + '<span class="kbd">esc</span>';
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; }, 1800);
+    toastTimer = setTimeout(function () { el.hidden = true; }, notice ? 5000 : 1800);
   }
 
   /** navigator.clipboard needs a secure context; plain HTTP falls back. */
@@ -176,6 +211,7 @@
     palette.backdrop.hidden = false;
     palette.box.hidden = false;
     palette.input.value = initial || '';
+    shown = { s: null, v: null };
     render(palette.input.value, null, null);
     if (palette.input.value) schedule(palette.input.value);
     palette.input.focus();
@@ -191,15 +227,19 @@
 
   function isOpen() { return palette && !palette.box.hidden; }
 
+  // The last answer stays on screen while the next one is fetched, so the
+  // list does not empty and refill on every keystroke.
+  var shown = { s: null, v: null };
   function schedule(term) {
     clearTimeout(timer);
-    render(term, null, null, true);
+    if (term.trim().length < 2) shown = { s: null, v: null };
+    render(term, shown.s, shown.v, true);
     timer = setTimeout(function () { search(term.trim()); }, 140);
   }
 
   function search(term) {
     if (inflight) inflight.abort();
-    if (term.length < 2) { render(term, [], []); return; }
+    if (term.length < 2) { shown = { s: null, v: null }; render(term, [], []); return; }
     var controller = new AbortController();
     inflight = controller;
     var opts = { signal: controller.signal };
@@ -211,6 +251,7 @@
       .then(function (d) { return d.items || []; }, function () { return []; });
     Promise.all([suggest, feed]).then(function (results) {
       if (controller.signal.aborted || !isOpen() || palette.input.value.trim() !== term) return;
+      shown = { s: results[0], v: results[1] };
       render(term, results[0], results[1]);
     });
   }
@@ -256,6 +297,14 @@
       });
     }
 
+    // While the names and records are on their way, say so where they will
+    // appear; once they are in and there are none, say that instead.
+    if (t.length >= 2 && pending) {
+      html += '<div class="palette-empty palette-searching" role="status"><span class="spinner"></span>Searching…</div>';
+    } else if (t.length >= 2 && suggestions && vulns && !suggestions.length && !vulns.length && !CVE_ID.test(t)) {
+      html += '<div class="palette-empty">No names or records match “' + esc(t) + '”.</div>';
+    }
+
     if (t.length >= 2) {
       items.push({ href: '/feed?q=' + encodeURIComponent(t) });
       html += '<div class="lbl palette-group">Search</div>' + option(items.length - 1,
@@ -273,7 +322,6 @@
       });
     }
 
-    if (pending && t.length >= 2 && !html) html = '<div class="palette-empty">Searching…</div>';
     if (!html) html = '<div class="palette-empty">Nothing matches. Try a CVE ID, a package name or a vendor.</div>';
 
     palette.list.innerHTML = html;

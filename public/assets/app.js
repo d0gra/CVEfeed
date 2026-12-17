@@ -504,6 +504,9 @@ async function load({ showSkeletons = false } = {}) {
   inFlight = controller;
 
   dom.results.setAttribute('aria-busy', 'true');
+  // A filter or page change keeps the old rows up until the new ones land;
+  // dim them and run a bar along the top so it is plain they are stale.
+  if (lastPayload) dom.results.classList.add('is-refreshing');
   renderControls();
   if (showSkeletons) {
     dom.feed.innerHTML = skeletonRows();
@@ -525,7 +528,10 @@ async function load({ showSkeletons = false } = {}) {
     dom.pager.innerHTML = '';
     dom.notices.innerHTML = `<div class="notice" data-kind="error">${escapeHtml(error.message)}. The upstream registers may be rate-limiting; it will retry.</div>`;
   } finally {
-    if (inFlight === controller) inFlight = null;
+    if (inFlight === controller) {
+      inFlight = null;
+      dom.results.classList.remove('is-refreshing');
+    }
   }
 }
 

@@ -57,10 +57,27 @@ async function requireUser(req, res, next) {
   }
   const match = /^Bearer\s+(.+)$/i.exec((req.get('authorization') ?? '').trim());
   const user = await verifyUser(match?.[1]?.trim());
-  if (!user.ok) return res.status(401).json({ error: user.reason });
+  if (!user.ok) {
+    // An Auth outage is not a dead session. Every page reads a 401 as "sign
+    // in again" and drops the token, so an outage must not look like one.
+    const outage = /could not reach|returned \d|not configured/i.test(user.reason ?? '');
+    if (outage) {
+      return res.status(503).json({ error: 'Your sign-in could not be checked right now. Try again shortly.', code: 'auth_unavailable' });
+    }
+    return res.status(401).json({ error: user.reason });
+  }
   req.user = user;
   return next();
 }
+
+/**
+ * Is this session still good? The header asks once in a while, so a token
+ * the server has stopped honouring stops showing as signed in on pages that
+ * make no account call of their own. Verification is cached server-side.
+ */
+router.get('/api/session', requireUser, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ok: true });
+});
 
 /** Tier, the three budgets with what is left of each, and your keys. */
 router.get('/api/me', requireUser, async (req, res) => {

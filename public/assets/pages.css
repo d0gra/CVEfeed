@@ -314,6 +314,32 @@ a.cat-card:hover { border-color: var(--line-3); background: var(--raised); }
 
 .dep-results { margin: 34px 0 0; }
 .dep-working { font-size: 13.5px; color: var(--ink-soft); }
+
+/* A running check: what is happening and for how long, above the result's
+   shape in skeleton, so the page does not jump when the answer lands. */
+.dep-progress { border: 1px solid var(--hair-strong); border-radius: 8px; background: var(--paper-raised); padding: 16px 18px; margin-bottom: 18px; }
+.dep-progress-head { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.dep-progress-head .spinner { color: var(--accent); }
+.dep-progress-time { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.dep-steps { list-style: none; margin: 12px 0 0 34px; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--ink-faint); }
+.dep-steps li { position: relative; padding-left: 18px; transition: color .2s; }
+.dep-steps li::before { content: ''; position: absolute; left: 0; top: 6px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
+.dep-steps li.is-now { color: var(--ink); }
+.dep-steps li.is-now::before { background: var(--accent); border-color: var(--accent); animation: dep-pulse 1.2s ease-in-out infinite; }
+.dep-steps li.is-done { color: var(--ink-soft); }
+.dep-steps li.is-done::before { background: var(--low); border-color: var(--low); }
+@keyframes dep-pulse { 50% { opacity: .35; } }
+.dep-progress-hint { margin: 10px 0 0 34px; font-size: 12.5px; color: var(--ink-soft); }
+.dep-progress-hint:empty { display: none; }
+.dep-skeleton .dep-stat .skel { height: 18px; }
+.dep-skeleton .dep-stat .skel.w60 { height: 10px; }
+.dep-skel-row { border: 1px solid var(--hair); border-radius: 8px; padding: 14px 16px; margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) { .dep-steps li.is-now::before { animation: none; } }
+
+/* The account while /account/api/me answers, and when it cannot. */
+.acct-loading .account-head .skel { height: 14px; }
+.acct-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; color: var(--crit-text, var(--critical)); }
+.acct-error .copy-btn { border: 1px solid var(--hair-strong); border-radius: 6px; padding: 6px 12px; }
 .dep-error {
   font-size: 13.5px;
   color: var(--critical);
@@ -607,6 +633,10 @@ a.cat-card:hover { border-color: var(--line-3); background: var(--raised); }
 .signin-btn, .dep-go, .poc-btn.primary, .poc-submit .poc-btn[type="submit"] { background: var(--accent); border-color: var(--accent); color: #0A0B0D; }
 .signin-btn:hover, .dep-go:hover, .poc-btn.primary:hover { background: #93AEFF; border-color: #93AEFF; color: #0A0B0D; }
 .dep-go:disabled { opacity: .5; cursor: default; }
+.dep-go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.dep-go.is-working { opacity: .85; cursor: progress; }
+.dep-go.is-working .dep-go-idle { display: none !important; }
+.dep-go-busy { display: inline-flex; align-items: center; gap: 8px; }
 .poc-btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .copy-btn {
   height: 28px; padding: 0 10px; border-radius: 6px; font: 500 12px var(--sans); cursor: pointer;
@@ -1067,3 +1097,4 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
   .ff-detail td { padding-left: 14px; }
   .dep-scan-banner { flex-direction: column; align-items: flex-start; }
 }
+.signin-onward { display: flex; align-items: center; gap: 10px; }
