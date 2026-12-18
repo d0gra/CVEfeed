@@ -108,7 +108,8 @@ function ciLine(ci) {
     if (!['github', 'gitlab', 'bitbucket'].includes(ci.provider) || !ci.repo) return el('span', cls, text);
     const a = el('a', cls, text);
     a.href = host + path;
-    a.rel = 'noopener';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
     return a;
   };
   if (ci.repo) line.append(repoLink(ci.repo, ci.repo, 'scan-ci-repo'));
@@ -121,7 +122,8 @@ function ciLine(ci) {
   if (ci.runUrl) {
     const a = el('a', 'scan-ci-run', 'View run ↗');
     a.href = ci.runUrl;
-    a.rel = 'noopener';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
     line.append(a);
   }
   return line;

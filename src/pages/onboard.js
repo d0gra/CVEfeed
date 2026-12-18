@@ -134,7 +134,7 @@ const keyStep = (suggested) => `<p class="ob-p">The run signs in with a key and 
             <p class="ob-msg" data-key-msg role="status" hidden></p>
             <div class="ob-key" data-key-reveal hidden>
               <div class="ob-key-head"><strong>Copy it now.</strong> It is shown once; only a hash is stored.</div>
-              <div class="copy-row"><code data-key-value></code><button type="button" class="copy-btn" data-copy="key" aria-label="Copy the key">Copy key</button></div>
+              <div class="copy-row"><code data-key-value></code><button type="button" class="copy-btn" data-ob-copy="key" aria-label="Copy the key">Copy key</button></div>
             </div>`;
 
 export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
@@ -185,7 +185,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       <div class="ob-panel-head">
         <div><h2 class="ob-panel-title">Check a GitHub repository on every push</h2>
         <p class="ob-panel-sub">About two minutes. Each lockfile in the repository becomes a project, named like <code>acme/web-app/package-lock.json</code>, with its branch, commit and a link to the run.</p></div>
-        <a class="btn2 sm" href="${CLIENT_REPO}#github-action" rel="noopener">${I.doc}Action reference</a>
+        <a class="btn2 sm" href="${CLIENT_REPO}#github-action" target="_blank" rel="noopener noreferrer">${I.doc}Action reference</a>
       </div>
       <ol class="ob-steps">
         ${step(1, 'Create an API key', keyStep('github-actions'))}
@@ -195,13 +195,13 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
               <label class="ob-field ob-field-sm"><span>Default branch</span><input class="in" id="ob-branch" value="main" spellcheck="false" autocomplete="off" maxlength="80"></label>
             </div>
             <p class="ob-actions">
-              <a class="btn2 sm" id="ob-secret-link" href="https://github.com" rel="noopener" aria-disabled="true">Open the repository's secrets ${I.out}</a>
-              <button type="button" class="btn2 sm" data-copy="secret-name">Copy name</button>
+              <a class="btn2 sm" id="ob-secret-link" href="https://github.com" target="_blank" rel="noopener noreferrer" aria-disabled="true">Open the repository's secrets ${I.out}<span class="sr-only"> (opens in a new tab)</span></a>
+              <button type="button" class="btn2 sm" data-ob-copy="secret-name">Copy name</button>
             </p>`)}
         ${step(3, 'Add the workflow', `<p class="ob-p">Commit this as <code>.github/workflows/cvefeed.yml</code>. It fails the build only when a dependency has known exploit code.</p>
-            <div class="ob-code"><div class="ob-code-bar"><span>.github/workflows/cvefeed.yml</span><button type="button" class="copy-btn" data-copy="workflow">Copy</button></div>
+            <div class="ob-code"><div class="ob-code-bar"><span>.github/workflows/cvefeed.yml</span><button type="button" class="copy-btn" data-ob-copy="workflow">Copy</button></div>
             <pre><code id="ob-workflow">${escapeHtml(githubWorkflow({ api }))}</code></pre></div>
-            <p class="ob-actions"><a class="btn sm" id="ob-create-file" href="https://github.com" rel="noopener" aria-disabled="true">Create the file on GitHub ${I.out}</a>
+            <p class="ob-actions"><a class="btn sm" id="ob-create-file" href="https://github.com" target="_blank" rel="noopener noreferrer" aria-disabled="true">Create the file on GitHub ${I.out}<span class="sr-only"> (opens in a new tab)</span></a>
             <span class="ob-hint" id="ob-create-hint">Enter the repository above to open it pre-filled.</span></p>`)}
         ${step(4, 'Push, and watch it arrive', `<p class="ob-p">The next push or pull request runs the check. The project shows up here by itself.</p>
             <div class="ob-wait" data-wait><span class="ob-pulse" aria-hidden="true"></span><span data-wait-text>Waiting for the first run…</span></div>`, { id: 'ob-arrive-github' })}
@@ -212,7 +212,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       <div class="ob-panel-head">
         <div><h2 class="ob-panel-title">Check from any CI, or your terminal</h2>
         <p class="ob-panel-sub">One command. In GitLab, Bitbucket, Azure, CircleCI, Jenkins and Buildkite the project is named after the repository automatically; elsewhere after the git remote, or set <code>CVEFEED_PROJECT</code>.</p></div>
-        <a class="btn2 sm" href="${CLIENT_REPO}#quick-start" rel="noopener">${I.doc}CLI reference</a>
+        <a class="btn2 sm" href="${CLIENT_REPO}#quick-start" target="_blank" rel="noopener noreferrer">${I.doc}CLI reference</a>
       </div>
       <ol class="ob-steps">
         ${step(1, 'Create an API key', keyStep('ci'))}
@@ -223,7 +223,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
               .map(
                 ([id, t], i) => `<div class="ob-ci-pane" data-ci-pane="${id}"${i === 0 ? '' : ' hidden'}>
               <p class="ob-p ob-secret"><strong>Secret:</strong> ${escapeHtml(t.secret)}</p>
-              <div class="ob-code"><div class="ob-code-bar"><span>${escapeHtml(t.file)}</span><button type="button" class="copy-btn" data-copy="ci-${id}">Copy</button></div>
+              <div class="ob-code"><div class="ob-code-bar"><span>${escapeHtml(t.file)}</span><button type="button" class="copy-btn" data-ob-copy="ci-${id}">Copy</button></div>
               <pre><code id="ob-ci-${id}">${escapeHtml(t.code)}</code></pre></div>
             </div>`,
               )
@@ -246,7 +246,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       <p class="ob-formats">Reads <code>package-lock.json</code> <code>yarn.lock</code> <code>npm-shrinkwrap.json</code> <code>package.json</code> <code>poetry.lock</code> <code>Pipfile.lock</code> <code>requirements.txt</code> <code>go.mod</code> <code>Cargo.lock</code> <code>Gemfile.lock</code> <code>composer.lock</code></p>
     </section>
 
-    <p class="ob-foot">Checks draw on your account's allowance, whichever way they arrive. <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" rel="noopener">What the client sends</a></p>
+    <p class="ob-foot">Checks draw on your account's allowance, whichever way they arrive. <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" target="_blank" rel="noopener noreferrer">What the client sends</a></p>
     </div>
   </div>
   </div>

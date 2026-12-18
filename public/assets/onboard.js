@@ -69,17 +69,23 @@
 
   /* ---------- copying ---------- */
 
-  var copyText = window.CvefeedShell && window.CvefeedShell.copyText;
+  // Looked up on each click: this script runs before shell.js, which defines it.
+  function copyText(text) {
+    var shell = window.CvefeedShell;
+    if (shell && shell.copyText) return shell.copyText(text);
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; });
+    return Promise.resolve(false);
+  }
   var sources = {
     key: function () { return createdKey || ''; },
     'secret-name': function () { return 'CVEFEED_API_KEY'; },
     workflow: function () { return $('ob-workflow').textContent; },
   };
-  all('[data-copy]').forEach(function (button) {
+  all('[data-ob-copy]').forEach(function (button) {
     button.addEventListener('click', function () {
-      var what = button.getAttribute('data-copy');
+      var what = button.getAttribute('data-ob-copy');
       var text = sources[what] ? sources[what]() : ($('ob-' + what) || {}).textContent;
-      if (!text || !copyText) return;
+      if (!text) return;
       copyText(text).then(function (ok) {
         var before = button.textContent;
         button.textContent = ok ? 'Copied' : 'Copy failed';

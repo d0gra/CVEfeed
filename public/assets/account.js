@@ -266,12 +266,13 @@
   }
 
   function wireKeys() {
-    var copyText = window.CvefeedShell && window.CvefeedShell.copyText;
     document.querySelectorAll('[data-copy-from]').forEach(function (button) {
       button.addEventListener('click', function () {
         var source = el(button.getAttribute('data-copy-from'));
-        if (!source || !source.textContent || !copyText) return;
-        copyText(source.textContent).then(function (ok) {
+        // Looked up on each click: this script runs before shell.js defines it.
+        var shell = window.CvefeedShell;
+        if (!source || !source.textContent || !shell || !shell.copyText) return;
+        shell.copyText(source.textContent).then(function (ok) {
           var before = button.textContent;
           button.textContent = ok ? 'Copied' : 'Copy failed';
           setTimeout(function () { button.textContent = before; }, 1600);
