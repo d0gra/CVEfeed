@@ -22,8 +22,9 @@ import { suggestFor } from '../lib/suggest.js';
 import { MANIFEST_TYPE_IDS, describeManifest, parseManifest } from '../lib/manifests.js';
 import { createLimiter } from '../lib/ratelimit.js';
 import { authenticateDeps, depsAuthRequired } from '../lib/depsAuth.js';
-import { scanCi, scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
+import { inventoryPackages, scanCi, scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
 import { consumeQuota, recordScan } from '../lib/supabaseAdmin.js';
+import { keepsInventory } from '../lib/inventorySetting.js';
 
 const router = Router();
 
@@ -264,7 +265,7 @@ async function chargeDeps(req, res) {
  * File a finished check under its owner. Never fails the check: history is a
  * convenience on top of an answer the caller already has.
  */
-async function saveScan(req, body, sweep, manifest) {
+async function saveScan(req, body, sweep, manifest, coordinates = []) {
   const principal = req.depsPrincipal;
   if (!principal?.owner) return null;
   try {
@@ -272,8 +273,10 @@ async function saveScan(req, body, sweep, manifest) {
     // Only a key-holding client runs in CI; a browser session never does.
     const ci = principal.kind === 'user' ? null : scanCi(body);
     const { row } = scanRecord(sweep, { manifest, onlyExploitable, ci });
+    const packages = (await keepsInventory(principal.owner)) ? inventoryPackages(coordinates) : null;
     return await recordScan({
       ...row,
+      ...(packages?.length ? { packages } : {}),
       owner: principal.owner,
       keyId: principal.keyId,
       source: scanSource(req, principal),
@@ -329,7 +332,7 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
     if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
 
     const answer = { ...(manifest ? { manifest } : {}), ...(rejected.length ? { rejected } : {}), ...sweep };
-    const scanId = await saveScan(req, body, answer, manifest);
+    const scanId = await saveScan(req, body, answer, manifest, packages);
     res.json({ ...answer, ...(scanId ? { scanId } : {}) });
   } catch (error) {
     next(error);

@@ -20,6 +20,7 @@ import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
 import { accountPage } from '../pages/account.js';
 import { newProjectPage } from '../pages/onboard.js';
+import { inventoryPage } from '../pages/inventory.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
 import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
@@ -67,6 +68,12 @@ router.get('/scans', (req, res, next) => {
 router.get('/scans/new', (req, res, next) => {
   if (!supabaseConfigured()) return next();
   privatePage(res, newProjectPage({ origin: originFor(req), assetVersion, supabaseUrl: config.supabaseUrl }));
+});
+
+// Every dependency in use, from the kept package lists. Before /scans/:id too.
+router.get('/scans/inventory', (req, res, next) => {
+  if (!supabaseConfigured()) return next();
+  privatePage(res, inventoryPage({ origin: originFor(req), assetVersion, supabaseUrl: config.supabaseUrl }));
 });
 
 router.get('/scans/:id', (req, res, next) => {

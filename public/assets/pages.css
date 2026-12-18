@@ -1265,3 +1265,57 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
   .ob-field { flex: 1 1 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .ob-pulse { animation: none; } .ob-welcome-card:hover { transform: none; } }
+
+/* ---------- dependency inventory (/scans/inventory) ---------- */
+.inv .ws-head { align-items: flex-start; }
+.inv-skel { margin-top: 20px; }
+.inv-optin { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; padding: 24px; max-width: 760px;
+  border-color: rgba(124, 156, 255, .35); background: linear-gradient(180deg, rgba(124, 156, 255, .07), transparent 60%), var(--surface); }
+.inv-optin-icon { width: 44px; height: 44px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent); background: rgba(124, 156, 255, .12); border: 1px solid rgba(124, 156, 255, .3); }
+.inv-optin-body p { margin: 8px 0 0; color: var(--text-2); font-size: 13.5px; line-height: 1.6; }
+.inv-optin-body strong { color: var(--text); font-weight: 500; }
+.inv-points { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; font-size: 13px; color: var(--muted); }
+.inv-points li { position: relative; padding-left: 22px; }
+.inv-points li::before { content: ""; position: absolute; left: 3px; top: 4px; width: 9px; height: 5px; border: solid var(--low);
+  border-width: 0 0 1.6px 1.6px; transform: rotate(-45deg); }
+.inv-optin-actions { display: flex; align-items: center; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+.inv-kpis { margin-top: 0; }
+.inv button.stat { text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.inv button.stat:hover { border-color: var(--line-3); background: var(--raised); }
+.inv-empty { margin-top: 20px; padding: 22px 24px; }
+.inv-empty p { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+.inv-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#inv-table-wrap { margin-top: 20px; }
+.inv-optin, .inv-kpis, .inv-loading .stats { margin-top: 24px; }
+.stats.inv-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.inv-kpis .stat { padding: 14px 16px; }
+.inv-kpis .stat-value { font-size: 22px; margin-top: 4px; }
+.inv-toolbar { gap: 10px; margin-bottom: 10px; }
+.inv-toolbar .ws-search { margin-left: auto; }
+.inv-subbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.inv-subbar .showing { margin: 0 auto 0 0; }
+.inv-select { height: 30px; font-size: 12px; width: auto; max-width: 240px; }
+.inv-table td { vertical-align: top; padding-top: 11px; padding-bottom: 11px; }
+.inv-name .mono { font-size: 13px; color: var(--text); overflow-wrap: break-word; }
+.inv-table .c-eco { width: 100px; font-size: 12px; }
+.inv-vers { display: flex; flex-wrap: wrap; gap: 5px; max-width: 420px; }
+.inv-ver { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; cursor: default;
+  font: 11.5px var(--mono); background: var(--raised); color: var(--text-2); border: 1px solid var(--line-2); white-space: nowrap; }
+.inv-ver.is-vulnerable { background: var(--high-bg); color: var(--high-text); border-color: transparent; }
+.inv-ver.is-exploitable { background: var(--crit-bg); color: var(--crit-text); border-color: transparent; }
+.inv-ver-n { color: var(--faint); }
+.inv-ver-up { color: var(--low-text); }
+.inv-used { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 12.5px; max-width: 300px; }
+.inv-proj { color: var(--text-2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-proj:hover { color: var(--text); }
+.inv-proj-more { color: var(--faint); cursor: default; }
+.inv-more-wrap { text-align: center; margin: 14px 0 0; }
+.inv-missing { margin-top: 16px; }
+.inv-foot { margin-top: 20px; }
+@media (max-width: 900px) {
+  .stats.inv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inv-kpis .stat:last-child { grid-column: span 2; }
+  .inv-table .c-eco { display: none; }
+  .inv-optin { grid-template-columns: minmax(0, 1fr); }
+}

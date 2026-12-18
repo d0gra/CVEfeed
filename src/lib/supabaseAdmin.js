@@ -394,6 +394,9 @@ export async function recordScan(scan) {
       p_truncated: Boolean(scan.truncated),
       p_result: scan.result,
       p_keep: scan.keep ?? 100,
+      // Sent only when there is a list to keep, so a database without the
+      // inventory migration still records every scan.
+      ...(scan.packages ? { p_packages: scan.packages } : {}),
     },
   });
   return typeof id === 'string' ? id : (first(id)?.dep_scan_record ?? null);
@@ -449,6 +452,59 @@ export async function deleteScans(owner, id) {
   return Array.isArray(rows) ? rows.length : 0;
 }
 
+/* ---------- the dependency inventory ---------- */
+
+// A missing table (the migration not yet applied) reads as "off".
+const missingTable = (error) => error?.code === '42P01' || error?.code === 'PGRST205' || error?.status === 404;
+
+/** Whether this account keeps a package list with each check. Off unless it said so. */
+export async function getDepSettings(owner) {
+  try {
+    const row = first(await rest(`dep_account_settings?owner=eq.${encodeURIComponent(owner)}&select=keep_inventory&limit=1`));
+    return { keepInventory: row?.keep_inventory === true };
+  } catch (error) {
+    if (missingTable(error)) return { keepInventory: false };
+    throw error;
+  }
+}
+
+/**
+ * Turn the inventory on or off. Off also forgets every list already kept:
+ * "stop keeping my dependencies" that left them all in place would not be
+ * what anyone meant. Returns how many lists were forgotten.
+ */
+export async function setDepSettings(owner, { keepInventory }) {
+  await rest('dep_account_settings?on_conflict=owner', {
+    method: 'POST',
+    body: [{ owner, keep_inventory: Boolean(keepInventory), updated_at: new Date().toISOString() }],
+    prefer: 'resolution=merge-duplicates,return=minimal',
+  });
+  if (keepInventory) return { keepInventory: true, forgotten: 0 };
+  const cleared = await rest(`dep_scans?owner=eq.${encodeURIComponent(owner)}&packages=not.is.null&select=id`, {
+    method: 'PATCH',
+    body: { packages: null },
+    prefer: 'return=representation',
+  });
+  return { keepInventory: false, forgotten: Array.isArray(cleared) ? cleared.length : 0 };
+}
+
+/** The newest scans that kept a package list: which ones, not the lists themselves. */
+export async function scansWithPackages(owner, { limit = 100 } = {}) {
+  const rows = await rest(
+    `dep_scans?owner=eq.${encodeURIComponent(owner)}&packages=not.is.null&select=id,label,manifest_format,source,created_at&order=created_at.desc&limit=${Math.min(Math.max(limit, 1), 100)}`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** These scans' package lists and findings, for building the inventory. */
+export async function scanPackages(owner, ids) {
+  if (!ids.length) return [];
+  const rows = await rest(
+    `dep_scans?owner=eq.${encodeURIComponent(owner)}&id=in.(${ids.map((v) => encodeURIComponent(v)).join(',')})&select=id,label,manifest_format,source,created_at,packages,result`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
 /** Key names by id, for labelling history rows "ci runner" rather than a uuid. */
 export async function keyLabels(owner) {
   const rows = await rest(`mcp_keys_public?owner=eq.${encodeURIComponent(owner)}&select=id,label`).catch(() => []);
@@ -470,6 +526,10 @@ export default {
   touchKey,
   recordScan,
   listScans,
+  getDepSettings,
+  setDepSettings,
+  scansWithPackages,
+  scanPackages,
   getScan,
   deleteScans,
   keyLabels,

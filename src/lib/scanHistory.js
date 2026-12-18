@@ -1,11 +1,11 @@
 /**
  * What a dependency check leaves behind in its owner's history.
  *
- * The findings, and nothing that was not a finding: the lockfile is never
- * kept, and neither is the list of packages that came back clean - together
- * those would be an inventory of someone's private dependencies, which is not
- * what anyone asked us to remember. What is kept is what they came for: what
- * is vulnerable, how badly, and what to upgrade to.
+ * The findings: what is vulnerable, how badly, and what to upgrade to. The
+ * lockfile is never kept. The full package list - an inventory of someone's
+ * private dependencies - is kept only for an account that turned the
+ * inventory on, in its own column (see inventoryPackages and inventoryIndex);
+ * the result below never carries the clean packages either way.
  *
  * Pure functions, so the boundary is tested rather than assumed.
  */
@@ -206,4 +206,129 @@ export function findingsIndex(rows) {
   return { scans, findings };
 }
 
-export default { SCAN_SOURCES, CI_PROVIDERS, MAX_RESULT_BYTES, scanSource, scanLabel, scanCi, scanRecord, findingsIndex };
+
+/* ---------- the dependency inventory ---------- */
+
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
+
+/** Most packages one check keeps in its list: the manifest cap, with room. */
+export const MAX_INVENTORY = 5000;
+
+/**
+ * The package list a check keeps when its owner has the inventory on: each
+ * package once, as [ecosystem, name, version], with a fourth element 1 when
+ * the version was read from a range rather than pinned. Nothing else from
+ * the lockfile.
+ */
+export function inventoryPackages(coordinates) {
+  const seen = new Set();
+  const out = [];
+  for (const c of coordinates ?? []) {
+    const ecosystem = typeof c?.ecosystem === 'string' ? c.ecosystem.slice(0, 40) : '';
+    const name = typeof c?.name === 'string' ? c.name.slice(0, 214) : '';
+    const version = typeof c?.version === 'string' ? c.version.slice(0, 100) : '';
+    if (!ecosystem || !name || !version) continue;
+    const key = `${ecosystem}\u0000${name}\u0000${version}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c.approximate ? [ecosystem, name, version, 1] : [ecosystem, name, version]);
+    if (out.length >= MAX_INVENTORY) break;
+  }
+  return out;
+}
+
+/** The dashboard's name for a scan's project, as the browser names it. */
+export const projectName = (scan) => scan?.label || scan?.manifest_format || 'Pasted manifest';
+
+/**
+ * Every dependency in use, from the newest kept list of each project.
+ *
+ * One row per package (ecosystem and name), with each version in use and the
+ * projects using it, and what that project's check found against that
+ * version: exploitable, vulnerable, or nothing known. Projects index into
+ * `projects`, to keep a large inventory small on the wire.
+ *
+ * @param {Array<{id: string, label?: string, manifest_format?: string, source?: string, created_at: string, packages?: any[], result?: object}>} rows
+ *   newest first; only the first row per project is read.
+ */
+export function inventoryIndex(rows) {
+  const projects = [];
+  const byPackage = new Map();
+  const taken = new Set();
+
+  for (const row of rows ?? []) {
+    if (!Array.isArray(row?.packages)) continue;
+    const name = projectName(row);
+    if (taken.has(name)) continue;
+    taken.add(name);
+    const p = projects.length;
+    projects.push({ name, scanId: row.id, at: row.created_at, source: row.source ?? null, count: row.packages.length });
+
+    // What this check found, by package and version.
+    const found = new Map();
+    const result = row.result ?? {};
+    for (const pkg of Array.isArray(result.packages) ? result.packages : []) {
+      if (!pkg || typeof pkg.package !== 'string') continue;
+      const vulns = Array.isArray(pkg.vulnerabilities) ? pkg.vulnerabilities : [];
+      // As findingsIndex: known exploited, or exploit code at a known maturity.
+      const exploit = vulns.some((v) => v?.knownExploited || MATURITIES.has(v?.exploitation?.maturity));
+      const severity = SEVERITY_ORDER.find((s) => vulns.some((v) => String(v?.severity ?? '').toLowerCase() === s)) ?? null;
+      found.set(`${pkg.ecosystem}\u0000${pkg.package}\u0000${pkg.version}`, {
+        status: exploit ? 'exploitable' : 'vulnerable',
+        advisories: vulns.length,
+        ...(severity ? { severity } : {}),
+        ...(typeof pkg.upgradeTo === 'string' ? { upgradeTo: pkg.upgradeTo } : {}),
+      });
+    }
+    // Hidden by "only exploitable", but vulnerable all the same.
+    for (const ref of Array.isArray(result.notExploitable) ? result.notExploitable : []) {
+      const at = typeof ref === 'string' ? ref.lastIndexOf('@') : -1;
+      if (at <= 0) continue;
+      for (const eco of new Set(row.packages.map((t) => t?.[0]).filter(Boolean))) {
+        const key = `${eco}\u0000${ref.slice(0, at)}\u0000${ref.slice(at + 1)}`;
+        if (!found.has(key)) found.set(key, { status: 'vulnerable' });
+      }
+    }
+
+    for (const t of row.packages) {
+      if (!Array.isArray(t) || t.length < 3) continue;
+      const [ecosystem, pkgName, version, approximate] = t;
+      const key = `${ecosystem}\u0000${pkgName}`;
+      let entry = byPackage.get(key);
+      if (!entry) {
+        entry = { ecosystem, name: pkgName, versions: new Map() };
+        byPackage.set(key, entry);
+      }
+      let v = entry.versions.get(version);
+      if (!v) {
+        v = { version, projects: [], status: 'clean' };
+        entry.versions.set(version, v);
+      }
+      if (!v.projects.includes(p)) v.projects.push(p);
+      if (approximate) v.approximate = true;
+      const hit = found.get(`${ecosystem}\u0000${pkgName}\u0000${version}`);
+      if (hit && (v.status === 'clean' || (v.status === 'vulnerable' && hit.status === 'exploitable'))) Object.assign(v, hit);
+    }
+  }
+
+  const RANK = { exploitable: 0, vulnerable: 1, clean: 2 };
+  const packages = [...byPackage.values()]
+    .map((e) => {
+      const versions = [...e.versions.values()].sort((a, b) => RANK[a.status] - RANK[b.status] || b.projects.length - a.projects.length);
+      return { ecosystem: e.ecosystem, name: e.name, status: versions[0].status, versions };
+    })
+    .sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name));
+
+  return {
+    projects,
+    packages,
+    totals: {
+      packages: packages.length,
+      exploitable: packages.filter((x) => x.status === 'exploitable').length,
+      vulnerable: packages.filter((x) => x.status !== 'clean').length,
+      drift: packages.filter((x) => x.versions.length > 1).length,
+    },
+  };
+}
+
+export default { SCAN_SOURCES, CI_PROVIDERS, MAX_RESULT_BYTES, scanSource, scanLabel, scanCi, scanRecord, findingsIndex, inventoryPackages, inventoryIndex, projectName, MAX_INVENTORY };

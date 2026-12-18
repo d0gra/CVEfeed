@@ -33,6 +33,8 @@ const USERS = {
 };
 const keys = []; // { id, owner, label, key_prefix, key_hash, disabled_at, created_at, last_used_at }
 const scans = []; // dep_scans rows
+const depSettings = new Map(); // owner -> keep_inventory
+const recordBodies = []; // what dep_scan_record was sent
 const buckets = new Map(); // principal -> calls
 const limitsSeen = []; // [principal, limit]
 let nextId = 1;
@@ -73,7 +75,17 @@ const fake = http.createServer(async (req, res) => {
     limitsSeen.push([body.p_principal, body.p_limit]);
     return json(200, [{ allowed: used <= body.p_limit, remaining: Math.max(body.p_limit - used, 0), reset_at: new Date(Date.now() + 1800_000).toISOString() }]);
   }
+  if (path === '/rest/v1/dep_account_settings') {
+    if (req.method === 'POST') {
+      for (const r of body) depSettings.set(r.owner, r.keep_inventory);
+      res.writeHead(201);
+      return res.end();
+    }
+    const o = eq('owner');
+    return json(200, depSettings.has(o) ? [{ keep_inventory: depSettings.get(o) }] : []);
+  }
   if (path === '/rest/v1/rpc/dep_scan_record') {
+    recordBodies.push(body);
     const row = {
       id: uuid(),
       owner: body.p_owner,
@@ -89,6 +101,8 @@ const fake = http.createServer(async (req, res) => {
       osv_ok: body.p_osv_ok,
       truncated: body.p_truncated,
       result: body.p_result,
+      // As the database: a list only for an owner whose inventory is on.
+      packages: depSettings.get(body.p_owner) ? (body.p_packages ?? null) : null,
       created_at: new Date(Date.now() + scans.length).toISOString(),
     };
     scans.push(row);
@@ -99,15 +113,26 @@ const fake = http.createServer(async (req, res) => {
     const idq = url.searchParams.get('id') ?? '';
     const ids = idq.startsWith('in.(') ? idq.slice(4, -1).split(',') : idq ? [idq.replace(/^eq\./, '')] : null;
     let rows = scans.filter((s) => s.owner === owner && (!ids || ids.includes(s.id)));
+    if (url.searchParams.get('packages') === 'not.is.null') rows = rows.filter((s) => Array.isArray(s.packages));
     if (req.method === 'DELETE') {
       for (const r of rows) scans.splice(scans.indexOf(r), 1);
       return json(200, rows);
     }
+    if (req.method === 'PATCH') {
+      for (const r of rows) Object.assign(r, body);
+      return json(200, rows.map((r) => ({ id: r.id })));
+    }
     const before = url.searchParams.get('created_at')?.replace(/^lt\./, '');
     if (before) rows = rows.filter((s) => s.created_at < before);
     rows = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
-    const withResult = (url.searchParams.get('select') ?? '').includes('result');
-    rows = rows.slice(0, Number(url.searchParams.get('limit') ?? 100)).map(({ result, owner: _o, ...r }) => (withResult ? { ...r, result } : r));
+    const select = (url.searchParams.get('select') ?? '').split(',');
+    rows = rows
+      .slice(0, Number(url.searchParams.get('limit') ?? 100))
+      .map(({ result, packages, owner: _o, ...r }) => ({
+        ...r,
+        ...(select.includes('result') ? { result } : {}),
+        ...(select.includes('packages') ? { packages: packages ?? null } : {}),
+      }));
     return json(200, rows);
   }
   if (path === '/rest/v1/mcp_keys_public') {
@@ -489,6 +514,93 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
     { onlyExploitable: true },
   ).row;
   check('a filtered scan never reads as clean in history', filtered.vulnerable === 1 && filtered.result.onlyExploitable === true);
+}
+
+
+/* ---------- the dependency inventory ---------- */
+
+{
+  const { inventoryPackages, inventoryIndex } = await import('../src/lib/scanHistory.js');
+  const list = inventoryPackages([
+    { ecosystem: 'npm', name: 'lodash', version: '4.17.15' },
+    { ecosystem: 'npm', name: 'lodash', version: '4.17.15' },
+    { ecosystem: 'npm', name: 'react', version: '^18.0.0', approximate: true },
+    { ecosystem: 'npm', name: '', version: '1' },
+    { ecosystem: 'PyPI', name: 'requests', version: '2.19.0', purl: 'pkg:pypi/requests@2.19.0', extra: 'x' },
+  ]);
+  check('a kept list has each package once, and nothing but its coordinates',
+    JSON.stringify(list) === JSON.stringify([['npm', 'lodash', '4.17.15'], ['npm', 'react', '^18.0.0', 1], ['PyPI', 'requests', '2.19.0']]), JSON.stringify(list));
+
+  const index = inventoryIndex([
+    { id: 'a2', label: 'web', created_at: '2026-12-18T10:00:00Z', packages: [['npm', 'lodash', '4.17.15'], ['npm', 'minimist', '1.2.0'], ['npm', 'react', '18.2.0']],
+      result: {
+        packages: [
+          { package: 'lodash', ecosystem: 'npm', version: '4.17.15', upgradeTo: '4.17.21', vulnerabilities: [{ id: 'G1', severity: 'medium' }, { id: 'G2', severity: 'high', exploitation: { maturity: 'proof-of-concept' } }] },
+        ],
+        notExploitable: ['minimist@1.2.0'],
+      } },
+    { id: 'b1', label: 'admin', created_at: '2026-12-17T10:00:00Z', packages: [['npm', 'lodash', '4.17.21'], ['npm', 'react', '18.2.0']], result: {} },
+    { id: 'a1', label: 'web', created_at: '2026-12-01T10:00:00Z', packages: [['npm', 'left-pad', '1.0.0']], result: {} },
+  ]);
+  const byName = Object.fromEntries(index.packages.map((p) => [p.name, p]));
+  check('only the newest list of each project counts', index.projects.length === 2 && !byName['left-pad']);
+  check('exploit code at a known maturity reads as exploitable, worst severity kept',
+    byName.lodash.status === 'exploitable' && byName.lodash.versions[0].severity === 'high' && byName.lodash.versions[0].upgradeTo === '4.17.21');
+  check('a version hidden by "only exploitable" still reads as vulnerable', byName.minimist.status === 'vulnerable');
+  check('two versions of one package are drift; one version in two projects is not',
+    index.totals.drift === 1 && byName.react.versions.length === 1 && byName.react.versions[0].projects.length === 2);
+  check('the worst first', index.packages[0].name === 'lodash' && index.packages.at(-1).status === 'clean');
+  check('totals count packages, not versions', index.totals.packages === 3 && index.totals.vulnerable === 2 && index.totals.exploitable === 1);
+}
+
+{
+  const inv = async (token) => (await call(token, '/account/api/inventory')).json();
+  // The key from the top of this file was revoked on the way: a fresh one.
+  const minted = await (await call('token-alice', '/account/api/keys', { method: 'POST', body: { label: 'inventory ci' } })).json();
+  const keyCheck = () => deps(minted.key, {}, { 'X-Cvefeed-Client': 'cli/0.3.0' });
+
+  const off = await inv('token-alice');
+  check('the inventory is off until asked for', off.keepInventory === false && off.packages.length === 0);
+
+  recordBodies.length = 0;
+  await keyCheck();
+  check('a check with the inventory off sends no package list', recordBodies.length === 1 && !('p_packages' in recordBodies[0]));
+
+  const bad = await call('token-alice', '/account/api/inventory/settings', { method: 'PUT', body: { keepInventory: 'yes' } });
+  check('the setting must be true or false', bad.status === 400);
+  const signedOut = await call(null, '/account/api/inventory');
+  check('the inventory needs a sign-in', signedOut.status === 401);
+
+  const on = await call('token-alice', '/account/api/inventory/settings', { method: 'PUT', body: { keepInventory: true } });
+  check('it can be turned on', on.status === 200 && (await on.json()).keepInventory === true);
+
+  recordBodies.length = 0;
+  const res = await keyCheck();
+  const scanId = (await res.json()).scanId;
+  const kept = scans.find((s) => s.id === scanId);
+  check('a check with the inventory on keeps every package by name and version',
+    Array.isArray(kept?.packages) && kept.packages.some((t) => t[1] === 'secret-internal-pkg') && kept.packages.some((t) => t[1] === 'lodash'),
+    JSON.stringify(kept?.packages));
+  check('...and the lockfile itself is still never kept', !JSON.stringify(kept).includes('lockfileVersion'));
+  check('...nor the clean packages in the findings', !JSON.stringify(kept.result).includes('secret-internal-pkg'));
+
+  const filled = await inv('token-alice');
+  const lodash = filled.packages.find((p) => p.name === 'lodash');
+  check('the inventory lists what the check covered', filled.keepInventory && filled.packages.length === 2 && lodash?.status === 'vulnerable', JSON.stringify(filled.totals));
+  check('...under the project it was saved as', filled.projects.length === 1 && filled.projects[0].scanId === scanId);
+
+  const bob = await inv('token-bob');
+  check("someone else's inventory is empty, not yours", bob.keepInventory === false && bob.packages.length === 0);
+
+  const offAgain = await call('token-alice', '/account/api/inventory/settings', { method: 'PUT', body: { keepInventory: false } });
+  const offBody = await offAgain.json();
+  check('turning it off deletes every list kept', offBody.forgotten >= 1 && scans.every((s) => !s.packages));
+  const after = await inv('token-alice');
+  check('...and the inventory is empty again', after.keepInventory === false && after.packages.length === 0);
+
+  recordBodies.length = 0;
+  await keyCheck();
+  check('a check after turning it off keeps no list again', !('p_packages' in recordBodies[0]));
 }
 
 server.close();

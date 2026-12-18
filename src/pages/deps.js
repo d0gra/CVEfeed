@@ -100,7 +100,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       }
       <p class="dep-privacy">${
         gated
-          ? 'Your lockfile is never stored. Only package names and versions are sent upstream. Your history keeps the findings \u2014 what is vulnerable and what to upgrade to \u2014 visible only to you, and you can delete any scan.'
+          ? 'Your lockfile is never stored. Only package names and versions are sent upstream. Your history keeps the findings \u2014 what is vulnerable and what to upgrade to \u2014 and, only if you turn on the dependency inventory, the name and version of each package. Visible only to you, and you can delete any scan.'
           : 'Your manifest is used to run the query and is not stored. Only the package names and versions in it are sent upstream \u2014 never the rest of the file.'
       }</p>
     </form>

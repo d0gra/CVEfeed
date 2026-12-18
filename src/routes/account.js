@@ -18,6 +18,7 @@ import {
   accountSnapshot,
   activeKeys,
   deleteScans,
+  getDepSettings,
   getScan,
   issueKey,
   keyLabels,
@@ -25,13 +26,17 @@ import {
   keysCreatedSince,
   keysPerDay,
   listScans,
+  scanPackages,
   scanResults,
+  scansWithPackages,
+  setDepSettings,
   supabaseConfigured,
   updateKey,
   verifyUser,
 } from '../lib/supabaseAdmin.js';
 import { normalizeKeyLabel, sameLabel } from '../lib/keyLabel.js';
-import { findingsIndex } from '../lib/scanHistory.js';
+import { findingsIndex, inventoryIndex, projectName } from '../lib/scanHistory.js';
+import { forgetInventorySetting } from '../lib/inventorySetting.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -240,6 +245,64 @@ router.post('/api/scans/delete', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').json({ deleted: await deleteScans(req.user.userId, [...new Set(ids)]) });
   } catch (error) {
     historyError(res, error);
+  }
+});
+
+/* ---------- the dependency inventory ---------- */
+
+/** Inventory reads that fail because the migration is not applied say so. */
+function inventoryError(res, error) {
+  const missing = error?.code === '42P01' || error?.code === 'PGRST205' || error?.code === '42703' || /dep_account_settings|packages/.test(error?.message ?? '');
+  res.status(missing ? 503 : 502).json({
+    error: missing ? 'The dependency inventory is not available on this host yet.' : `Your dependency inventory could not be read: ${error.message}`,
+    code: missing ? 'inventory_unavailable' : 'inventory_error',
+  });
+}
+
+/**
+ * Every dependency in use across your projects: the newest kept package list
+ * of each, with what that check found. Says whether the inventory is on, and
+ * which projects have no list yet, so the page needs one request.
+ */
+router.get('/api/inventory', requireUser, async (req, res) => {
+  const owner = req.user.userId;
+  try {
+    const [{ keepInventory }, kept, recent] = await Promise.all([
+      getDepSettings(owner),
+      scansWithPackages(owner, { limit: 100 }),
+      listScans(owner, { limit: 100 }),
+    ]);
+    const newest = new Map();
+    for (const row of kept) if (!newest.has(projectName(row))) newest.set(projectName(row), row.id);
+    // A few at a time: each list can hold thousands of packages.
+    const ids = [...newest.values()];
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 10) rows.push(...(await scanPackages(owner, ids.slice(i, i + 10))));
+    rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const index = inventoryIndex(rows);
+    const listed = new Set(index.projects.map((p) => p.name));
+    const missing = [...new Set(recent.map(projectName))].filter((name) => !listed.has(name));
+    res.set('Cache-Control', 'no-store').json({ keepInventory, ...index, missing });
+  } catch (error) {
+    inventoryError(res, error);
+  }
+});
+
+/**
+ * Turn the inventory on or off: { "keepInventory": true | false }. Off also
+ * forgets every list already kept, and says how many.
+ */
+router.put('/api/inventory/settings', requireUser, async (req, res) => {
+  const keep = req.body?.keepInventory;
+  if (typeof keep !== 'boolean') {
+    return res.status(400).json({ error: 'Send { "keepInventory": true } or { "keepInventory": false }.', code: 'setting_invalid' });
+  }
+  try {
+    const done = await setDepSettings(req.user.userId, { keepInventory: keep });
+    forgetInventorySetting(req.user.userId);
+    res.set('Cache-Control', 'no-store').json(done);
+  } catch (error) {
+    inventoryError(res, error);
   }
 });
 
