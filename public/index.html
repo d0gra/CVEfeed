@@ -76,6 +76,11 @@
     </div>
   </div>
 
+  <div class="feed-scope" id="feed-scope" role="tablist" aria-label="Which vulnerabilities">
+    <button type="button" role="tab" data-scope="all" id="scope-all" aria-selected="true">All vulnerabilities</button>
+    <button type="button" role="tab" data-scope="mine" id="scope-mine" aria-selected="false"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2" width="11" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 5.5h6M5 8h6M5 10.5h3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>My dependencies<span class="feed-scope-n" id="scope-mine-n"></span></button>
+  </div>
+
   <form class="feed-search" id="feed-search" role="search" action="/feed" autocomplete="off">
     <label class="sr-only" for="feed-q">Search vulnerabilities</label>
     <div class="feed-search-box">
@@ -143,6 +148,27 @@
       </div>
 
       <div class="notices" id="notices"></div>
+
+      <!-- My dependencies: which projects, and how each gets the package. -->
+      <div class="mine-bar" id="mine-bar" hidden>
+        <select class="in mine-select" id="mine-project" aria-label="Project"><option value="">All projects</option></select>
+        <div class="seg" id="mine-rel" role="group" aria-label="Direct or transitive">
+          <button type="button" data-rel="" aria-pressed="true">All</button><button type="button" data-rel="direct" aria-pressed="false">Direct</button><button type="button" data-rel="transitive" aria-pressed="false">Transitive</button>
+        </div>
+        <span class="spacer"></span>
+        <span class="mine-asof" id="mine-asof"></span>
+        <a class="mine-link" href="/scans/inventory">Inventory →</a>
+      </div>
+
+      <!-- My dependencies, when there is nothing to match against yet. -->
+      <div class="mine-gate" id="mine-gate" hidden>
+        <div class="mine-gate-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 16 16"><rect x="2.5" y="2" width="11" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 5.5h6M5 8h6M5 10.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+        <div class="mine-gate-body">
+          <h2 class="sec-title" id="mine-gate-title"></h2>
+          <p id="mine-gate-text"></p>
+          <div class="mine-gate-actions" id="mine-gate-actions"></div>
+        </div>
+      </div>
 
       <!-- Shown when the term names a package. -->
       <div class="caveat info" id="dep-offer" hidden style="margin-bottom:12px">

@@ -166,24 +166,36 @@ const fake = http.createServer(async (req, res) => {
 });
 await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
 
-/* ---------- OSV, stubbed: lodash 4.17.15 has one advisory, the rest are clean ---------- */
+/* ---------- OSV, stubbed: lodash 4.17.15 and qs 6.10.0 have one advisory each, the rest are clean ---------- */
 
+const OSV_HITS = { 'lodash@4.17.15': 'GHSA-test-0000-0001', 'qs@6.10.0': 'GHSA-test-0000-0002' };
+const OSV_DETAIL = {
+  'GHSA-test-0000-0001': { name: 'lodash', summary: 'Prototype pollution in lodash', fixed: '4.17.21' },
+  'GHSA-test-0000-0002': { name: 'qs', summary: 'Prototype pollution in qs', fixed: '6.10.3' },
+};
+const osv = { down: false, batches: 0 };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url === 'https://api.osv.dev/v1/querybatch') {
+    osv.batches++;
+    if (osv.down) return new Response('{}', { status: 503 });
     const { queries } = JSON.parse(init.body);
-    const results = queries.map((q) =>
-      q.package.name === 'lodash' && q.version === '4.17.15' ? { vulns: [{ id: 'GHSA-test-0000-0001' }] } : {},
-    );
+    const results = queries.map((q) => {
+      const id = OSV_HITS[`${q.package.name}@${q.version}`];
+      return id ? { vulns: [{ id }] } : {};
+    });
     return new Response(JSON.stringify({ results }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
   if (url.startsWith('https://api.osv.dev/v1/vulns/')) {
+    const id = decodeURIComponent(url.split('/').pop());
+    const d = OSV_DETAIL[id];
+    if (!d) return new Response('{}', { status: 404 });
     return new Response(
       JSON.stringify({
-        id: 'GHSA-test-0000-0001',
-        summary: 'Prototype pollution in lodash',
-        affected: [{ package: { name: 'lodash', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }],
+        id,
+        summary: d.summary,
+        affected: [{ package: { name: d.name, ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: d.fixed }] }] }],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
@@ -601,6 +613,92 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   recordBodies.length = 0;
   await keyCheck();
   check('a check after turning it off keeps no list again', !('p_packages' in recordBodies[0]));
+}
+
+/* ---------- the feed, narrowed to my dependencies ---------- */
+
+{
+  const { resetMyFeedCache } = await import('../src/lib/myFeed.js');
+  resetMyFeedCache();
+  const mine = async (token, qs = '') => {
+    const res = await call(token, `/account/api/feed/mine${qs}`);
+    return { status: res.status, body: await res.json().catch(() => ({})), cache: res.headers.get('cache-control') };
+  };
+  const minted = await (await call('token-alice', '/account/api/keys', { method: 'POST', body: { label: 'my feed ci' } })).json();
+  // The hourly check budget is small in this suite, and spent by now.
+  const check2 = (manifest, label) => {
+    buckets.clear();
+    return call(minted.key, '/api/dependencies/check', { method: 'POST', body: { manifest, label } });
+  };
+
+  check('my feed needs a sign-in', (await mine(null)).status === 401);
+  const off = await mine('token-alice');
+  check('with the inventory off, my feed asks for it rather than guessing', off.status === 200 && off.body.keepInventory === false && !off.body.items);
+
+  await call('token-alice', '/account/api/inventory/settings', { method: 'PUT', body: { keepInventory: true } });
+  const none = await mine('token-alice');
+  check('on, but nothing checked yet: an empty feed with no projects', none.body.keepInventory === true && none.body.projects.length === 0 && none.body.items.length === 0);
+
+  const web = JSON.stringify({ lockfileVersion: 3, packages: {
+    '': { name: 'web', dependencies: { express: '^4', lodash: '^4' } },
+    'node_modules/express': { version: '4.18.2', dependencies: { 'body-parser': '1' } },
+    'node_modules/body-parser': { version: '1.20.1', dependencies: { qs: '6' } },
+    'node_modules/qs': { version: '6.10.0' },
+    'node_modules/lodash': { version: '4.17.15' },
+  } });
+  const admin = JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'admin', dependencies: { qs: '6' } }, 'node_modules/qs': { version: '6.10.0' } } });
+  const webScan = (await (await check2(web, 'acme/web/package-lock.json')).json()).scanId;
+  const adminScan = (await (await check2(admin, 'acme/admin/package-lock.json')).json()).scanId;
+
+  const all = await mine('token-alice', '?days=0');
+  const byId = Object.fromEntries((all.body.items ?? []).map((i) => [i.id ?? i.key, i]));
+  const qsItem = Object.values(byId).find((i) => i.affects?.some((a) => a.package === 'qs'));
+  const lodashItem = Object.values(byId).find((i) => i.affects?.some((a) => a.package === 'lodash'));
+  check('my feed holds the advisories that hit my exact versions, and only those',
+    all.status === 200 && all.body.items.length === 2 && qsItem && lodashItem && all.body.meta.mine === true, JSON.stringify(all.body.meta));
+  check('...is never cached by the browser', /no-store/.test(all.cache ?? ''));
+  check('...names both projects for the filter', all.body.projects.map((p) => p.name).sort().join() === 'acme/admin/package-lock.json,acme/web/package-lock.json');
+  const qsWeb = qsItem.affects.find((a) => a.project === 'acme/web/package-lock.json');
+  const qsAdmin = qsItem.affects.find((a) => a.project === 'acme/admin/package-lock.json');
+  check('a transitive hit says which project, and the chain that pulls it in',
+    qsWeb?.rel === 'transitive' && JSON.stringify(qsWeb.via) === '["express","body-parser"]' && qsWeb.scanId === webScan && qsWeb.version === '6.10.0', JSON.stringify(qsWeb));
+  check('the same package listed directly elsewhere says so, and comes first',
+    qsAdmin?.rel === 'direct' && qsAdmin.scanId === adminScan && qsItem.affects[0] === qsAdmin);
+  check('each hit carries the version that fixes it', qsWeb.fixedBy === '6.10.3' && lodashItem.affects[0].fixedBy === '4.17.21', JSON.stringify(lodashItem.affects));
+
+  const transitive = await mine('token-alice', '?days=0&rel=transitive');
+  check('only transitive: the qs advisory, through web only',
+    transitive.body.items.length === 1 && transitive.body.items[0].affects.length === 1 && transitive.body.items[0].affects[0].project === 'acme/web/package-lock.json');
+  const direct = await mine('token-alice', '?days=0&rel=direct');
+  check('only direct: both advisories, each where it is listed', direct.body.items.length === 2 && direct.body.items.every((i) => i.affects.every((a) => a.rel === 'direct')));
+  const adminOnly = await mine('token-alice', `?days=0&project=${encodeURIComponent('acme/admin/package-lock.json')}`);
+  check('one project: only what lands in it', adminOnly.body.items.length === 1 && adminOnly.body.meta.totalUnfiltered === 2);
+  const paged = await mine('token-alice', '?days=0&limit=1&page=2');
+  check('pages like the feed', paged.body.items.length === 1 && paged.body.meta.pages === 2 && paged.body.meta.page === 2);
+
+  const bob = await mine('token-bob', '?days=0');
+  check("someone else's feed shows none of mine", bob.body.keepInventory === false && !JSON.stringify(bob.body).includes('acme/'));
+
+  const batches = osv.batches;
+  await mine('token-alice', '?days=0&sort=newest');
+  check('a second look is served from the match already made', osv.batches === batches);
+
+  // A new check lands with a package OSV.dev was never asked about, and then
+  // OSV.dev goes down: the last full match stays, marked stale.
+  const owner = scans.find((r) => r.id === webScan).owner;
+  scans.push({ ...scans.find((r) => r.id === webScan), id: uuid(), created_at: new Date(Date.now() + 60_000).toISOString(),
+    packages: [['npm', 'lodash', '4.17.15', 2], ['npm', 'brand-new-pkg', '1.0.0', 2]], owner });
+  osv.down = true;
+  const stale = await mine('token-alice', '?days=0');
+  check('with OSV.dev down, the last full match is served and says it is stale',
+    stale.status === 200 && stale.body.meta.stale === true && stale.body.items.length === 2, JSON.stringify(stale.body.meta));
+
+  resetMyFeedCache();
+  const nothing = await mine('token-alice', '?days=0');
+  check('with OSV.dev down and nothing matched before, it says what could not be checked rather than "clean"',
+    nothing.status === 503 ? nothing.body.code === 'osv_unavailable' : Boolean(nothing.body.meta?.osvError) && !nothing.body.meta.stale,
+    `${nothing.status} ${JSON.stringify(nothing.body.meta ?? nothing.body)}`);
+  osv.down = false;
 }
 
 server.close();

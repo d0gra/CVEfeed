@@ -15,7 +15,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var PAGE = 100;
-  var state = { data: null, status: 'all', eco: '', project: '', q: '', shown: PAGE };
+  var state = { data: null, status: 'all', eco: '', project: '', rel: '', q: '', shown: PAGE };
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -146,6 +146,7 @@
     if (state.status === 'exploitable' && p.status !== 'exploitable') return false;
     if (state.status === 'drift' && p.versions.length < 2) return false;
     if (state.eco && p.ecosystem !== state.eco) return false;
+    if (state.rel && p.rel !== state.rel && !p.versions.some(function (v) { return v.paths.some(function (x) { return x.rel === state.rel; }); })) return false;
     if (state.project !== '') {
       var i = Number(state.project);
       if (!p.versions.some(function (v) { return v.projects.indexOf(i) !== -1; })) return false;
@@ -173,15 +174,35 @@
     return chip;
   }
 
+  // How a project gets this package: "Direct", or "via a › b".
+  function relTag(path) {
+    if (!path || !path.rel) return null;
+    if (path.rel === 'direct') return el('span', 'inv-rel is-direct', 'Direct');
+    var via = path.via || [];
+    var tag = el('span', 'inv-rel is-transitive', via.length ? 'via ' + via.join(' \u203a ') : 'Transitive');
+    tag.title = via.length ? 'Transitive: pulled in by ' + via.join(' \u203a ') : 'Transitive';
+    return tag;
+  }
+
   function usedBy(p, projects) {
     var seen = [];
-    p.versions.forEach(function (v) { v.projects.forEach(function (i) { if (seen.indexOf(i) === -1) seen.push(i); }); });
+    var how = {};
+    p.versions.forEach(function (v) {
+      v.projects.forEach(function (i, k) {
+        if (seen.indexOf(i) === -1) seen.push(i);
+        if (!how[i] || (v.paths[k] && v.paths[k].rel === 'direct')) how[i] = v.paths[k];
+      });
+    });
     var cell = el('div', 'inv-used');
     seen.slice(0, 2).forEach(function (i) {
+      var line = el('div', 'inv-use');
       var a = el('a', 'inv-proj', projects[i].name);
       a.href = '/scans/' + encodeURIComponent(projects[i].scanId);
       a.title = projects[i].name + ' · checked ' + when(projects[i].at);
-      cell.appendChild(a);
+      line.appendChild(a);
+      var tag = relTag(how[i]);
+      if (tag) line.appendChild(tag);
+      cell.appendChild(line);
     });
     if (seen.length > 2) {
       var more = el('span', 'inv-proj-more', '+' + (seen.length - 2) + ' more');
@@ -222,6 +243,7 @@
     var more = $('inv-more');
     more.hidden = list.length <= state.shown;
     more.textContent = 'Show ' + Math.min(PAGE, list.length - state.shown).toLocaleString() + ' more';
+    $('inv-rel-note').hidden = !(data.totals.unknownRelation && data.totals.unknownRelation === data.totals.packages);
     $('inv-showing').textContent = list.length === data.packages.length
       ? plural(list.length, 'package')
       : list.length.toLocaleString() + ' of ' + plural(data.packages.length, 'package');
@@ -257,6 +279,7 @@
   });
   $('inv-eco').addEventListener('change', function () { state.eco = this.value; state.shown = PAGE; rows(); });
   $('inv-project').addEventListener('change', function () { state.project = this.value; state.shown = PAGE; rows(); });
+  $('inv-rel').addEventListener('change', function () { state.rel = this.value; state.shown = PAGE; rows(); });
   var typing;
   $('inv-q').addEventListener('input', function () {
     var input = this;
@@ -264,8 +287,8 @@
     typing = setTimeout(function () { state.q = input.value.trim().toLowerCase(); state.shown = PAGE; rows(); }, 120);
   });
   $('inv-reset').addEventListener('click', function () {
-    state.eco = ''; state.project = ''; state.q = '';
-    $('inv-eco').value = ''; $('inv-project').value = ''; $('inv-q').value = '';
+    state.eco = ''; state.project = ''; state.rel = ''; state.q = '';
+    $('inv-eco').value = ''; $('inv-project').value = ''; $('inv-rel').value = ''; $('inv-q').value = '';
     setStatus('all');
   });
   $('inv-more').addEventListener('click', function () { state.shown += PAGE; rows(); });
@@ -317,12 +340,13 @@
   $('inv-export').addEventListener('click', function () {
     var data = state.data;
     if (!data) return;
-    var lines = [['ecosystem', 'package', 'version', 'status', 'advisories', 'fixed_in', 'projects'].join(',')];
+    var lines = [['ecosystem', 'package', 'version', 'status', 'advisories', 'fixed_in', 'projects', 'how'].join(',')];
     data.packages.filter(matches).forEach(function (p) {
       p.versions.forEach(function (v) {
         lines.push([
           p.ecosystem, p.name, v.version, v.status, v.advisories || 0, v.upgradeTo || '',
           v.projects.map(function (i) { return data.projects[i].name; }).join('; '),
+          v.paths.map(function (x) { return !x.rel ? 'unknown' : x.rel === 'direct' ? 'direct' : 'via ' + (x.via || []).join(' > '); }).join('; '),
         ].map(csvCell).join(','));
       });
     });

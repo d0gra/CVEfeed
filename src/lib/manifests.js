@@ -121,6 +121,73 @@ export function coerceVersion(specifier) {
   return { version: match[0], approximate: !exact };
 }
 
+/* ---------- the dependency graph ---------- */
+
+/**
+ * Which packages a project lists itself, and what pulls in the rest.
+ *
+ * A parser that can read the graph gives each entry an `id` (unique within
+ * that file) and `children` (ids it depends on), and may name `roots` - the
+ * ids the project depends on directly - and `selves`, the project's own
+ * packages (a Cargo workspace member), which are neither. With no roots the
+ * packages nothing depends on are taken as direct. A breadth-first walk from
+ * there gives every entry `direct` (true, false, or null when unreachable)
+ * and `parentIndex`, the nearest entry that pulls it in, so the shortest
+ * path back to a direct dependency can be told.
+ *
+ * Entries that already say `direct` (go.mod, package.json) are left alone.
+ */
+export function relate(found, { roots, selves = [] } = {}) {
+  const byId = new Map();
+  found.forEach((entry, i) => {
+    if (entry.id !== undefined && !byId.has(entry.id)) byId.set(entry.id, i);
+  });
+  if (!byId.size) return found;
+
+  const self = new Set(selves.map((id) => byId.get(id)).filter((i) => i !== undefined));
+  let start = (roots ?? []).map((id) => byId.get(id)).filter((i) => i !== undefined);
+  if (!roots) {
+    const pulled = new Set();
+    found.forEach((entry) => (entry.children ?? []).forEach((c) => pulled.add(byId.get(c))));
+    start = found.map((_, i) => i).filter((i) => !pulled.has(i) && !self.has(i));
+  }
+
+  const seen = new Set();
+  const queue = [];
+  for (const i of start) {
+    if (seen.has(i)) continue;
+    seen.add(i);
+    found[i].direct = true;
+    queue.push(i);
+  }
+  for (const i of self) {
+    if (seen.has(i)) continue;
+    seen.add(i);
+    queue.push(i);
+  }
+  while (queue.length) {
+    const i = queue.shift();
+    for (const c of found[i].children ?? []) {
+      const j = byId.get(c);
+      if (j === undefined || seen.has(j)) continue;
+      seen.add(j);
+      if (self.has(i)) found[j].direct = true;
+      else {
+        found[j].direct = false;
+        found[j].parentIndex = i;
+      }
+      queue.push(j);
+    }
+  }
+  found.forEach((entry, i) => {
+    if (!seen.has(i) && entry.direct === undefined) entry.direct = null;
+  });
+  return found;
+}
+
+/** Names compare loosely where the registry does: PyPI and Composer. */
+const looseName = (name) => String(name).toLowerCase().replace(/[-_.]+/g, '-');
+
 /* ---------- parsers ---------- */
 
 /** Every parser yields { name, version, approximate? } or records a skip. */
@@ -140,11 +207,13 @@ function parsePackageJson(text) {
         skipped.push({ name, reason: `No concrete version in "${String(specifier).slice(0, 40)}".` });
         continue;
       }
-      found.push({ name, ...coerced });
+      found.push({ name, ...coerced, direct: true });
     }
   }
   return { found, skipped };
 }
+
+const NPM_DEP_BLOCKS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 
 function parsePackageLock(text) {
   const json = JSON.parse(text);
@@ -152,26 +221,63 @@ function parsePackageLock(text) {
 
   // v2 and v3 keep a flat map keyed by install path.
   if (json?.packages && typeof json.packages === 'object') {
-    for (const [path, entry] of Object.entries(json.packages)) {
+    const all = json.packages;
+    // Where Node would find `name` when required from the package at `from`:
+    // its own node_modules first, then each one further up.
+    const resolve = (from, name) => {
+      let base = from;
+      for (;;) {
+        const candidate = `${base ? `${base}/` : ''}node_modules/${name}`;
+        if (all[candidate]) return candidate;
+        if (!base) return null;
+        const up = base.lastIndexOf('/node_modules/');
+        base = up >= 0 ? base.slice(0, up) : '';
+      }
+    };
+    const childrenOf = (path, entry, blocks) =>
+      blocks.flatMap((block) => Object.keys(entry?.[block] ?? {})).map((name) => resolve(path, name)).filter(Boolean);
+
+    for (const [path, entry] of Object.entries(all)) {
       if (!path || !entry?.version || entry.link) continue;
       // "node_modules/a/node_modules/b" -> "b"; scopes keep their slash.
       const name = entry.name ?? path.split('node_modules/').pop();
-      if (name) found.push({ name, version: entry.version });
+      if (name) found.push({ name, version: entry.version, id: path, children: childrenOf(path, entry, NPM_DEP_BLOCKS) });
     }
+    // The project's own dependencies, and its workspaces' (paths outside
+    // node_modules), are the direct ones.
+    const owners = Object.entries(all).filter(([path]) => !path.includes('node_modules/'));
+    const roots = owners.flatMap(([path, entry]) => childrenOf(path, entry, ['devDependencies', ...NPM_DEP_BLOCKS]));
+    const selves = owners.map(([path]) => path).filter(Boolean);
+    return { found: relate(found, { roots, selves }), skipped: [] };
   }
 
-  // v1 nests them instead.
-  const walk = (deps) => {
+  // v1 nests them instead, and says what each needs under `requires`.
+  const walk = (deps, scope) => {
     for (const [name, entry] of Object.entries(deps ?? {})) {
+      const id = `${scope}>${name}`;
       if (entry?.version && !/^(?:[a-z+]+:|github:)/i.test(entry.version)) {
-        found.push({ name, version: entry.version });
+        found.push({ name, version: entry.version, id, scope: id, requires: Object.keys(entry.requires ?? {}) });
       }
-      if (entry?.dependencies) walk(entry.dependencies);
+      if (entry?.dependencies) walk(entry.dependencies, id);
     }
   };
-  if (!json?.packages) walk(json?.dependencies);
+  walk(json?.dependencies, '');
+  const ids = new Set(found.map((f) => f.id));
+  for (const entry of found) {
+    entry.children = entry.requires
+      .map((name) => {
+        // Its own nested copy first, then each enclosing scope's.
+        for (let scope = entry.scope; ; scope = scope.slice(0, scope.lastIndexOf('>'))) {
+          if (ids.has(`${scope}>${name}`)) return `${scope}>${name}`;
+          if (!scope) return null;
+        }
+      })
+      .filter(Boolean);
+    delete entry.requires;
+    delete entry.scope;
+  }
 
-  return { found, skipped: [] };
+  return { found: relate(found), skipped: [] };
 }
 
 function parsePipfileLock(text) {
@@ -197,45 +303,108 @@ function parseComposerLock(text) {
   for (const block of ['packages', 'packages-dev']) {
     for (const entry of json?.[block] ?? []) {
       const coerced = coerceVersion(entry?.version);
-      if (entry?.name && coerced) found.push({ name: entry.name, version: coerced.version });
+      if (!entry?.name || !coerced) continue;
+      // php, ext-*, lib-* are the platform, not packages.
+      const children = Object.keys(entry.require ?? {}).filter((n) => n.includes('/')).map(looseName);
+      found.push({ name: entry.name, version: coerced.version, id: looseName(entry.name), children });
     }
   }
-  return { found, skipped: [] };
+  return { found: relate(found), skipped: [] };
 }
 
 function parseYarnLock(text) {
   const found = [];
   // v1: `"lodash@^4.17.15":` then an indented `version "4.17.21"`.
   // Berry: `"lodash@npm:^4.17.15":` then `version: 4.17.21`.
-  let names = [];
+  // Each entry's `dependencies:` block names what it needs by the same
+  // specifiers the headers use, which is how the graph is joined up.
+  const specOwner = new Map(); // "name@range" -> entry id
+  let current = null; // { specs, name, version, deps, inDeps }
+  const flush = () => {
+    if (current?.name && current.version) {
+      const id = current.specs[0];
+      for (const spec of current.specs) specOwner.set(spec, id);
+      found.push({ name: current.name, version: current.version, id, wants: current.deps });
+    }
+    current = null;
+  };
+  const unquote = (v) => v.trim().replace(/^"|"$/g, '');
+
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trimEnd();
-    if (!line || line.startsWith('#')) continue;
+    if (!line || line.trimStart().startsWith('#')) continue;
 
     if (!/^\s/.test(line) && line.endsWith(':')) {
-      // A header lists every specifier resolving to this one entry; the name
-      // is the same in all of them, so the first is enough.
-      const first = line.slice(0, -1).split(',')[0].trim().replace(/^"|"$/g, '');
+      flush();
+      // A header lists every specifier resolving to this one entry.
+      const specs = line.slice(0, -1).split(',').map(unquote).filter(Boolean);
       // Strip the specifier: everything from the last @ that is not the scope's.
-      const at = first.lastIndexOf('@');
-      names = at > 0 ? [first.slice(0, at)] : [];
+      const at = specs[0]?.lastIndexOf('@') ?? -1;
+      current = at > 0 ? { specs, name: specs[0].slice(0, at), version: null, deps: [], inDeps: false } : null;
       continue;
     }
+    if (!current) continue;
 
+    const indent = line.length - line.trimStart().length;
     const version = line.match(/^\s+version:?\s+"?([^"\s]+)"?$/);
-    if (version && names.length) {
-      for (const name of names) found.push({ name, version: version[1] });
-      names = [];
+    if (version && indent <= 2) {
+      current.version = version[1];
+      current.inDeps = false;
+      continue;
+    }
+    if (/^\s+(?:dependencies|optionalDependencies):\s*$/.test(line)) {
+      current.inDeps = true;
+      continue;
+    }
+    if (indent <= 2) {
+      current.inDeps = false;
+      continue;
+    }
+    if (current.inDeps) {
+      // v1: `    debug "^4.1.0"`; berry: `    debug: "npm:^4.1.0"`.
+      const dep = line.trim().match(/^("?[^"\s:]+"?):?\s+(.+)$/);
+      if (dep) current.deps.push([unquote(dep[1]), unquote(dep[2])]);
     }
   }
-  return { found, skipped: [] };
+  flush();
+
+  for (const entry of found) {
+    entry.children = entry.wants
+      .map(([name, range]) => specOwner.get(`${name}@${range}`) ?? specOwner.get(`${name}@npm:${range}`))
+      .filter(Boolean);
+    delete entry.wants;
+  }
+  return { found: relate(found), skipped: [] };
 }
 
 function parseRequirements(text) {
   const found = [];
   const skipped = [];
+  // pip-compile writes, under each pin, what brought it in:
+  //   "    # via flask", or "    # via" then "    #   flask" lines, and
+  //   "    # via -r requirements.in" for what the project asked for itself.
+  let last = null;
+  let inVia = false;
+  let sawVia = false;
+  const via = (entry, what) => {
+    const name = what.trim();
+    if (!name) return;
+    sawVia = true;
+    if (/^-r\b|^-c\b|\.in$|\.txt$/.test(name)) entry.selfVia = true;
+    else entry.viaNames.push(looseName(name.split(/\s/)[0]));
+  };
 
   for (const raw of text.split(/\r?\n/)) {
+    const comment = raw.match(/^\s+#\s*(via\b)?\s*(.*)$/);
+    if (comment && last) {
+      if (comment[1]) {
+        inVia = true;
+        via(last, comment[2]);
+      } else if (inVia) via(last, comment[2]);
+      continue;
+    }
+    inVia = false;
+
     // Comments, blank lines, pip flags and includes.
     const line = raw.split(/\s+#|^#/)[0].trim();
     if (!line || line.startsWith('-') || line.startsWith('#')) continue;
@@ -249,18 +418,41 @@ function parseRequirements(text) {
 
     const pinned = rest.match(/===?\s*([^,;\s]+)/);
     if (pinned) {
-      found.push({ name, version: pinned[1] });
+      last = { name, version: pinned[1], id: looseName(name), viaNames: [] };
+      found.push(last);
       continue;
     }
     const coerced = rest ? coerceVersion(rest) : null;
     if (coerced) {
-      found.push({ name, version: coerced.version, approximate: true });
+      last = { name, version: coerced.version, approximate: true, id: looseName(name), viaNames: [] };
+      found.push(last);
       continue;
     }
+    last = null;
     skipped.push({ name, reason: rest ? `Unpinned specifier "${rest.slice(0, 30)}".` : 'No version given.' });
   }
 
-  return { found, skipped };
+  // Without pip-compile's notes there is no telling what is direct.
+  if (!sawVia) {
+    for (const entry of found) {
+      delete entry.id;
+      delete entry.viaNames;
+    }
+    return { found, skipped };
+  }
+  const byName = new Map(found.map((f) => [f.id, f]));
+  for (const entry of found) {
+    for (const name of entry.viaNames) {
+      const parent = byName.get(name);
+      if (parent) (parent.children ??= []).push(entry.id);
+    }
+  }
+  const roots = found.filter((f) => f.selfVia).map((f) => f.id);
+  for (const entry of found) {
+    delete entry.viaNames;
+    delete entry.selfVia;
+  }
+  return { found: relate(found, { roots }), skipped };
 }
 
 function parseGoMod(text) {
@@ -270,6 +462,8 @@ function parseGoMod(text) {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.split('//')[0].trim();
     if (!line) continue;
+    // Go marks what the module does not import itself.
+    const direct = !/\/\/\s*indirect\b/.test(raw);
 
     if (/^require\s*\($/.test(line)) {
       inBlock = true;
@@ -282,14 +476,14 @@ function parseGoMod(text) {
 
     const single = line.match(/^require\s+(\S+)\s+(v\S+)$/);
     if (single) {
-      found.push({ name: single[1], version: single[2].replace(/^v/, '') });
+      found.push({ name: single[1], version: single[2].replace(/^v/, ''), direct });
       continue;
     }
     if (inBlock) {
       const entry = line.match(/^(\S+)\s+(v\S+)$/);
       // Replace/exclude directives sit outside the require block, so anything
       // in here with two fields is a module requirement.
-      if (entry) found.push({ name: entry[1], version: entry[2].replace(/^v/, '') });
+      if (entry) found.push({ name: entry[1], version: entry[2].replace(/^v/, ''), direct });
     }
   }
   return { found, skipped: [] };
@@ -303,59 +497,130 @@ function parseGoMod(text) {
 function parseTomlLock(text) {
   const found = [];
   let current = null;
+  let table = null; // the [package.*] sub-table being read, if any
+  let inDepsArray = false; // Cargo's multi-line `dependencies = [`
 
   const flush = () => {
-    if (current?.name && current.version) found.push({ name: current.name, version: current.version });
+    if (current?.name && current.version) {
+      found.push({ name: current.name, version: current.version, source: current.source ?? null, wants: current.wants });
+    }
     current = null;
+    table = null;
+    inDepsArray = false;
+  };
+  const cargoDeps = (chunk) => {
+    for (const m of chunk.matchAll(/"([^"]+)"/g)) current.wants.push(m[1]);
   };
 
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (/^\[\[(?:package|tool\.poetry\.)/.test(line) || line === '[[package]]') {
       flush();
-      current = {};
+      current = { wants: [] };
       continue;
     }
-    // Any other table ends the current package.
+    if (inDepsArray) {
+      cargoDeps(line);
+      if (line.includes(']')) inDepsArray = false;
+      continue;
+    }
+    // A sub-table of the package (poetry's [package.dependencies]) keeps it
+    // open; any other table ends it.
     if (line.startsWith('[') && !line.startsWith('[[')) {
+      if (current && /^\[package\.[A-Za-z-]+\]$/.test(line)) {
+        table = line.slice(9, -1);
+        continue;
+      }
       flush();
       continue;
     }
     if (!current) continue;
 
-    const field = line.match(/^(name|version)\s*=\s*"([^"]+)"/);
-    if (field) current[field[1]] = field[2];
+    if (table) {
+      if (table === 'dependencies') {
+        const dep = line.match(/^"?([A-Za-z0-9._-]+)"?\s*=/);
+        if (dep && !current.wants.includes(dep[1]) && dep[1].toLowerCase() !== 'python') current.wants.push(dep[1]);
+      }
+      continue;
+    }
+    const field = line.match(/^(name|version|source)\s*=\s*"([^"]+)"/);
+    if (field) {
+      current[field[1]] = field[2];
+      continue;
+    }
+    const deps = line.match(/^dependencies\s*=\s*\[(.*)$/);
+    if (deps) {
+      cargoDeps(deps[1]);
+      inDepsArray = !deps[1].includes(']');
+    }
   }
   flush();
 
-  return { found, skipped: [] };
+  // Cargo names a dependency "name" when one version is locked, else
+  // "name version"; poetry by name alone.
+  const byName = new Map();
+  found.forEach((f) => {
+    f.id = `${looseName(f.name)} ${f.version}`;
+    if (!byName.has(looseName(f.name))) byName.set(looseName(f.name), []);
+    byName.get(looseName(f.name)).push(f.id);
+  });
+  for (const f of found) {
+    f.children = f.wants
+      .map((w) => {
+        const [n, v] = w.split(' ');
+        const ids = byName.get(looseName(n)) ?? [];
+        return v ? ids.find((id) => id === `${looseName(n)} ${v}`) : ids[0];
+      })
+      .filter(Boolean);
+    delete f.wants;
+  }
+  // A Cargo package with no source is the workspace's own crate: what it
+  // needs is direct. Poetry has no such entry, so the roots are inferred.
+  const isCargo = found.some((f) => f.source);
+  const selves = isCargo ? found.filter((f) => !f.source).map((f) => f.id) : [];
+  for (const f of found) delete f.source;
+  return { found: isCargo ? relate(found, { roots: [], selves }) : relate(found), skipped: [] };
 }
 
 function parseGemfileLock(text) {
   const found = [];
+  const roots = [];
   let inSpecs = false;
+  let inDependencies = false;
+  let last = null;
 
   for (const raw of text.split(/\r?\n/)) {
     if (/^\s*specs:\s*$/.test(raw)) {
       inSpecs = true;
       continue;
     }
-    // A new top-level section ends the spec list.
+    // A new top-level section ends the spec list; DEPENDENCIES is what the
+    // Gemfile asks for itself.
     if (/^\S/.test(raw)) {
       inSpecs = false;
+      inDependencies = raw.trim() === 'DEPENDENCIES';
+      continue;
+    }
+    if (inDependencies) {
+      const dep = raw.match(/^ {2}([^\s!(]+)/);
+      if (dep) roots.push(dep[1].toLowerCase());
       continue;
     }
     if (!inSpecs) continue;
 
-    // Four-space entries are the gems themselves; six-space ones are their
-    // dependency constraints, which carry no resolved version.
+    // Four-space entries are the gems themselves; six-space ones are what
+    // each needs, by name, with a constraint rather than a version.
     const entry = raw.match(/^ {4}(\S+) \(([^)]+)\)\s*$/);
     if (entry) {
       const coerced = coerceVersion(entry[2]);
-      if (coerced) found.push({ name: entry[1], version: coerced.version });
+      last = coerced ? { name: entry[1], version: coerced.version, id: entry[1].toLowerCase(), children: [] } : null;
+      if (last) found.push(last);
+      continue;
     }
+    const need = raw.match(/^ {6}(\S+)/);
+    if (need && last) last.children.push(need[1].toLowerCase());
   }
-  return { found, skipped: [] };
+  return { found: relate(found, roots.length ? { roots } : {}), skipped: [] };
 }
 
 const PARSERS = {
@@ -448,22 +713,40 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
   const packages = [];
   let truncated = 0;
 
-  for (const entry of parsed.found) {
+  const found = parsed.found;
+  const kept = new Map(); // key -> index in packages
+  for (const entry of found) {
     const name = String(entry.name ?? '').trim();
     if (!name || !entry.version) continue;
     const key = `${eco}|${name}|${entry.version}`;
-    if (seen.has(key)) continue;
+    const parent = Number.isInteger(entry.parentIndex) ? found[entry.parentIndex] : null;
+    if (seen.has(key)) {
+      // Installed in several places: direct if the project asks for it
+      // anywhere, otherwise the first place that says what pulled it in.
+      const pkg = packages[kept.get(key)];
+      if (pkg && entry.direct === true && pkg.direct !== true) {
+        pkg.direct = true;
+        delete pkg.parent;
+      } else if (pkg && pkg.direct !== true && entry.direct === false && !pkg.parent && parent) {
+        pkg.direct = false;
+        pkg.parent = { name: parent.name, version: String(parent.version).replace(/^v/, '') };
+      }
+      continue;
+    }
     seen.add(key);
 
     if (packages.length >= max) {
       truncated += 1;
       continue;
     }
+    kept.set(key, packages.length);
     packages.push({
       name,
       ecosystem: eco,
       version: String(entry.version).replace(/^v/, ''),
       ...(entry.approximate ? { approximate: true } : {}),
+      ...(typeof entry.direct === 'boolean' ? { direct: entry.direct } : {}),
+      ...(entry.direct === false && parent ? { parent: { name: parent.name, version: String(parent.version).replace(/^v/, '') } } : {}),
     });
   }
 

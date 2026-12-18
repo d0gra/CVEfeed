@@ -82,6 +82,8 @@ export function inventoryPage({ origin, assetVersion, supabaseUrl }) {
           </div>
           <div class="inv-subbar">
             <div class="showing" id="inv-showing" role="status"></div>
+            <p class="small faint inv-rel-note" id="inv-rel-note" hidden>Direct or transitive shows from each project's next check.</p>
+            <select class="in inv-select" id="inv-rel" aria-label="Direct or transitive"><option value="">Direct and transitive</option><option value="direct">Direct only</option><option value="transitive">Transitive only</option></select>
             <select class="in inv-select" id="inv-eco" aria-label="Ecosystem"><option value="">All ecosystems</option></select>
             <select class="in inv-select" id="inv-project" aria-label="Project"><option value="">All projects</option></select>
           </div>

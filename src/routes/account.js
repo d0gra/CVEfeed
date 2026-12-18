@@ -26,9 +26,7 @@ import {
   keysCreatedSince,
   keysPerDay,
   listScans,
-  scanPackages,
   scanResults,
-  scansWithPackages,
   setDepSettings,
   supabaseConfigured,
   updateKey,
@@ -37,6 +35,7 @@ import {
 import { normalizeKeyLabel, sameLabel } from '../lib/keyLabel.js';
 import { findingsIndex, inventoryIndex, projectName } from '../lib/scanHistory.js';
 import { forgetInventorySetting } from '../lib/inventorySetting.js';
+import { latestLists, myFeed } from '../lib/myFeed.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -267,22 +266,36 @@ function inventoryError(res, error) {
 router.get('/api/inventory', requireUser, async (req, res) => {
   const owner = req.user.userId;
   try {
-    const [{ keepInventory }, kept, recent] = await Promise.all([
+    const [{ keepInventory }, rows, recent] = await Promise.all([
       getDepSettings(owner),
-      scansWithPackages(owner, { limit: 100 }),
+      latestLists(owner),
       listScans(owner, { limit: 100 }),
     ]);
-    const newest = new Map();
-    for (const row of kept) if (!newest.has(projectName(row))) newest.set(projectName(row), row.id);
-    // A few at a time: each list can hold thousands of packages.
-    const ids = [...newest.values()];
-    const rows = [];
-    for (let i = 0; i < ids.length; i += 10) rows.push(...(await scanPackages(owner, ids.slice(i, i + 10))));
-    rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
     const index = inventoryIndex(rows);
     const listed = new Set(index.projects.map((p) => p.name));
     const missing = [...new Set(recent.map(projectName))].filter((name) => !listed.has(name));
     res.set('Cache-Control', 'no-store').json({ keepInventory, ...index, missing });
+  } catch (error) {
+    inventoryError(res, error);
+  }
+});
+
+/**
+ * The feed, narrowed to advisories that affect your own packages - direct and
+ * transitive - with the projects each one lands in. Takes the feed's filters,
+ * plus project= and rel=direct|transitive.
+ */
+router.get('/api/feed/mine', requireUser, async (req, res) => {
+  try {
+    const query = Object.fromEntries(Object.entries(req.query).filter(([, v]) => typeof v === 'string'));
+    const answer = await myFeed(req.user.userId, query);
+    if (answer.meta?.osvError && !answer.meta.stale && !answer.items.length && answer.meta.totalUnfiltered === 0) {
+      return res.status(503).set('Cache-Control', 'no-store').json({
+        error: `Your dependencies could not be checked just now: ${answer.meta.osvError}`,
+        code: 'osv_unavailable',
+      });
+    }
+    res.set('Cache-Control', 'no-store').json(answer);
   } catch (error) {
     inventoryError(res, error);
   }

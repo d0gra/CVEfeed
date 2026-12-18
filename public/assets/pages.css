@@ -1306,10 +1306,14 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
 .inv-ver.is-exploitable { background: var(--crit-bg); color: var(--crit-text); border-color: transparent; }
 .inv-ver-n { color: var(--faint); }
 .inv-ver-up { color: var(--low-text); }
-.inv-used { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 12.5px; max-width: 300px; }
+.inv-used { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12.5px; max-width: 340px; }
 .inv-proj { color: var(--text-2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inv-proj:hover { color: var(--text); }
 .inv-proj-more { color: var(--faint); cursor: default; }
+.inv-use { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.inv-rel { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.inv-rel.is-direct { color: var(--accent); }
+.inv-rel-note { margin: 0; flex-basis: 100%; }
 .inv-more-wrap { text-align: center; margin: 14px 0 0; }
 .inv-missing { margin-top: 16px; }
 .inv-foot { margin-top: 20px; }

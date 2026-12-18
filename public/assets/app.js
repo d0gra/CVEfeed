@@ -22,7 +22,7 @@ const SOURCES = [
   { id: 'kev', label: 'CISA KEV', short: 'KEV' },
   { id: 'cisa', label: 'CISA advisories', short: 'CISA' },
 ];
-const SOURCE_SHORT = Object.fromEntries(SOURCES.map((s) => [s.id, s.short]));
+const SOURCE_SHORT = { ...Object.fromEntries(SOURCES.map((s) => [s.id, s.short])), osv: 'OSV' };
 
 // Ordered by how directly each answers "could someone exploit this today".
 const EXPLOIT_SIGNALS = [
@@ -79,7 +79,20 @@ const dom = {
   aiNoteText: el('ai-note-text'),
   aiNoteMore: el('ai-note-more'),
   reset: el('reset'),
+  stats: el('stats'),
+  scope: el('feed-scope'),
+  scopeMineN: el('scope-mine-n'),
+  mineBar: el('mine-bar'),
+  mineProject: el('mine-project'),
+  mineRel: el('mine-rel'),
+  mineAsof: el('mine-asof'),
+  mineGate: el('mine-gate'),
+  mineGateTitle: el('mine-gate-title'),
+  mineGateText: el('mine-gate-text'),
+  mineGateActions: el('mine-gate-actions'),
+  tableWrap: document.querySelector('#results .tablewrap'),
 };
+const EMPTY_HTML = dom.empty.innerHTML;
 
 const state = {
   q: '',
@@ -96,6 +109,11 @@ const state = {
   exploit: new Set(),
   page: 1,
   limit: 50,
+  // My dependencies: the feed narrowed to what affects the account's own
+  // packages, from the dependency inventory.
+  mine: false,
+  project: '',
+  rel: '',
 };
 
 let lastPayload = null;
@@ -182,13 +200,19 @@ const epssText = (item) => (Number.isFinite(item.epss) && item.epss > 0 ? `EPSS 
 
 /* ---------- URL state ---------- */
 
+/** What an advisory affecting your packages is worth does not age out in a week. */
+const defaultDays = () => (state.q || state.mine ? 0 : DEFAULTS.days);
+
 function readUrl() {
   const p = new URLSearchParams(location.search);
   state.q = p.get('q') ?? '';
   state.match = p.get('match') === 'words' ? 'words' : '';
   state.sort = p.get('sort') ?? DEFAULTS.sort;
+  state.mine = p.get('mine') === '1';
+  state.project = state.mine ? (p.get('project') ?? '') : '';
+  state.rel = state.mine && ['direct', 'transitive'].includes(p.get('rel')) ? p.get('rel') : '';
   const days = p.get('days');
-  state.days = days === null ? (state.q ? 0 : DEFAULTS.days) : Number.parseInt(days, 10) || 0;
+  state.days = days === null ? defaultDays() : Number.parseInt(days, 10) || 0;
   state.exploited = p.get('exploited') === '1';
   state.page = Math.max(Number.parseInt(p.get('page') ?? '1', 10) || 1, 1);
   state.severity = new Set((p.get('severity') ?? '').split(',').filter(Boolean));
@@ -207,11 +231,13 @@ function stackParam() {
 
 function params({ forApi = false } = {}) {
   const p = new URLSearchParams();
+  if (state.mine && !forApi) p.set('mine', '1');
+  if (state.mine && state.project) p.set('project', state.project);
+  if (state.mine && state.rel) p.set('rel', state.rel);
   if (state.q) p.set('q', state.q);
   if (state.match) p.set('match', state.match);
   if (forApi || state.sort !== DEFAULTS.sort) p.set('sort', state.sort);
-  const defaultDays = state.q ? 0 : DEFAULTS.days;
-  if (forApi ? state.days : state.days !== defaultDays) p.set('days', String(state.days));
+  if (forApi ? state.days : state.days !== defaultDays()) p.set('days', String(state.days));
   if (state.exploited) p.set('exploited', '1');
   if (state.severity.size) p.set('severity', [...state.severity].join(','));
   if (state.source.size) p.set('source', [...state.source].join(','));
@@ -340,6 +366,28 @@ async function loadDeadlines() {
 
 const idOf = (item) => item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
 
+/** Where an advisory lands in your projects: project, package@version, and how it gets there. */
+function affectsHtml(item) {
+  const list = item.affects ?? [];
+  if (!list.length) return '';
+  const shown = list.slice(0, 2).map((a) => {
+    const how = a.rel === 'direct'
+      ? '<span class="aff-rel is-direct">Direct</span>'
+      : a.rel === 'transitive'
+        ? `<span class="aff-rel is-transitive" title="${escapeHtml(a.via?.length ? `Pulled in by ${a.via.join(' › ')}` : 'Pulled in by another package')}">Transitive${a.via?.length ? ` <span class="aff-via">via ${escapeHtml(a.via.join(' › '))}</span>` : ''}</span>`
+        : '';
+    const fix = a.fixedBy ? `<span class="aff-fix">Fix: ${escapeHtml(a.fixedBy)}</span>` : '';
+    return `<div class="aff">
+      <a class="aff-proj" href="/scans/${encodeURIComponent(a.scanId)}" title="${escapeHtml(a.project)}">${escapeHtml(a.project)}</a>
+      <span class="aff-pkg mono">${escapeHtml(a.package)}@${escapeHtml(a.version)}</span>${how}${fix}
+    </div>`;
+  });
+  const more = list.length > 2
+    ? `<div class="aff-more" title="${escapeHtml(list.slice(2).map((a) => `${a.project}: ${a.package}@${a.version}`).join('\n'))}">+${list.length - 2} more in ${escapeHtml([...new Set(list.slice(2).map((a) => a.project))].length === 1 ? 'one other place' : 'other places')}</div>`
+    : '';
+  return `<div class="affects">${shown.join('')}${more}</div>`;
+}
+
 function rowHtml(item) {
   const id = idOf(item);
   const sev = item.severity ?? 'none';
@@ -351,11 +399,14 @@ function rowHtml(item) {
   const epss = epssText(item);
   const flags = [item.kind === 'advisory' ? 'Advisory' : null, item.outsideWindow ? 'Looked up at the source' : null].filter(Boolean);
 
-  return `<tr data-key="${escapeHtml(item.key ?? id)}">
+  const affects = affectsHtml(item);
+  return `<tr data-key="${escapeHtml(item.key ?? id)}"${affects ? ' class="has-aff"' : ''}>
     <td class="c-check"><input type="checkbox" data-select="${escapeHtml(item.key ?? id)}" aria-label="Select ${escapeHtml(id)}"${selected.has(item.key ?? id) ? ' checked' : ''}></td>
     <td class="c-score"><span class="score s-${escapeHtml(sev)}">${escapeHtml(score)}</span></td>
     <td>
-      <a class="vid" href="/cve/${encodeURIComponent(id)}">${escapeHtml(id)}</a>
+      ${item.href
+        ? `<a class="vid" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(id)}</a>`
+        : `<a class="vid" href="/cve/${encodeURIComponent(id)}">${escapeHtml(id)}</a>`}
       ${name ? `<div class="vname">${escapeHtml(name)}${stack}</div>` : stack ? `<div class="vname">${stack}</div>` : ''}
       <div class="vdesc clip">${escapeHtml(item.title || item.description || '')}</div>
       ${flags.length ? `<div class="cell-note">${escapeHtml(flags.join(' · '))}</div>` : ''}
@@ -363,7 +414,7 @@ function rowHtml(item) {
     <td class="c-exploit">${exploitPills(item)}</td>
     <td class="c-deadline">${deadlineHtml(item)}${epss ? `<div class="cell-note">${escapeHtml(epss)}</div>` : ''}</td>
     <td class="c-date"><span title="${escapeHtml(item.published ?? '')}">${escapeHtml(shortDate(item.published))}</span><div class="cell-note">${escapeHtml((item.sourceIds ?? []).map((s) => SOURCE_SHORT[s] ?? s).join(' · '))}</div></td>
-  </tr>`;
+  </tr>${affects ? `<tr class="aff-row"><td class="c-check"></td><td colspan="5">${affects}</td></tr>` : ''}`;
 }
 
 function skeletonRows(n = 8) {
@@ -488,6 +539,12 @@ function renderNotices(meta) {
   } else if (meta?.stale) {
     notes.push({ kind: 'error', text: 'Showing the last good snapshot: refreshing from upstream failed.' });
   }
+  if (meta?.mine) {
+    if (meta.stale) notes.push({ kind: 'warn', text: `Showing the match from ${relativeTime(meta.asOf)}: OSV.dev is busy, so it could not be refreshed just now.` });
+    else if (meta.osvError) notes.push({ kind: 'warn', text: `Only part of your dependencies could be checked: ${meta.osvError}` });
+    if (meta.osvNote) notes.push({ kind: 'warn', text: meta.osvNote });
+    if (meta.capped) notes.push({ kind: 'warn', text: `${fmt(meta.capped)} packages past the first ${fmt(meta.checked)} were not checked.` });
+  }
   const offline = (lastPayload?.sources ?? []).filter((s) => !s.ok);
   if (offline.length) {
     notes.push({ kind: 'warn', text: `Unavailable: ${offline.map((s) => `${s.name} (${sourceReason(s.error)})`).join('; ')}.` });
@@ -500,8 +557,10 @@ function renderPager(meta) {
   const to = Math.min((meta.page - 1) * meta.limit + (lastPayload?.items?.length ?? 0), meta.total);
   const match = meta.matchedBy === 'exact' ? ' · exact name match' : meta.matchedBy === 'substring' ? ' · partial-word match' : '';
   const summary = meta.total
-    ? `Showing ${fmt(from)}–${fmt(to)} of ${fmt(meta.total)}${match}`
-    : `Nothing matching, of ${fmt(meta.totalUnfiltered ?? 0)} in the window`;
+    ? `Showing ${fmt(from)}–${fmt(to)} of ${fmt(meta.total)}${meta.mine ? ' affecting your dependencies' : ''}${match}`
+    : meta.mine
+      ? `Nothing matching, of ${fmt(meta.totalUnfiltered ?? 0)} affecting your dependencies`
+      : `Nothing matching, of ${fmt(meta.totalUnfiltered ?? 0)} in the window`;
   dom.pager.innerHTML = `<span>${summary}</span>${
     meta.pages > 1
       ? `<div class="row" style="gap:6px"><button type="button" class="btn2 sm" data-page="${meta.page - 1}"${meta.page <= 1 ? ' disabled' : ''}>Previous</button><span class="mono" style="padding:0 6px">${meta.page} / ${meta.pages}</span><button type="button" class="btn2 sm" data-page="${meta.page + 1}"${meta.page >= meta.pages ? ' disabled' : ''}>Next</button></div>`
@@ -519,6 +578,15 @@ function renderFeed(payload) {
 
   dom.feed.innerHTML = items.map(rowHtml).join('');
   dom.empty.hidden = items.length > 0;
+  if (meta.mine && !items.length) {
+    dom.empty.classList.toggle('is-good', !meta.totalUnfiltered);
+    dom.empty.innerHTML = meta.totalUnfiltered
+      ? '<strong>Nothing matches these filters</strong><p>Widen the time window or clear a filter: other advisories do affect your dependencies.</p>'
+      : `<strong>Nothing known affects your dependencies</strong><p>No advisory matches the exact versions of the ${fmt(meta.checked ?? 0)} packages in your projects' newest checks. New advisories show up here within hours of being published.</p>`;
+  } else {
+    dom.empty.classList.remove('is-good');
+    if (dom.empty.innerHTML !== EMPTY_HTML && !meta.mine) dom.empty.innerHTML = EMPTY_HTML;
+  }
   dom.checkAll.checked = items.length > 0 && items.every((i) => selected.has(i.key ?? idOf(i)));
 
   const term = (meta.q ?? state.q ?? '').trim();
@@ -557,6 +625,147 @@ function renderFeed(payload) {
 
 /* ---------- data ---------- */
 
+/* ---------- my dependencies ---------- */
+
+/** The signed-in session, as the header reads it. */
+function sessionToken() {
+  try {
+    const s = JSON.parse(localStorage.getItem('cvefeed.sb.token') || sessionStorage.getItem('cvefeed.sb.token') || 'null');
+    return s?.token && (!s.expiresAt || Date.now() < s.expiresAt - 60_000) ? s.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Show the scope, its bar, or the card that stands in for the table. */
+function showMine(gate) {
+  dom.scope.querySelectorAll('[data-scope]').forEach((b) => b.setAttribute('aria-selected', String((b.dataset.scope === 'mine') === state.mine)));
+  dom.stats.classList.toggle('is-mine', state.mine);
+  dom.copyApi.hidden = state.mine;
+  dom.mineGate.hidden = !gate;
+  dom.mineBar.hidden = !state.mine || Boolean(gate);
+  dom.tableWrap.hidden = Boolean(gate);
+  if (gate) {
+    dom.empty.hidden = true;
+    dom.pager.innerHTML = '';
+    dom.feed.innerHTML = '';
+    dom.mineGateTitle.textContent = gate.title;
+    dom.mineGateText.textContent = gate.text;
+    dom.mineGateActions.innerHTML = gate.actions;
+    dom.results.setAttribute('aria-busy', 'false');
+  }
+}
+
+const GATES = {
+  out: {
+    title: 'See only what affects your projects',
+    text: 'Sign in, add your projects from CI or a lockfile, and this feed narrows to the advisories that hit the exact versions you run, direct and transitive, with the project each one lands in.',
+    actions: `<a class="btn sm" href="/signin?next=${encodeURIComponent('/feed?mine=1')}">Sign in with GitHub</a>`,
+  },
+  off: {
+    title: 'Turn on the dependency inventory',
+    text: 'This view matches advisories against every package your projects use, which needs each check to keep its package list: name and version only, never the lockfile, visible only to you. It fills in from your next check.',
+    actions: '<button type="button" class="btn sm" data-mine-enable>Turn on the inventory</button><a class="btn2 sm" href="/scans/inventory">What is kept</a><span class="small faint" data-mine-msg role="status"></span>',
+  },
+  empty: {
+    title: 'Waiting for your first check',
+    text: 'The inventory is on. Each project appears here after its next check: a CI run, the CLI, or an upload in the browser.',
+    actions: '<a class="btn sm" href="/scans/new#github">Set up CI</a><a class="btn2 sm" href="/scans/new#upload">Check a lockfile now</a>',
+  },
+};
+
+function renderMineBar(payload) {
+  const projects = payload.projects ?? [];
+  dom.scopeMineN.textContent = projects.length ? String(projects.length) : '';
+  dom.scopeMineN.title = projects.length ? `${projects.length} project${projects.length === 1 ? '' : 's'}` : '';
+  const keep = state.project;
+  dom.mineProject.innerHTML = '<option value="">All projects</option>' +
+    projects.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('');
+  dom.mineProject.value = projects.some((p) => p.name === keep) ? keep : '';
+  dom.mineRel.querySelectorAll('[data-rel]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.rel === state.rel)));
+  const asOf = payload.meta?.asOf;
+  dom.mineAsof.textContent = asOf ? `Matched ${relativeTime(asOf)} against ${fmt(payload.meta.checked ?? 0)} packages` : '';
+}
+
+/** Load the personal feed. False when a card stands in for the table. */
+async function loadMine(controller) {
+  const token = sessionToken();
+  if (!token) {
+    showMine(GATES.out);
+    return false;
+  }
+  const p = params({ forApi: true });
+  if (state.project) p.set('project', state.project);
+  if (state.rel) p.set('rel', state.rel);
+  const response = await fetch(`/account/api/feed/mine?${p}`, { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } });
+  if (response.status === 401) {
+    showMine(GATES.out);
+    return false;
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status})`);
+  if (body.keepInventory === false) {
+    showMine(GATES.off);
+    return false;
+  }
+  if (!(body.projects ?? []).length) {
+    dom.scopeMineN.textContent = '';
+    showMine(GATES.empty);
+    return false;
+  }
+  showMine(null);
+  lastPayload = body;
+  renderMineBar(body);
+  renderFeed(body);
+  return true;
+}
+
+dom.scope.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-scope]');
+  if (!button) return;
+  const mine = button.dataset.scope === 'mine';
+  if (mine === state.mine) return;
+  state.mine = mine;
+  state.project = '';
+  state.rel = '';
+  state.days = defaultDays();
+  selected.clear();
+  dom.exportBtn.textContent = 'Export CSV';
+  apply();
+});
+
+dom.mineProject.addEventListener('change', () => {
+  state.project = dom.mineProject.value;
+  apply();
+});
+
+dom.mineRel.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-rel]');
+  if (!button) return;
+  state.rel = button.dataset.rel;
+  apply();
+});
+
+dom.mineGate.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-mine-enable]');
+  if (!button) return;
+  const msg = dom.mineGate.querySelector('[data-mine-msg]');
+  button.disabled = true;
+  if (msg) msg.textContent = 'Turning it on…';
+  try {
+    const response = await fetch('/account/api/inventory/settings', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${sessionToken()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keepInventory: true }),
+    });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? 'It could not be turned on.');
+    load({ showSkeletons: true });
+  } catch (error) {
+    button.disabled = false;
+    if (msg) msg.textContent = error.message;
+  }
+});
+
 async function load({ showSkeletons = false } = {}) {
   if (inFlight) inFlight.abort();
   const controller = new AbortController();
@@ -573,13 +782,19 @@ async function load({ showSkeletons = false } = {}) {
   }
 
   try {
-    const response = await fetch(`/api/feed?${params({ forApi: true })}`, { signal: controller.signal });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.detail ?? body.error ?? `Request failed (${response.status})`);
+    if (state.mine) {
+      const done = await loadMine(controller);
+      if (!done) return;
+    } else {
+      showMine(null);
+      const response = await fetch(`/api/feed?${params({ forApi: true })}`, { signal: controller.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail ?? body.error ?? `Request failed (${response.status})`);
+      }
+      lastPayload = await response.json();
+      renderFeed(lastPayload);
     }
-    lastPayload = await response.json();
-    renderFeed(lastPayload);
   } catch (error) {
     if (error.name === 'AbortError') return;
     dom.feed.innerHTML = '';
@@ -655,7 +870,7 @@ dom.chips.addEventListener('click', (event) => {
   if (what === 'source' || what === 'all') state.source.clear();
   if (what === 'exploited' || what === 'all') state.exploited = false;
   if (what === 'days') state.days = 0;
-  if (what === 'all') state.days = DEFAULTS.days;
+  if (what === 'all') state.days = defaultDays();
   apply();
 });
 
@@ -666,7 +881,8 @@ dom.matchAll.addEventListener('click', (event) => {
 });
 
 dom.reset.addEventListener('click', () => {
-  Object.assign(state, { q: '', match: '', sort: DEFAULTS.sort, days: DEFAULTS.days, exploited: false, stackOnly: false });
+  Object.assign(state, { q: '', match: '', sort: DEFAULTS.sort, exploited: false, stackOnly: false, project: '', rel: '' });
+  state.days = defaultDays();
   state.severity.clear();
   state.source.clear();
   state.stack.clear();
@@ -701,15 +917,19 @@ dom.exportBtn.addEventListener('click', () => {
   const items = (lastPayload?.items ?? []).filter((i) => !selected.size || selected.has(i.key ?? idOf(i)));
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const header = ['id', 'score', 'severity', 'vendor', 'product', 'title', 'exploited', 'ransomware', 'exploit_maturity', 'kev_due', 'epss_percent', 'published', 'sources', 'url'];
+  if (state.mine) header.push('affects');
   const rows = items.map((i) => [
     idOf(i), i.score, i.severity, i.vendor, i.product, i.title, i.exploited ? 'yes' : 'no', i.kev?.ransomware ? 'yes' : 'no',
     i.exploitation?.maturity ?? 'none', i.kev?.dueDate ?? '', Number.isFinite(i.epss) ? i.epss : '', i.published ?? '',
-    (i.sourceIds ?? []).join(' '), `${location.origin}/cve/${encodeURIComponent(idOf(i))}`,
+    (i.sourceIds ?? []).join(' '), i.href ?? `${location.origin}/cve/${encodeURIComponent(idOf(i))}`,
+    ...(state.mine
+      ? [(i.affects ?? []).map((a) => `${a.project}: ${a.package}@${a.version} (${a.rel === 'direct' ? 'direct' : a.rel === 'transitive' ? `via ${(a.via ?? []).join(' > ') || 'another package'}` : 'unknown'}${a.fixedBy ? `, fix ${a.fixedBy}` : ''})`).join('; ')]
+      : []),
   ].map(cell).join(','));
   const blob = new Blob([[header.join(','), ...rows].join('\n')], { type: 'text/csv' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `cvefeed-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `cvefeed-${state.mine ? 'my-dependencies-' : ''}${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(link);
   link.click();
   link.remove();

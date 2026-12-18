@@ -719,6 +719,32 @@ export async function findRecordById(id) {
 }
 
 /**
+ * Whole records, as the feed lists them, for a set of advisory ids: a CVE id
+ * or a GHSA id each. For the "my dependencies" feed, which knows which
+ * advisories touch an account's packages and wants them shown like any other
+ * row. Null when the store is not reachable, so the caller can fall back.
+ */
+export async function findFeedRecords(ids) {
+  const col = await collection();
+  if (!col) return null;
+  const wanted = [...new Set((ids ?? []).filter(Boolean).map((id) => String(id)))];
+  const out = new Map();
+  const CHUNK = 500;
+  for (let i = 0; i < wanted.length; i += CHUNK) {
+    const slice = wanted.slice(i, i + CHUNK);
+    // GHSA ids are written as GitHub gives them (GHSA-abcd-...), but match either case.
+    const ghsa = [...new Set(slice.filter((x) => /^ghsa-/i.test(x)).flatMap((x) => [x, `GHSA-${x.slice(5).toLowerCase()}`, x.toUpperCase()]))];
+    const cursor = col.find({ $or: [{ cveId: { $in: slice.map((x) => x.toUpperCase()) } }, ...(ghsa.length ? [{ ghsaId: { $in: ghsa } }] : [])] });
+    for await (const { _id, ...rest } of cursor) {
+      const record = { key: _id, ...rest };
+      if (rest.cveId) out.set(rest.cveId, record);
+      if (rest.ghsaId) out.set(rest.ghsaId, record);
+    }
+  }
+  return out;
+}
+
+/**
  * A batch of records by CVE id, projected down to what a dependency sweep
  * needs.
  *
@@ -950,6 +976,7 @@ export default {
   aggregateStats,
   findRecordById,
   findRecordsByIds,
+  findFeedRecords,
   canRetryAsSubstring,
   aggregateSuggestionVocabulary,
   recordsForName,
