@@ -288,13 +288,36 @@ const check = (name, cond, extra = '') => {
   check('the MCP section gives the working endpoint and every real tool', page.includes('https://x.test/mcp') && page.includes('claude mcp add --transport http cvefeed') && TOOLS.every(([name]) => page.includes(`<code>${name}</code>`)));
   check('researchers are sent straight to the submit form of an exploited CVE with no public code', page.includes('href="/cve/CVE-2026-139934#poc-submit"') );
   check('the home page sends people to the feed', page.includes('href="/feed"'));
-  check('counts stay in the data, not woven into the copy', page.includes('All 176 exploited') && !/<p class="hm-(lede|body|hero-note)">[^<]*\d{2,}/.test(page));
+  check('counts stay in the data, not woven into the copy', page.includes('All 176 exploited') && !/<p class="home-(lede|body|cta-note)">[^<]*\d{2,}/.test(page));
   check('it shows the live top of the feed, linked to each record', page.includes('href="/cve/CVE-2026-142748"') && page.includes('06:00 UTC'));
-  check('every screenshot has alt text', [...page.matchAll(/<img\b[^>]*>/g)].every((m) => /\balt="[^"]+"/.test(m[0])));
+  check('every screenshot and logo has alt text', [...page.matchAll(/<img\b[^>]*>/g)].every((m) => /\balt="[^"]+"/.test(m[0])));
+  check('the main button creates an account and lands on Add a project', page.includes('href="/signin?next=%2Fscans%2Fnew"') && page.includes('data-when="out"'));
+  check('the example workspace is labelled as an example', page.includes('Example workspace') && page.includes('An example workspace.'));
   check('it carries a share image and FAQ data', page.includes('https://x.test/og.png') && page.includes('"FAQPage"') && HOME_FAQ.length > 3);
   check('the feed tab points at /feed', NAV[0][0] === '/feed');
   const empty = homePage({ origin: 'https://x.test', canonical: 'https://x.test/' });
-  check('with no live data it still renders, without an empty table or zero counts', !empty.includes('hm-live"') && !/\b0 (of|vulnerabilities)/.test(empty) && empty.includes('<h1') && empty.includes('/exploited'));
+  check('with no live data it still renders, without an empty table or zero counts', !empty.includes('hm-live-table') && !empty.includes('home-bars') && !/\b0 (of|vulnerabilities)/.test(empty) && empty.includes('<h1') && empty.includes('/exploited'));
+
+  // The 30-day KEV chart and the "due now" list are read from the exploited rows.
+  const { kevSummary, dueSoonest } = await import('../src/routes/pages.js');
+  const now = Date.parse('2026-12-19T09:00:00Z');
+  const kevRow = (id, added, due, x = {}) => ({ cveId: id, kev: { dateAdded: added, dueDate: due }, exploitation: x });
+  const rows = [
+    kevRow('CVE-A', '2026-12-16', '2026-12-19', { weaponized: true, publicPoc: true }),
+    kevRow('CVE-B', '2026-12-16', '2026-12-19', { publicPoc: true }),
+    kevRow('CVE-C', '2026-12-16', '2026-12-19'),
+    kevRow('CVE-D', '2026-12-18', '2026-12-21', { scannable: true }),
+    kevRow('CVE-E', '2026-11-01', '2026-11-22', { publicPoc: true }),
+  ];
+  const k = kevSummary(rows, now);
+  check('the chart covers 30 days ending today, and leaves out older additions', k.perDay.length === 30 && k.perDay[29].day === '2026-12-19' && k.total === 4);
+  check('the peak day is the busiest one', k.peak.day === '2026-12-16' && k.peak.count === 3);
+  check('the evidence split adds up to the total, strongest evidence first', k.split.module === 1 && k.split.code === 1 && k.split.template === 1 && k.split.none === 1);
+  const soon = dueSoonest(rows, now).map((r) => r.cveId);
+  check('due now: nearest deadline first, then the strongest exploit code, and nothing older than a week', soon.join() === 'CVE-A,CVE-B,CVE-C,CVE-D', soon);
+  const withData = homePage({ top: [row], dueSoon: [row], kevMonth: k, exploitedTotal: 176, needsPoc: [needs], needsPocTotal: 29, origin: 'https://x.test', canonical: 'https://x.test/' });
+  check('the data story states the feed total and the peak day', withData.includes('>4</p>') && withData.includes('3 of them on 16 Dec'));
+  check('the researcher band counts every exploited CVE with no public code', withData.includes('29 exploited vulnerabilities have no public proof of concept'));
 }
 
 console.log(`\n${pass}/${pass + fail} passed`);

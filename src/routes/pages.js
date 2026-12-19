@@ -241,6 +241,60 @@ router.get('/cve/:id', async (req, res, next) => {
   }
 });
 
+const DAY_MS = 86_400_000;
+const dayKey = (value) => {
+  const t = Date.parse(value ?? '');
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : '';
+};
+
+/**
+ * The last 30 days of CISA KEV additions, read from the exploited rows the
+ * homepage already loads: one count per UTC day, oldest first, and how many
+ * of them have exploit code, split by the strongest evidence so the parts add
+ * up to the total.
+ */
+export function kevSummary(items, now = Date.now()) {
+  const days = Array.from({ length: 30 }, (_, i) => dayKey(new Date(now - (29 - i) * DAY_MS).toISOString()));
+  const first = days[0];
+  const counts = new Map(days.map((d) => [d, 0]));
+  const split = { module: 0, code: 0, template: 0, none: 0 };
+  for (const item of items) {
+    const added = dayKey(item.kev?.dateAdded ?? item.kevAdded);
+    if (!added || added < first || !counts.has(added)) continue;
+    counts.set(added, counts.get(added) + 1);
+    const x = item.exploitation ?? {};
+    if (x.weaponized) split.module += 1;
+    else if (x.publicExploit || x.publicPoc) split.code += 1;
+    else if (x.scannable) split.template += 1;
+    else split.none += 1;
+  }
+  const perDay = days.map((day) => ({ day, count: counts.get(day) }));
+  const total = perDay.reduce((n, d) => n + d.count, 0);
+  const peak = perDay.reduce((best, d) => (d.count > best.count ? d : best), { day: '', count: 0 });
+  return { perDay, total, peak, split };
+}
+
+const evidenceRank = (x = {}) => (x.weaponized ? 0 : x.publicExploit ? 1 : x.publicPoc ? 2 : x.scannable ? 3 : 4);
+
+/**
+ * Added to KEV in the last week, nearest federal deadline first, and among
+ * equal deadlines the ones with the strongest public exploit code.
+ */
+export function dueSoonest(items, now = Date.now(), limit = 6) {
+  const since = now - 7 * DAY_MS;
+  return items
+    .filter((item) => {
+      const added = Date.parse(item.kev?.dateAdded ?? item.kevAdded ?? '');
+      return Number.isFinite(added) && added >= since - DAY_MS;
+    })
+    .sort((a, b) => {
+      const da = Date.parse(a.kev?.dueDate ?? '') || Infinity;
+      const db = Date.parse(b.kev?.dueDate ?? '') || Infinity;
+      return da - db || evidenceRank(a.exploitation) - evidenceRank(b.exploitation) || (b.score ?? 0) - (a.score ?? 0);
+    })
+    .slice(0, limit);
+}
+
 /** The product page. A query string never reaches here: server.js sends it to /feed. */
 router.get('/', async (req, res, next) => {
   try {
@@ -259,6 +313,8 @@ router.get('/', async (req, res, next) => {
     const shared = await approvedCountsForCves(noPublicCode.map((item) => item.cveId)).catch(() => new Map());
     const needsPoc = noPublicCode.filter((item) => !shared.get(String(item.cveId).toUpperCase()));
     const exploitedTotal = top.meta?.total ?? exploitedItems.length;
+    const kevMonth = kevSummary(exploitedItems);
+    const dueSoon = dueSoonest(exploitedItems);
 
     // The same page, in Markdown, for an agent that asks for it. html is
     // listed first so a browser, or any client sending */*, still gets HTML.
@@ -287,7 +343,10 @@ router.get('/', async (req, res, next) => {
       homePage({
         top: exploitedItems.slice(0, 6),
         exploitedTotal,
-        needsPoc: needsPoc.slice(0, 5),
+        needsPoc: needsPoc.slice(0, 3),
+        needsPocTotal: needsPoc.length,
+        kevMonth,
+        dueSoon,
         generatedAt: top.meta?.generatedAt ?? null,
         origin,
         canonical: `${origin}/`,

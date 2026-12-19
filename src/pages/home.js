@@ -1,59 +1,33 @@
 /**
  * The product page at /.
  *
- * Leads with the product itself: the top of today's feed, rendered from the
- * same rows the app uses, then the app's own screens. No decoration standing
- * in for content - no glows, badges or icon grids - and no invented logos,
- * quotes or customer counts. Every number is read from the feed when the
- * page is rendered.
+ * One story, top to bottom: what is being exploited, whether you run it, and
+ * how to fix it. The hero shows the workspace people sign up for (an example
+ * account, labelled as one) and a tour of the other screens. The proof is the
+ * feed's own data - the last 30 days of CISA KEV additions - plus the logos of
+ * teams who use it. Every count, row and deadline below the hero is read from
+ * the feed when the page is rendered; nothing is invented.
  */
 import { escapeHtml, layout, organizationJsonLd, websiteJsonLd } from './layout.js';
-import { copyButton, deadlineHtml, exploitPills, fmt, rowData, scoreCell, vulnCell } from './rows.js';
+import { copyButton, deadlineHtml, exploitPills, fmt, rowData, scoreCell, shortDate, vulnCell } from './rows.js';
 import { mcpEndpoint, TOOLS } from './agents.js';
 import config from '../config.js';
 
-/** The app's screens, in the order someone would meet them. */
-const SCREENS = [
-  {
-    id: 'feed',
-    tab: 'Feed',
-    alt: 'The cvefeed feed: vulnerabilities ranked by exploitation, with federal deadlines, exploit evidence and filters',
-    text: 'Every new vulnerability in one list. Exploited first, then by exploit code, score and date. Filter by evidence, export to CSV, or copy the API query behind any view.',
-    href: '/feed',
-    cta: 'Open the feed',
-  },
-  {
-    id: 'cve',
-    tab: 'Vulnerability page',
-    alt: 'A vulnerability page with the remediation deadline, exploit evidence, timeline and affected products',
-    text: 'One page per CVE: the deadline and required action, every known exploit by maturity, EPSS and the CVSS vector in plain words, and the products it affects.',
-    href: '/exploited',
-    cta: 'Browse exploited vulnerabilities',
-  },
-  {
-    id: 'deps',
-    tab: 'Dependency check',
-    alt: 'Dependency check results listing packages to patch first with the versions that fix them',
-    text: 'Paste a lockfile. Each package is checked at its installed version and the results come back ordered by whether an exploit exists, with the version that fixes each one. The file is not stored.',
-    href: '/dependencies',
-    cta: 'Check a lockfile',
-  },
-  {
-    id: 'aistack',
-    tab: 'AI stack',
-    alt: 'The AI and agent stack overview: categories with counts and exploited components',
-    text: 'Inference servers, agent frameworks, MCP servers, vector stores and MLOps tools, tracked as their own list and matched by package and vendor name rather than keywords.',
-    href: '/ai-stack',
-    cta: 'See the AI stack',
-  },
-  {
-    id: 'palette',
-    tab: 'Search',
-    alt: 'The command palette searching for log4j',
-    text: 'Press ⌘K anywhere. A CVE ID opens its page; a package, vendor or keyword searches the feed.',
-    href: '/feed',
-    cta: 'Try it in the feed',
-  },
+/** Teams that use cvefeed, shown under the hero. Width/height keep the row from shifting as they load. */
+const LOGOS = [
+  { file: 'eazyrent.svg', name: 'EazyRent', w: 113, h: 25 },
+  { file: 'kolabry.svg', name: 'Kolabry', w: 113, h: 26 },
+  { file: 'huzzle.svg', name: 'Huzzle', w: 104, h: 21 },
+  { file: 'himalayan-squad.png', name: 'The Himalayan Squad', w: 133, h: 34 },
+  { file: 'filmypopcorn.svg', name: 'Filmy Popcorn', w: 168, h: 18 },
+];
+
+/** The four screens of the hero tour. */
+const TOUR = [
+  { id: 'workspace', tab: 'Your workspace', sub: 'Every project, ranked by what is exploited' },
+  { id: 'feed', tab: 'The feed', sub: 'Every new CVE, exploited first' },
+  { id: 'cve', tab: 'One CVE', sub: 'Deadline, exploits, fixed versions' },
+  { id: 'agent', tab: 'In your agent', sub: 'The same answers over MCP' },
 ];
 
 export const HOME_FAQ = [
@@ -79,7 +53,16 @@ export const HOME_FAQ = [
   ],
 ];
 
-function liveRows(items) {
+
+const SIGN_UP = '/signin?next=%2Fscans%2Fnew';
+
+/** A day key (YYYY-MM-DD) as "16 Dec". */
+const dayLabel = (day) => {
+  const t = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+};
+
+function dueRows(items) {
   return items
     .map(
       (item, i) => `<tr ${rowData(item, { order: i })}>
@@ -92,143 +75,253 @@ function liveRows(items) {
     .join('');
 }
 
-/** Exploited and nobody has shown how: each row leads to its submit form. */
-function needsRows(items) {
-  return items
-    .map(
-      (item) => `<tr>
-        <td>${scoreCell(item)}</td>
-        <td>${vulnCell(item, { showStack: false })}</td>
-        <td class="nowrap">${deadlineHtml(item)}</td>
-        <td class="r nowrap"><a class="hm-submit" href="/cve/${encodeURIComponent(item.cveId)}#poc-submit">Submit a PoC →</a></td>
-      </tr>`,
-    )
-    .join('');
-}
+/** The radar behind the hero: rings, a sweeping beam, a dot grid and a few blips. Decoration only. */
+const HERO_BG = `<div class="home-bg" aria-hidden="true">
+  <div class="home-rings"></div><div class="home-sweep"></div><div class="home-dots"></div>
+  <span class="home-blip home-blip-crit" style="right:21%;top:132px"></span>
+  <span class="home-blip home-blip-high" style="right:33%;top:250px;animation-delay:1.1s"></span>
+  <span class="home-blip home-blip-crit" style="right:9%;top:300px;animation-delay:2.2s"></span>
+  <span class="home-blip home-blip-quiet" style="right:27%;top:48px;animation-delay:.6s"></span>
+  <span class="home-blip home-blip-high" style="right:14%;top:420px;animation-delay:1.7s"></span>
+</div>`;
 
-export function homePage({ top = [], exploitedTotal = 0, needsPoc = [], generatedAt = null, origin, canonical, assetVersion }) {
+/** An example workspace, drawn in the app's own components. Labelled as an example on the page. */
+const WORKSPACE = `<div class="home-app">
+  <div class="home-app-bar">
+    <span class="home-app-crumb"><strong>cvefeed</strong><span class="faint">/</span>acme-payments</span>
+    <span class="pill pill-quiet sm">Example workspace</span>
+    <span class="home-app-meta">Last scan 12 min ago · GitHub Actions</span>
+  </div>
+  <div class="home-app-body">
+    <div class="home-app-rail" aria-hidden="true">
+      <span class="on">Overview</span><span>Findings <em class="crit">14</em></span><span>Projects <em>3</em></span><span>Inventory</span><span>Scans</span>
+      <span class="home-app-rail-h">Account</span><span>API keys</span><span>Connect an agent</span>
+    </div>
+    <div class="home-app-main">
+      <div class="home-kpis">
+        <div><span>Open findings</span><strong>14</strong><small class="ok">−6 this week</small></div>
+        <div><span>Exploited in the wild</span><strong class="crit">1</strong><small>KEV due today</small></div>
+        <div><span>With exploit code</span><strong class="high">3</strong><small>PoC or module</small></div>
+        <div><span>Packages watched</span><strong>1,284</strong><small>3 projects</small></div>
+      </div>
+      <div class="home-app-h"><h3>Fix first</h3><span class="faint small">Open findings, exploited first</span></div>
+      <div class="tablewrap scroll"><table class="t home-fix">
+        <thead><tr><th>Package</th><th>Vulnerability</th><th>Evidence</th><th>Fix</th><th>Project</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">next 14.1.0</td><td><span class="vid">CVE-2025-29927</span><div class="vdesc">Middleware authorization bypass</div></td><td><span class="pill pill-crit"><span class="dot dot-crit"></span>In the wild</span> <span class="pill pill-high">Metasploit</span></td><td class="mono ok">14.2.25</td><td class="faint">web</td></tr>
+          <tr><td class="mono">minimist 1.2.0</td><td><span class="vid">CVE-2021-44906</span><div class="vdesc">Prototype pollution</div></td><td><span class="pill pill-med">Proof of concept</span></td><td class="mono ok">1.2.6</td><td class="faint">api</td></tr>
+          <tr><td class="mono">lodash 4.17.15</td><td><span class="vid">CVE-2020-8203</span><div class="vdesc">Prototype pollution in zipObjectDeep</div></td><td><span class="pill pill-med">Proof of concept</span></td><td class="mono ok">4.17.19</td><td class="faint">api</td></tr>
+          <tr><td class="mono">axios 1.6.0</td><td><span class="vid">CVE-2024-39338</span><div class="vdesc">Server-side request forgery</div></td><td><span class="pill pill-quiet">None known</span></td><td class="mono ok">1.7.4</td><td class="faint">worker</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</div>
+<p class="home-caption">An example workspace. Yours fills in after the first scan from CI, the CLI or a pasted lockfile.</p>`;
+
+export function homePage({
+  top = [],
+  exploitedTotal = 0,
+  needsPoc = [],
+  needsPocTotal = 0,
+  kevMonth = null,
+  dueSoon = [],
+  generatedAt = null,
+  origin,
+  canonical,
+  assetVersion,
+}) {
   const endpoint = mcpEndpoint(origin);
   const gated = Boolean(config.mcpGatewayUrl && config.supabaseUrl);
   const claudeCommand = `claude mcp add --transport http cvefeed ${endpoint}`;
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
   const asOf = generatedAt ? new Date(generatedAt) : null;
-  const asOfText = asOf && !Number.isNaN(asOf.getTime())
-    ? `${asOf.toISOString().slice(11, 16)} UTC, ${asOf.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`
-    : '';
+  const asOfTime = asOf && !Number.isNaN(asOf.getTime()) ? `${asOf.toISOString().slice(11, 16)} UTC` : '';
+  const rows = dueSoon.length ? dueSoon : top;
 
-  // Says what the product does; the counts belong in the table beside it.
-  const lede =
-    'cvefeed puts the vulnerabilities under active attack at the top, with the remediation deadline, the exploit code that exists and the version that fixes it. Everything else is ordered by how easy it would be to exploit.';
-
-  const tabs = SCREENS.map(
-    (s, i) => `<button type="button" role="tab" id="hm-tab-${s.id}" aria-controls="hm-panel-${s.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${escapeHtml(s.tab)}</button>`,
-  ).join('');
-  const panels = SCREENS.map(
-    (s, i) => `<div class="hm-panel" role="tabpanel" id="hm-panel-${s.id}" aria-labelledby="hm-tab-${s.id}"${i === 0 ? '' : ' hidden'}>
-      <p class="hm-panel-text">${escapeHtml(s.text)} <a href="${s.href}">${escapeHtml(s.cta)} →</a></p>
-      <img class="hm-shot" src="/assets/shots/${s.id}.webp${v}" width="2000" height="1250" alt="${escapeHtml(s.alt)}" decoding="async">
-    </div>`,
+  const tabs = TOUR.map(
+    (s, i) => `<button type="button" role="tab" id="home-tab-${s.id}" aria-controls="home-panel-${s.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"><strong>${escapeHtml(s.tab)}</strong><span>${escapeHtml(s.sub)}</span></button>`,
   ).join('');
 
-  const body = `
-  <div class="hm">
-    <section class="hm-hero">
-      <div class="hm-hero-copy">
-        <h1 class="hm-title">Vulnerabilities, ranked by whether anyone is exploiting them.</h1>
-        <p class="hm-lede">${escapeHtml(lede)}</p>
-        <div class="hm-actions">
-          <a class="btn hm-btn" href="/feed">Open the feed</a>
-          <a class="btn2 hm-btn" href="#agents">Connect your agent</a>
-        </div>
-        <p class="hm-hero-note">For researchers: <a href="#research">exploited vulnerabilities still waiting for a proof of concept →</a></p>
-      </div>
-      ${
-        top.length
-          ? `<div class="hm-live">
-              <div class="hm-live-head">
-                <h2>Top of the feed${asOfText ? ` <span class="faint">at ${escapeHtml(asOfText)}</span>` : ''}</h2>
-                <a href="/exploited">All ${fmt(exploitedTotal || top.length)} exploited →</a>
-              </div>
-              <div class="tablewrap"><table class="t hm-live-table"><thead><tr><th>Score</th><th>Vulnerability</th><th>Exploit code</th><th>Deadline</th></tr></thead><tbody>${liveRows(top)}</tbody></table></div>
-            </div>`
-          : ''
-      }
-    </section>
-
-    <section class="hm-agent" id="agents" aria-labelledby="hm-agent-title">
-      <div class="hm-intro">
-        <h2 id="hm-agent-title" class="hm-h2">Give your agent the same ranking.</h2>
-        <p class="hm-body">cvefeed is an MCP server. Ask Claude, Cursor, VS Code or Codex what to patch first, whether a CVE is being exploited, or which of your dependencies are vulnerable, and it answers from the feed, with deadlines and fixed versions, instead of from whatever the model remembers.</p>
-      </div>
-      <div class="hm-agent-grid">
-        <div class="hm-connect">
-          <div class="hm-field">
-            <span class="hm-field-lbl">Server URL</span>
-            <div class="hm-field-row"><code>${escapeHtml(endpoint)}</code>${copyButton('Copy', endpoint, 'Server URL copied')}</div>
-          </div>
-          <div class="hm-field">
-            <span class="hm-field-lbl">Claude Code</span>
-            <div class="hm-field-row"><code>${escapeHtml(claudeCommand)}</code>${copyButton('Copy', claudeCommand, 'Command copied')}</div>
-          </div>
-          <p class="hm-note">${gated ? 'Your client opens a sign-in the first time it connects. ' : ''}One-click installs for VS Code, Cursor and LM Studio, and setup for Codex, Copilot CLI, OpenCode, Zed and others, are on the setup page.</p>
-          <div class="hm-actions"><a class="btn hm-btn" href="/mcp">Set up your client</a><a class="hm-text-link" href="/llms.txt">llms.txt</a></div>
-        </div>
-        <pre class="hm-transcript" aria-label="An agent asking cvefeed which dependencies have a working exploit"><span class="t-dim">&gt;</span> Which of my dependencies have a working exploit?
+  const shot = (id, alt) => `<img class="home-shot" src="/assets/shots/${id}.webp${v}" width="2000" height="1250" alt="${escapeHtml(alt)}" loading="lazy" decoding="async">`;
+  const agentPanel = `<div class="home-agent">
+    <div class="home-agent-connect">
+      <p class="home-body">cvefeed is an MCP server. Claude, Cursor, VS Code and Codex answer from the feed, with deadlines and fixed versions, instead of from what the model remembers.</p>
+      <div class="hm-field"><span class="hm-field-lbl">Claude Code</span><div class="hm-field-row"><code>${escapeHtml(claudeCommand)}</code>${copyButton('Copy', claudeCommand, 'Command copied')}</div></div>
+      <div class="hm-field"><span class="hm-field-lbl">Server URL</span><div class="hm-field-row"><code>${escapeHtml(endpoint)}</code>${copyButton('Copy', endpoint, 'Server URL copied')}</div></div>
+      <ul class="home-tools" aria-label="Tools">${TOOLS.map(([name, line]) => `<li title="${escapeHtml(line)}"><code>${escapeHtml(name)}</code></li>`).join('')}</ul>
+      <p class="home-note">${gated ? 'Your client opens a sign-in the first time it connects. ' : ''}<a href="/mcp">One-click installs and what each tool does →</a></p>
+    </div>
+    <pre class="hm-transcript" aria-label="An agent asking cvefeed which dependencies have a working exploit"><span class="t-dim">&gt;</span> Which of my dependencies have a working exploit?
 
 <span class="t-acc">check_dependencies</span> <span class="t-dim">package-lock.json</span>
 
-Three to patch first, all with public exploit code:
-  lodash    4.17.15  →  <span class="t-ok">4.18.0</span>   CVE-2026-4800    <span class="t-crit">9.8</span>
-  minimist  1.2.0    →  <span class="t-ok">1.2.6</span>    CVE-2021-44906   <span class="t-crit">9.8</span>
-  axios     0.21.0   →  <span class="t-ok">0.33.0</span>   CVE-2026-40175   <span class="t-high">8.1</span></pre>
+Two to patch first, both with public exploit code:
+  minimist  1.2.0    →  <span class="t-ok">1.2.6</span>    CVE-2021-44906
+  lodash    4.17.15  →  <span class="t-ok">4.17.19</span>  CVE-2020-8203</pre>
+  </div>`;
+
+  const panels = [
+    WORKSPACE,
+    `${shot('feed', 'The cvefeed feed: vulnerabilities ranked by exploitation, with federal deadlines, exploit evidence and filters')}<p class="home-caption">Every new vulnerability in one list, exploited first. <a href="/feed">Open the feed →</a></p>`,
+    `${shot('cve', 'A vulnerability page with the remediation deadline, exploit evidence, timeline and affected products')}<p class="home-caption">One page per CVE: the deadline, every known exploit by maturity, EPSS and the versions that fix it. <a href="/exploited">Browse exploited →</a></p>`,
+    agentPanel,
+  ]
+    .map((html, i) => `<div class="home-panel" role="tabpanel" id="home-panel-${TOUR[i].id}" aria-labelledby="home-tab-${TOUR[i].id}"${i === 0 ? '' : ' hidden'}>${html}</div>`)
+    .join('');
+
+  const logo = (l) => `<img src="/assets/logos/${l.file}${v}" width="${l.w}" height="${l.h}" alt="${escapeHtml(l.name)}" loading="lazy" decoding="async">`;
+  const logos = `<div class="home-logos">
+      <p>Watching dependencies for teams at</p>
+      <div class="home-marquee"><div class="home-track">${LOGOS.map(logo).join('')}${LOGOS.map((l) => logo(l).replace('<img ', '<img aria-hidden="true" ')).join('')}</div></div>
+    </div>`;
+
+  // The data story: only when the feed has KEV additions in the window.
+  const k = kevMonth && kevMonth.total ? kevMonth : null;
+  const max = k ? Math.max(...k.perDay.map((d) => d.count), 1) : 1;
+  const bars = k
+    ? k.perDay
+        .map((d, i) => {
+          const h = d.count ? Math.max(4, Math.round((d.count / max) * 100)) : 1;
+          const peak = d.day === k.peak.day && d.count > 1;
+          return `<div class="home-bar${peak ? ' is-peak' : ''}${d.count ? '' : ' is-zero'}" style="--h:${h}%;--i:${i}" title="${escapeHtml(dayLabel(d.day))}: ${d.count}">${peak ? `<span>${d.count}</span>` : ''}</div>`;
+        })
+        .join('')
+    : '';
+  const splitPart = (n, cls, label) => (n ? `<i class="${cls}" style="flex:${n}"></i>` : '');
+  const splitKey = (n, cls, label) => `<span><i class="${cls}"></i><b>${fmt(n)}</b> ${label}</span>`;
+  const story = k
+    ? `<section class="home-sec home-story" aria-labelledby="home-story-title">
+      <div class="home-story-copy">
+        <p class="home-eyebrow">Last 30 days, from the feed</p>
+        <p class="home-big" aria-hidden="true">${fmt(k.total)}</p>
+        <h2 id="home-story-title" class="home-story-h"><span class="sr-only">${fmt(k.total)} </span>vulnerabilities joined CISA's Known Exploited list.${k.peak.count > 1 ? ` ${fmt(k.peak.count)} of them on ${escapeHtml(dayLabel(k.peak.day))}.` : ''}</h2>
+        <p class="home-body">Each one is on cvefeed with its federal deadline and every piece of public exploit code we can find for it, so you see these, not the thousands of other CVEs published alongside them.</p>
       </div>
-      <ul class="hm-tools" aria-label="Tools">${TOOLS.map(([name, line]) => `<li><code>${escapeHtml(name)}</code><span>${escapeHtml(line)}</span></li>`).join('')}</ul>
+      <div class="home-chart">
+        <div class="home-bars" role="img" aria-label="CISA KEV additions per day for the last 30 days: ${fmt(k.total)} in total${k.peak.count ? `, most on ${escapeHtml(dayLabel(k.peak.day))} with ${k.peak.count}` : ''}">${bars}</div>
+        <div class="home-axis"><span>${escapeHtml(dayLabel(k.perDay[0].day))}</span><span>${escapeHtml(dayLabel(k.perDay[14].day))}</span><span>${escapeHtml(dayLabel(k.perDay[29].day))}</span></div>
+        <div class="home-split" aria-hidden="true">${splitPart(k.split.module, 'e-module')}${splitPart(k.split.code, 'e-code')}${splitPart(k.split.template, 'e-template')}${splitPart(k.split.none, 'e-none')}</div>
+        <div class="home-split-key">${splitKey(k.split.module, 'e-module', 'Metasploit module')}${splitKey(k.split.code, 'e-code', 'public exploit or PoC')}${splitKey(k.split.template, 'e-template', 'Nuclei template only')}${splitKey(k.split.none, 'e-none', 'no public code yet')}</div>
+      </div>
+    </section>`
+    : '';
+
+  const due = rows.length
+    ? `<section class="home-sec" aria-labelledby="home-due-title">
+      <div class="home-sec-head">
+        <div><p class="home-eyebrow">Exploited this week</p><h2 id="home-due-title" class="home-h2">Due now, with the code that exists for each.</h2></div>
+        <div class="home-sec-aside"><span class="home-live"><span class="home-live-dot"></span>Live${asOfTime ? ` · <span class="mono">${escapeHtml(asOfTime)}</span>` : ''}</span><a href="/exploited">All ${fmt(exploitedTotal || rows.length)} exploited →</a></div>
+      </div>
+      <div class="tablewrap home-due"><table class="t hm-live-table"><thead><tr><th>Score</th><th>Vulnerability</th><th>Exploit code</th><th>KEV deadline</th></tr></thead><tbody>${dueRows(rows)}</tbody></table></div>
+    </section>`
+    : '';
+
+  const research = needsPoc.length
+    ? `<section class="home-sec" id="research" aria-labelledby="home-research-title">
+      <div class="home-research">
+        <div>
+          <p class="home-eyebrow home-eyebrow-high">For researchers</p>
+          <h2 id="home-research-title" class="home-h2">${fmt(needsPocTotal || needsPoc.length)} exploited ${needsPocTotal === 1 ? 'vulnerability has' : 'vulnerabilities have'} no public proof of concept.</h2>
+          <p class="home-body">Defenders cannot reproduce them and scanners cannot check for them. Publish a working PoC from testing you were authorised to do: a person reviews it, you choose the licence, and it is credited to you.</p>
+          <div class="hm-actions"><a class="btn2 home-btn" href="/exploited">See what is waiting →</a><a class="home-text-link" href="/earn">Programs that pay for findings</a></div>
+        </div>
+        <ul class="home-needs">${needsPoc
+          .map(
+            (item) => `<li><a class="vid" href="/cve/${encodeURIComponent(item.cveId)}">${escapeHtml(item.cveId)}</a><span class="clip">${escapeHtml([item.vendor, item.product].filter(Boolean).join(' ') || item.title || '')}</span><a href="/cve/${encodeURIComponent(item.cveId)}#poc-submit">Submit →</a></li>`,
+          )
+          .join('')}</ul>
+      </div>
+    </section>`
+    : '';
+
+  const body = `
+  <div class="home">
+    <section class="home-hero">
+      ${HERO_BG}
+      <div class="home-hero-row">
+        <div class="home-hero-copy">
+          <h1 class="home-title">Know what's exploited.<span>Know if you run it.</span></h1>
+          <p class="home-lede">cvefeed ranks every new CVE by evidence that attackers use it, then checks your lockfiles against that list on every build. Free, in the browser, in CI and in your coding agent.</p>
+        </div>
+        <div class="home-cta">
+          <div class="hm-actions">
+            <a class="btn home-btn" href="${SIGN_UP}" data-when="out">Create a free account</a>
+            <a class="btn home-btn" href="/scans" data-when="in">Open your workspace</a>
+            <a class="btn2 home-btn" href="/feed">Browse the feed</a>
+          </div>
+          <p class="home-cta-note" data-when="out">Then add your first project. No card; the feed, API and MCP stay free.</p>
+        </div>
+      </div>
+      <div class="home-tour">
+        <div class="home-tabs" role="tablist" aria-label="Product tour">${tabs}</div>
+        ${panels}
+      </div>
+      ${logos}
     </section>
 
-    <section class="hm-research" id="research" aria-labelledby="hm-research-title">
-      <div class="hm-intro">
-        <h2 id="hm-research-title" class="hm-h2">Under attack, with no public proof of concept.</h2>
-        <p class="hm-body">Some of the vulnerabilities being exploited in the wild right now have no public exploit code anywhere we can find. Defenders cannot reproduce them and scanners cannot check for them. If you have a working proof of concept, publish it here and it reaches everyone patching.</p>
+    ${story}
+    ${due}
+
+    <section class="home-sec" aria-labelledby="home-places-title">
+      <p class="home-eyebrow">One answer, three places</p>
+      <h2 id="home-places-title" class="home-h2">Wherever the question comes up, the ranking is the same.</h2>
+      <div class="home-places">
+        <div>
+          <h3>In CI</h3>
+          <p>Every build sends its lockfile. The scan shows what changed since the last one, and can fail the job when something exploited lands.</p>
+          <pre class="home-code home-code-yaml"><span class="t-dim"># .github/workflows/cvefeed.yml</span>
+- uses: d0gra/cvefeed-client@v0
+  with:
+    fail-on: exploit
+    api-key: \${{ secrets.CVEFEED_API_KEY }}</pre>
+          <a href="/docs">Set up CI →</a>
+        </div>
+        <div>
+          <h3>In the browser</h3>
+          <p>Paste a lockfile, or open any CVE: the deadline and required action, each exploit by maturity, EPSS, and the versions that fix it.</p>
+          <div class="home-mini">
+            <span class="vid">CVE-2025-29927</span>
+            <strong>Next.js middleware authorization bypass</strong>
+            <span class="pill pill-crit"><span class="dot dot-crit"></span>In the wild</span>
+            <dl><div><dt>Metasploit</dt><dd>nextjs_middleware_auth_bypass</dd></div><div><dt>Exploit-DB</dt><dd>52124</dd></div><div><dt>Fixed in</dt><dd class="ok">12.3.5 · 13.5.9 · 14.2.25 · 15.2.3</dd></div></dl>
+          </div>
+          <a href="/dependencies">Check a lockfile →</a>
+        </div>
+        <div>
+          <h3>In your agent</h3>
+          <p>An MCP server for Claude, Cursor, VS Code and Codex. The model answers from the feed, not from memory.</p>
+          <pre class="home-code"><span class="t-dim">$</span> ${escapeHtml(claudeCommand)}</pre>
+          <a href="/mcp">Connect your agent →</a>
+        </div>
       </div>
-      <div class="hm-research-grid">
-        ${
-          needsPoc.length
-            ? `<div class="hm-live">
-                <div class="hm-live-head">
-                  <h2>Waiting for a proof of concept</h2>
-                  <a href="/exploited">All exploited →</a>
-                </div>
-                <div class="tablewrap"><table class="t hm-live-table hm-needs-table"><thead><tr><th>Score</th><th>Vulnerability</th><th>Deadline</th><th class="r"><span class="sr-only">Submit</span></th></tr></thead><tbody>${needsRows(needsPoc)}</tbody></table></div>
-              </div>`
-            : `<div class="hm-live hm-live-empty"><p class="hm-body">Every vulnerability page takes submissions.</p><div class="hm-actions"><a class="btn2 hm-btn" href="/exploited">Pick a vulnerability</a></div></div>`
-        }
-        <dl class="hm-terms">
-          <div><dt>Reviewed by a person</dt><dd>Nothing is public until someone has read it. Submissions can be rejected.</dd></div>
-          <div><dt>Credited to you</dt><dd>Under your name or handle, or anonymously if you leave it blank.</dd></div>
-          <div><dt>Your licence</dt><dd>CC0, MIT, CC BY 4.0, or keep all rights and share it for education.</dd></div>
-          <div><dt>Where it shows up</dt><dd>On the vulnerability page, in the API, and to every agent that calls <code>get_cve</code>.</dd></div>
-          <div><dt>Disclosed issues only</dt><dd>The CVE must be published, and the work must come from testing you were authorised to do.</dd></div>
-        </dl>
-      </div>
-      <p class="hm-aside">Looking for paid work? <a href="/earn">The programs that pay for findings →</a></p>
     </section>
 
-    <section class="hm-screens" aria-labelledby="hm-screens-title">
-      <div class="hm-section-head">
-        <h2 id="hm-screens-title" class="hm-h2">The rest of the app</h2>
-        <div class="hm-tabs" role="tablist" aria-label="Screens">${tabs}</div>
-      </div>
-      ${panels}
+    ${research}
+
+    <section class="home-sec" aria-labelledby="home-compare-title">
+      <p class="home-eyebrow">Compared</p>
+      <h2 id="home-compare-title" class="home-h2">What you would otherwise piece together.</h2>
+      <div class="tablewrap scroll home-compare"><table class="t">
+        <thead><tr><th><span class="sr-only">Capability</span></th><th class="home-us">cvefeed</th><th>CVE databases</th><th>Vendor alert feeds</th><th>Commercial exploit intel</th></tr></thead>
+        <tbody>
+          <tr><td>Ranked by exploit evidence</td><td class="ok">Yes</td><td class="faint">No</td><td class="faint">No</td><td>Yes</td></tr>
+          <tr><td>KEV deadline and exploit links on each CVE</td><td class="ok">Yes</td><td class="faint">Partly</td><td class="faint">Partly</td><td>Yes</td></tr>
+          <tr><td>Lockfile check at installed versions</td><td class="ok">Yes</td><td class="faint">No</td><td class="faint">No</td><td>Varies</td></tr>
+          <tr><td>MCP server for coding agents</td><td class="ok">Yes</td><td class="faint">No</td><td class="faint">No</td><td>Varies</td></tr>
+          <tr><td>Price</td><td class="home-us">Free</td><td>Free</td><td>Free tier</td><td>Talk to sales</td></tr>
+        </tbody>
+      </table></div>
     </section>
 
-    <section class="hm-faq" aria-labelledby="hm-faq-title">
-      <h2 id="hm-faq-title" class="hm-h2">Questions</h2>
+    <section class="home-sec home-faq" aria-labelledby="home-faq-title">
+      <h2 id="home-faq-title" class="home-h2">Questions</h2>
       <dl>${HOME_FAQ.map(([q, a]) => `<div><dt>${escapeHtml(q)}</dt><dd>${escapeHtml(a)}</dd></div>`).join('')}</dl>
     </section>
   </div>
   <script>
   (function () {
-    var tabs = [].slice.call(document.querySelectorAll('.hm-tabs [role="tab"]'));
+    var tabs = [].slice.call(document.querySelectorAll('.home-tabs [role="tab"]'));
     function show(tab, focus) {
       tabs.forEach(function (t) {
         var on = t === tab;
@@ -250,12 +343,12 @@ Three to patch first, all with public exploit code:
 
   // WebMCP: the tools a browser agent can call on this page. Loaded deferred,
   // and inert in browsers that have no navigator.modelContext.
-  const webmcp = `<script src="/assets/webmcp.js${assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : ''}" defer></script>`;
+  const webmcp = `<script src="/assets/webmcp.js${v}" defer></script>`;
 
   return layout({
-    title: 'cvefeed: know which vulnerabilities to patch first',
+    title: 'cvefeed: know what is exploited, and whether you run it',
     description:
-      'Know which vulnerabilities to patch first. cvefeed ranks every new CVE by evidence of exploitation. Free live feed, dependency check and MCP server.',
+      'cvefeed ranks every new CVE by evidence of exploitation and checks your lockfiles against it on every build. Free live feed, dependency check and MCP server.',
     canonical,
     body: body + webmcp,
     current: '/',
