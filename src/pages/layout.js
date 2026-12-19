@@ -49,7 +49,25 @@ export const NAV = [
   ['/exploited', 'Exploited'],
   ['/ai-stack', 'AI stack'],
   ['/vendor', 'Vendors'],
-  ['/dependencies', 'Dependencies'],
+];
+
+/** Ways into the corpus besides the feed itself, grouped under one menu. */
+export const EXPLORE_LINKS = [
+  ['/exploited', 'Exploited', 'Known to be used in attacks, newest first'],
+  ['/ai-stack', 'AI stack', 'Model servers, agent frameworks, MCP'],
+  ['/vendor', 'Vendors', 'Every vendor and product, by exposure'],
+];
+
+/**
+ * Everything for builders, in one menu instead of four links across the bar:
+ * the docs, the API, MCP, CI, and the no-account lockfile check.
+ */
+export const DEV_LINKS = [
+  ['/docs', 'Documentation', 'Guides, concepts and quickstart'],
+  ['/docs/api', 'API reference', 'REST endpoints with examples'],
+  ['/mcp', 'MCP for AI agents', 'Connect Claude, Cursor and others'],
+  ['/docs/ci', 'CI and GitHub Action', 'Fail a build on exploitable versions'],
+  ['/dependencies', 'Lockfile check', 'Paste a lockfile, no account needed'],
 ];
 
 /**
@@ -68,7 +86,9 @@ export const NAV_PRICING = ['/pricing', 'Pricing'];
 /** Which nav entry a path belongs to: /ai-stack/mcp is still the AI stack. */
 const sectionOf = (current) => {
   if (!current) return '';
-  if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return '/vendor';
+  if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return 'explore';
+  if (EXPLORE_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`)) || ['/product', '/package'].some((p) => current.startsWith(`${p}/`))) return 'explore';
+  if (DEV_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`))) return 'dev';
   const hit = [...NAV, NAV_PRICING, NAV_DOCS, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
   return hit[0] ?? '';
 };
@@ -76,6 +96,7 @@ const sectionOf = (current) => {
 /** The favicon's pulse mark, so the tab and the page carry one logo. */
 export const BRAND_MARK = `<svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0c0d10" stroke="#2A2F38"/><g fill="none" stroke="#e8e6e3" stroke-linecap="round" stroke-width="2.2"><path d="M11.4 22.1a8.6 8.6 0 0 1 0-12.2" opacity=".62"/><path d="M20.6 9.9a8.6 8.6 0 0 1 0 12.2" opacity=".62"/><path d="M7.6 26a13.3 13.3 0 0 1 0-20" opacity=".3"/><path d="M24.4 6a13.3 13.3 0 0 1 0 20" opacity=".3"/></g><circle cx="16" cy="16" r="5" fill="#d2694f"/></svg>`;
 
+export const ICON_CARET = `<svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
 export const ICON_SEARCH = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.5"/></svg>`;
 export const ICON_COPY = `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11V3a1 1 0 0 1 1-1h7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
 export const ICON_OUT = `<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2h6v6M10 2L4 8" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
@@ -106,15 +127,16 @@ export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
       <a class="btn" style="height:34px" href="/signin" data-when="out" data-signin>Sign in</a>
       <div class="account-menu" data-when="in">
         <button type="button" class="account-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" title="Your account">
-          <span class="avatar" data-account-initial>You</span><span>Account</span>
+          <span class="avatar" data-account-initial><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.75" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.75 14c.6-2.7 2.7-4.25 5.25-4.25s4.65 1.55 5.25 4.25" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
           <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
         </button>
         <div class="account-pop" id="account-menu" role="menu" hidden>
-          <div class="account-pop-head"><span class="avatar" data-account-initial>You</span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub" data-account-provider></div></div></div>
+          <div class="account-pop-head"><span class="avatar" data-account-initial><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.75" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.75 14c.6-2.7 2.7-4.25 5.25-4.25s4.65 1.55 5.25 4.25" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub" data-account-provider></div></div></div>
           <a role="menuitem" href="/scans">Dashboard</a>
           <a role="menuitem" href="/account/keys">API keys</a>
           <a role="menuitem" href="/account">Usage &amp; profile</a>
           <a role="menuitem" href="/mcp">Connect an AI agent</a>
+          <a role="menuitem" href="/pricing">Plans and pricing</a>
           <button type="button" role="menuitem" class="account-pop-out" data-signout>Sign out</button>
         </div>
       </div>
@@ -128,24 +150,31 @@ export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
 export function shellHeader(current = '') {
   const section = sectionOf(current);
   const here = (href) => (href === section ? ' aria-current="page"' : '');
-  const [auxHref, auxLabel] = NAV_AUX;
-  // The developer link is in the section row too, shown only on phones,
-  // where the right-hand cluster has room for search and the account alone.
+  const item = ([href, label, hint]) =>
+    `<a role="menuitem" href="${href}"${current === href ? ' aria-current="page"' : ''}><span class="nm-t">${escapeHtml(label)}</span><span class="nm-d">${escapeHtml(hint)}</span></a>`;
+  const menu = (id, label, key, list) => `<div class="nav-menu" data-nav-menu>
+      <button type="button" class="shell-link nav-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="${id}"${section === key ? ' aria-current="page"' : ''}>${label} ${ICON_CARET}</button>
+      <div class="nav-menu-pop" id="${id}" role="menu" hidden>${list.map(item).join('')}</div>
+    </div>`;
+  // On phones the menus fold away and their links join the section list in
+  // the panel, since the right-hand cluster only has room for search and the
+  // account.
   const links =
-    NAV.map(([href, label, when]) => `<a href="${href}"${here(href)}${when ? ` data-when="${when}"` : ''}>${escapeHtml(label)}</a>`).join('') +
-    `<a class="nav-aux" href="/pricing"${here('/pricing')}>Pricing</a>` +
-    `<a class="nav-aux" href="/docs"${here('/docs')}>Docs</a>` +
-    `<a class="nav-aux" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>`;
+    `<a href="/feed"${here('/feed')}>Feed</a>` +
+    menu('explore-menu', 'Explore', 'explore', EXPLORE_LINKS) +
+    `<a class="nav-mine" href="/feed?mine=1" data-when="in" data-nav-mine><span class="nav-dot" aria-hidden="true"></span>My dependencies</a>` +
+    EXPLORE_LINKS.map(([href, label]) => `<a class="nav-aux nav-sub" href="${href}"${here(href)}>${escapeHtml(label)}</a>`).join('') +
+    DEV_LINKS.map(([href, label]) => `<a class="nav-aux" href="${href}"${current === href ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`).join('') +
+    `<a class="nav-aux" href="/pricing"${here('/pricing')}>Pricing</a>`;
 
   return `<header class="shell-header">
   <div class="shell-bar">
     <a class="brand" href="/">${BRAND_MARK}<span>cvefeed</span></a>
     <nav class="nav" id="site-nav" aria-label="Sections">${links}</nav>
     <div class="shell-spacer"></div>
-    <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
-    <a class="shell-link" href="/pricing"${here('/pricing')}>Pricing</a>
-    <a class="shell-link" href="/docs"${here('/docs')}>Docs</a>
-    <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
+    <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs</span><span class="kbd">⌘K</span></button>
+    ${menu('dev-menu', 'Developers', 'dev', DEV_LINKS)}
+    <a class="shell-link" href="/pricing" data-when="out"${here('/pricing')}>Pricing</a>
     ${dashboardButton(inWorkspace(current))}
     ${ACCOUNT_SLOT}
     <button type="button" class="nav-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="Open menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>

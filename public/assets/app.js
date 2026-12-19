@@ -661,6 +661,12 @@ function sessionToken() {
 function showMine(gate) {
   dom.scope.querySelectorAll('[data-scope]').forEach((b) => b.setAttribute('aria-selected', String((b.dataset.scope === 'mine') === state.mine)));
   dom.stats.classList.toggle('is-mine', state.mine);
+  // The header's Feed and My dependencies tabs are one page; mark whichever is showing.
+  const feedTab = document.querySelector('#site-nav a[href="/feed"]');
+  const mineTab = document.querySelector('#site-nav [data-nav-mine]');
+  const mark = (tab, on) => { if (tab) { if (on) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); } };
+  mark(feedTab, !state.mine);
+  mark(mineTab, state.mine);
   dom.copyApi.hidden = state.mine;
   dom.mineGate.hidden = !gate;
   dom.mineBar.hidden = !state.mine || Boolean(gate);

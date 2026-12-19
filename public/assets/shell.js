@@ -18,15 +18,45 @@
 
   /* ---------- account ---------- */
 
-  /** The signed-in user's email, from the session token's own claims (no request). */
-  function sessionEmail() {
+  /** The session token's own claims, read without a request. */
+  function sessionClaims() {
     try {
-      var s = JSON.parse(localStorage.getItem('cvefeed.sb.token') || 'null');
+      var raw = localStorage.getItem('cvefeed.sb.token') || sessionStorage.getItem('cvefeed.sb.token');
+      var s = JSON.parse(raw || 'null');
       var part = s && s.token && String(s.token).split('.')[1];
-      if (!part) return '';
+      if (!part) return null;
       var json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
-      return String(JSON.parse(decodeURIComponent(escape(json))).email || '');
-    } catch (e) { return ''; }
+      return JSON.parse(decodeURIComponent(escape(json))) || null;
+    } catch (e) { return null; }
+  }
+
+  /** The signed-in user's email, from the session token. */
+  function sessionEmail() {
+    var c = sessionClaims();
+    return c ? String(c.email || (c.user_metadata && c.user_metadata.email) || '') : '';
+  }
+
+  /**
+   * One letter for the avatar: the first letter of the name the sign-in
+   * provider gave, else of the email. Empty when neither is known, and the
+   * person glyph in the markup stays.
+   */
+  function sessionInitial() {
+    var c = sessionClaims();
+    if (!c) return '';
+    var m = c.user_metadata || {};
+    var source = String(m.full_name || m.name || m.user_name || c.email || m.email || '');
+    var letter = source.match(/[\p{L}\p{N}]/u);
+    return letter ? letter[0].toUpperCase() : '';
+  }
+
+  /** Put the initial and email into the account corner; safe to call again. */
+  function paintAccount(slot) {
+    var initial = sessionInitial();
+    if (initial) slot.querySelectorAll('[data-account-initial]').forEach(function (n) { n.textContent = initial; });
+    var email = sessionEmail();
+    var line = slot.querySelector('[data-account-email]');
+    if (line && email) { line.textContent = email; line.title = email; }
   }
 
   /**
@@ -39,11 +69,12 @@
     var pop = slot.querySelector('.account-pop');
     if (!button || !pop) return;
 
-    var email = sessionEmail();
-    if (email) {
-      slot.querySelectorAll('[data-account-initial]').forEach(function (n) { n.textContent = email.charAt(0).toUpperCase(); });
-      var line = slot.querySelector('[data-account-email]');
-      if (line) { line.textContent = email; line.title = email; }
+    paintAccount(slot);
+    // A session can arrive after this ran: claimed from the URL, or signed in
+    // in another tab. Both flip <html data-auth>, so repaint when it does.
+    if (window.MutationObserver) {
+      new MutationObserver(function () { paintAccount(slot); })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-auth'] });
     }
     if (/^\/account(\/|$)/.test(location.pathname)) button.setAttribute('aria-current', 'page');
     pop.querySelectorAll('a[role="menuitem"]').forEach(function (a) {
@@ -521,6 +552,39 @@
       clearTimeout(chord);
       chord = setTimeout(function () { chord = null; }, 900);
     }
+  });
+
+  /* ---------- the Developers menu ---------- */
+
+  document.querySelectorAll('[data-nav-menu]').forEach(function (wrap) {
+    var button = wrap.querySelector('.nav-menu-btn');
+    var pop = wrap.querySelector('.nav-menu-pop');
+    if (!button || !pop) return;
+    var items = function () { return Array.prototype.slice.call(pop.querySelectorAll('[role="menuitem"]')); };
+    function open(focusFirst) {
+      pop.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      if (focusFirst) items()[0].focus();
+    }
+    function close(refocus) {
+      if (pop.hidden) return;
+      pop.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      if (refocus) button.focus();
+    }
+    button.addEventListener('click', function () { if (pop.hidden) open(false); else close(false); });
+    button.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); open(true); }
+    });
+    pop.addEventListener('keydown', function (event) {
+      var list = items();
+      var at = list.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') { event.preventDefault(); list[(at + 1) % list.length].focus(); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); list[(at - 1 + list.length) % list.length].focus(); }
+      else if (event.key === 'Escape') { event.preventDefault(); close(true); }
+      else if (event.key === 'Tab') close(false);
+    });
+    document.addEventListener('click', function (event) { if (!wrap.contains(event.target)) close(false); });
   });
 
   /* ---------- the menu on narrow screens ---------- */

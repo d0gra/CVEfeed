@@ -127,7 +127,7 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 .brand:hover { color: var(--text); }
 .brand svg { flex: none; }
 
-.nav { display: flex; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav { display: flex; align-items: center; gap: 0; min-width: 0; }
 .nav::-webkit-scrollbar { display: none; }
 .nav a {
   color: var(--muted); font-size: 13px; padding: 6px 10px; border-radius: 6px; white-space: nowrap;
@@ -135,6 +135,13 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 .nav a:hover { color: var(--text); background: var(--raised); }
 .nav a[aria-current="page"] { color: var(--text); background: var(--raised); }
 .nav a.nav-aux { display: none; }
+/* Explore opens from the left, under its own button. */
+.nav .nav-menu-pop { left: -8px; right: auto; }
+/* Yours, once signed in: marked with the accent dot so it reads apart from
+   the public sections, without a second filled button beside Dashboard. */
+.nav a.nav-mine { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); }
+.nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(124, 156, 255, .18); flex: none; }
+.nav a.nav-mine[aria-current="page"] { color: #DDE5FF; background: rgba(124, 156, 255, .12); }
 /* The developer link, beside search: quieter than the sections, still a target. */
 .shell-link {
   flex: none; color: var(--muted); font-size: 13px; padding: 6px 10px; border-radius: 6px; white-space: nowrap;
@@ -142,6 +149,26 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 .shell-link:hover, .shell-link[aria-current="page"] { color: var(--text); background: var(--raised); }
 
 .shell-spacer { flex: 1; }
+
+/* The Developers menu: docs, API, MCP, CI and the lockfile check behind one
+   button, each with a line saying what it is. */
+.nav-menu { position: relative; flex: none; }
+button.nav-menu-btn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; font: inherit; font-size: 13px; cursor: pointer; }
+.nav-menu-btn svg { color: var(--faint); transition: transform .15s; }
+.nav-menu-btn[aria-expanded="true"] { color: var(--text); background: var(--raised); }
+.nav-menu-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.nav-menu-pop {
+  position: absolute; right: -8px; top: calc(100% + 10px); z-index: 40; width: 300px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line-3); border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .45); display: flex; flex-direction: column;
+}
+.nav-menu-pop[hidden] { display: none; }
+.nav-menu-pop [role="menuitem"] { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; text-decoration: none; }
+.nav-menu-pop [role="menuitem"]:hover, .nav-menu-pop [role="menuitem"]:focus-visible { background: var(--raised); outline: none; }
+.nav-menu-pop .nm-t { color: var(--text); font-size: 13px; font-weight: 500; }
+.nav-menu-pop .nm-d { color: var(--faint); font-size: 12px; }
+.nav-menu-pop [role="menuitem"][aria-current="page"] .nm-t { color: var(--accent); }
+#dev-menu [role="menuitem"]:last-child { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; }
 
 /* The menu button: only where the sections and developer links no longer fit
    in one row. It opens the same nav as a panel under the bar. */
@@ -154,7 +181,7 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 
 .search-trigger {
   display: flex; align-items: center; gap: 10px; flex: none;
-  height: 34px; width: 230px; padding: 0 10px;
+  height: 34px; width: 200px; padding: 0 10px;
   background: var(--surface); border: 1px solid var(--line-2); border-radius: 8px;
   color: var(--faint); font-size: 13px; cursor: pointer; text-align: left;
 }
@@ -180,7 +207,7 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 
 .account-slot { flex: none; display: flex; align-items: center; }
 .account-chip {
-  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 4px;
+  display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 3px;
   border: 1px solid var(--line-2); border-radius: 8px; color: var(--text-2); font-size: 13px;
 }
 .account-chip:hover { color: var(--text); border-color: var(--line-3); }
@@ -207,7 +234,7 @@ button.account-chip { background: none; font: inherit; font-size: 13px; cursor: 
 .account-pop .account-pop-out { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; color: var(--muted); }
 .avatar {
   width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--raised); border: 1px solid var(--line-2); font: 500 11px var(--mono); color: var(--text);
+  background: var(--raised); border: 1px solid var(--line-2); font: 600 12px var(--sans); color: var(--text);
 }
 
 .shell-main { max-width: 1320px; margin: 0 auto; padding: 28px 32px 0; }
@@ -581,14 +608,15 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 @media (max-width: 900px) {
   .shell-bar { padding: 0 16px; gap: 12px; }
   .nav-toggle { display: inline-flex; }
-  .shell-link { display: none; }
+  .shell-link, .nav-menu { display: none; }
   .nav {
-    display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; overflow: visible;
+    display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; align-items: stretch; overflow: visible;
     padding: 8px 12px 14px; background: var(--ground); border-bottom: 1px solid var(--line); box-shadow: 0 18px 40px rgba(0, 0, 0, .45);
   }
   .shell-header.nav-open .nav { display: flex; }
   .nav a, .nav a.nav-aux { display: block; padding: 12px 12px; font-size: 15px; color: var(--text-2); }
-  .nav a:not(.nav-aux) + .nav-aux { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; }
+  .nav a.nav-mine { display: flex; }
+  .nav .nav-sub + .nav-aux:not(.nav-sub) { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; }
   .shell-main { padding: 20px 16px 0; }
   .shell-footer-inner { padding: 20px 16px; }
   /* Stretch, not flex-start: a column sized to its content let wide tables
