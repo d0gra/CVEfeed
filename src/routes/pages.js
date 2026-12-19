@@ -21,6 +21,8 @@ import { signinPage } from '../pages/signin.js';
 import { accountPage } from '../pages/account.js';
 import { newProjectPage } from '../pages/onboard.js';
 import { inventoryPage } from '../pages/inventory.js';
+import { docsPaths, renderDocs } from '../pages/docsSite.js';
+import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
 import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
@@ -400,6 +402,16 @@ router.get('/terms', (req, res) => {
   html(res, termsPage({ origin, canonical: `${origin}/terms`, assetVersion }));
 });
 
+// The documentation: guides and the API reference, one server-rendered page per path.
+router.get(['/docs', '/docs/*'], (req, res, next) => {
+  const slug = req.path.replace(/^\/docs\/?/, '').replace(/\/+$/, '');
+  if (req.path !== '/docs' && req.path.endsWith('/')) return res.redirect(301, `/docs/${slug}`.replace(/\/$/, ''));
+  const origin = originFor(req);
+  const markup = renderDocs(slug, { origin, mcp: mcpEndpoint(origin), assetVersion });
+  if (!markup) return next();
+  html(res, markup);
+});
+
 router.get('/about', (req, res) => {
   const origin = originFor(req);
   html(res, aboutPage({ origin, canonical: `${origin}/about`, assetVersion }));
@@ -503,6 +515,7 @@ router.get('/robots.txt', (req, res) => {
         'Allow: /package',
         'Allow: /llms.txt',
         'Allow: /about',
+        'Allow: /docs',
         'Allow: /security',
         'Allow: /.well-known/security.txt',
         'Allow: /.well-known/mcp/',
@@ -543,6 +556,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
       { loc: `${origin}/product`, priority: '0.8', changefreq: 'daily' },
       { loc: `${origin}/package`, priority: '0.8', changefreq: 'daily' },
       { loc: `${origin}/mcp`, priority: '0.8', changefreq: 'weekly' },
+      ...docsPaths({ origin, mcp: '' }).map((path) => ({ loc: `${origin}${path}`, priority: path === '/docs' ? '0.8' : '0.6', changefreq: 'weekly' })),
       { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
       { loc: `${origin}/security`, priority: '0.3', changefreq: 'yearly' },
