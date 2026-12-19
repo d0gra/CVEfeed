@@ -153,7 +153,7 @@ export function shellFooter() {
   return `<footer class="shell-footer">
   <div class="shell-footer-inner">
     <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/docs">Docs</a><a href="/docs/api">API reference</a><a href="/mcp">MCP</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/docs">Docs</a><a href="/docs/api">API reference</a><a href="/mcp">MCP</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }
@@ -196,7 +196,7 @@ export function layout({ title, description, canonical, body, jsonLd = [], curre
     ? `<div class="solo">
   <div class="solo-head"><a class="brand" href="/">${BRAND_MARK}<span>cvefeed</span></a></div>
   <main class="solo-body">${body}</main>
-  <div class="solo-foot"><a href="/terms">Terms</a> · <a href="/mcp">API &amp; MCP</a> · <a href="/feed">Feed</a></div>
+  <div class="solo-foot"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/mcp">API &amp; MCP</a> · <a href="/feed">Feed</a></div>
 </div>`
     : `<a class="skip" href="#main">Skip to content</a>
 ${shellHeader(current)}

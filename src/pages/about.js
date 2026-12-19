@@ -48,7 +48,7 @@ export function aboutPage({ origin, canonical, assetVersion }) {
       <p>To report a security flaw in cvefeed itself, do not open a public issue: follow the
       <a href="/security">vulnerability disclosure policy</a>.</p>
       <p>Community proof-of-concept removals and submission questions are covered in the
-      <a href="/terms">submission and use terms</a>.</p>
+      <a href="/terms">terms of service</a>.</p>
     </section>
 
     <section class="block" id="terms">

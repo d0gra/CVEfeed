@@ -53,7 +53,7 @@ export function signinPage({ canonical, assetVersion, supabaseUrl }) {
               </button>
             </div>
             <p class="signin-fine">We read your name and email from the provider to identify your account, and nothing else.
-              By continuing you agree to the <a href="/terms">terms</a>.</p>
+              By continuing you agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
           </div>
           ${sessionHead(supabaseUrl, assetVersion)}
           <script>

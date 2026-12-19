@@ -25,7 +25,7 @@ import { docsPaths, renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -402,6 +402,11 @@ router.get('/terms', (req, res) => {
   html(res, termsPage({ origin, canonical: `${origin}/terms`, assetVersion }));
 });
 
+router.get('/privacy', (req, res) => {
+  const origin = originFor(req);
+  html(res, privacyPage({ origin, canonical: `${origin}/privacy`, assetVersion }));
+});
+
 // The documentation: guides and the API reference, one server-rendered page per path.
 router.get(['/docs', '/docs/*'], (req, res, next) => {
   const slug = req.path.replace(/^\/docs\/?/, '').replace(/\/+$/, '');
@@ -507,6 +512,7 @@ router.get('/robots.txt', (req, res) => {
         'Allow: /exploited',
         'Allow: /earn',
         'Allow: /terms',
+        'Allow: /privacy',
         'Allow: /mcp',
         'Allow: /dependencies',
         // The hubs aggregate, so they are the pages worth crawling first.
@@ -559,6 +565,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
       ...docsPaths({ origin, mcp: '' }).map((path) => ({ loc: `${origin}${path}`, priority: path === '/docs' ? '0.8' : '0.6', changefreq: 'weekly' })),
       { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
+      { loc: `${origin}/privacy`, priority: '0.3', changefreq: 'yearly' },
       { loc: `${origin}/security`, priority: '0.3', changefreq: 'yearly' },
       ...STACK_CATEGORIES.map((c) => ({
         loc: `${origin}/ai-stack/${c.id}`,

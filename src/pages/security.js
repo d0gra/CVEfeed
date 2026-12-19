@@ -119,7 +119,7 @@ export function securityPage({ origin, canonical, assetVersion }) {
     </section>
   </article>
   <aside class="side right terms-toc"><div class="card card-pad"><div class="lbl">On this page</div><nav class="toc"><a href="#report">How to report</a><a href="#scope">Scope</a><a href="#rules">Rules for testing</a><a href="#safe-harbor">Safe harbor</a><a href="#what-happens">What happens next</a><a href="#cve">CVE IDs</a></nav></div>
-    <div class="card card-pad"><div class="lbl">Related</div><nav class="toc"><a href="/.well-known/security.txt">security.txt</a><a href="${ADVISORIES_URL}" rel="noopener">Published advisories</a><a href="/terms">Submission terms</a></nav></div></aside></div>`;
+    <div class="card card-pad"><div class="lbl">Related</div><nav class="toc"><a href="/.well-known/security.txt">security.txt</a><a href="${ADVISORIES_URL}" rel="noopener">Published advisories</a><a href="/terms">Terms of Service</a></nav></div></aside></div>`;
 
   return layout({
     title: 'Vulnerability disclosure policy | cvefeed',

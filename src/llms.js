@@ -34,7 +34,8 @@ export function llmsTxt(origin = '') {
 - [API and MCP setup](${link('/mcp')}): how to connect an agent or call the HTTP API
 - [MCP Server Card](${link('/.well-known/mcp/server-card.json')}): machine-readable description of the MCP endpoint and its tools
 - [About](${link('/about')}): what cvefeed is, where its data comes from, and how to reach the operator
-- [Terms](${link('/terms')}): terms for submitting and using community proofs of concept
+- [Terms of Service](${link('/terms')}): using the site, API and MCP, and submitting and using community proofs of concept
+- [Privacy](${link('/privacy')}): what is collected, who processes it, and how to have it deleted
 
 ## Reading this data safely
 
