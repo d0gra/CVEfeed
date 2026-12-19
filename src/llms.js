@@ -81,7 +81,7 @@ account.`
 All endpoints return JSON. Only the dependency check needs a key.
 
 - \`POST /api/dependencies/check\` - a dependency sweep. Needs
-  \`Authorization: Bearer cvf_live_...\`, an API key from /mcp (free, sign in
+  \`Authorization: Bearer cvf_live_...\`, an API key from /account/keys (sign in
   with GitHub); a missing or revoked key is a 401. Body:
   \`{ packages: [{ name, ecosystem, version }] }\`, or
   \`{ manifest: "<file contents>", manifestType }\` for package.json,

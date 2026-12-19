@@ -157,7 +157,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       <div class="empty-box">
         <strong>Sign in to add a project</strong>
         <p class="scans-gate-note" id="ob-gate-note" role="status" hidden></p>
-        <p>Free with a GitHub account. Your checks, keys and projects stay with your account.</p>
+        <p>Sign in with GitHub. Your checks, keys and projects stay with your account.</p>
         <p><button type="button" class="btn sm" id="ob-signin">Sign in</button></p>
       </div>
     </section>

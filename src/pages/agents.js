@@ -168,7 +168,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
         <a class="install-btn signin-btn" id="signin-link" href="/signin?next=%2Fmcp">
           <span>Sign in to connect</span>
         </a>
-        <p class="aside">Free. New accounts get 60 MCP calls an hour, and you'll see exactly what you
+        <p class="aside">The Free plan includes 60 MCP calls an hour, and you'll see exactly what you
           have left before you install anything.</p>
         <p class="install-status" id="signin-status" role="status"></p>
       </div>
@@ -271,7 +271,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     description:
       'Add cvefeed to VS Code, Cursor, Claude or Codex: live vulnerability and exploit ' +
       'intelligence over MCP, and a dependency check. ' +
-      (gated ? 'Free; sign in with Google or GitHub.' : 'No account, no API key.'),
+      (gated ? 'Sign in with Google or GitHub.' : 'No account, no API key.'),
     canonical,
     body,
     current: '/mcp',

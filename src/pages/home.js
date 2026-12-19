@@ -48,8 +48,8 @@ export const HOME_FAQ = [
     'Yes, for any vulnerability with a published CVE, from testing you were authorised to do. Open its page and choose Submit a PoC. A person reviews it before it appears, you choose the licence, and it is credited to your name or handle unless you leave that blank.',
   ],
   [
-    'Is it free?',
-    'Yes. The feed, every vulnerability page, the dependency check and the MCP server are free, and browsing needs no account.',
+    'What does it cost?',
+    'There are two plans. Free covers the feed, every vulnerability page, the dependency check, your workspace, API keys and the MCP server, within hourly limits. Enterprise sizes those limits to your volume and adds onboarding and direct support; it is priced with you. Browsing the feed needs no account.',
   ],
 ];
 
@@ -242,15 +242,15 @@ Two to patch first, both with public exploit code:
       <div class="home-hero-row">
         <div class="home-hero-copy">
           <h1 class="home-title">Know what's exploited.<span>Know if you run it.</span></h1>
-          <p class="home-lede">cvefeed ranks every new CVE by evidence that attackers use it, then checks your lockfiles against that list on every build. Free, in the browser, in CI and in your coding agent.</p>
+          <p class="home-lede">cvefeed ranks every new CVE by evidence that attackers use it, then checks your lockfiles against that list on every build, in the browser, in CI and in your coding agent.</p>
         </div>
         <div class="home-cta">
           <div class="hm-actions">
-            <a class="btn home-btn" href="${SIGN_UP}" data-when="out">Create a free account</a>
+            <a class="btn home-btn" href="${SIGN_UP}" data-when="out">Create an account</a>
             <a class="btn home-btn" href="/scans" data-when="in">Open your workspace</a>
             <a class="btn2 home-btn" href="/feed">Browse the feed</a>
           </div>
-          <p class="home-cta-note" data-when="out">Then add your first project. No card; the feed, API and MCP stay free.</p>
+          <p class="home-cta-note" data-when="out">Then add your first project. Need more for your team? <a href="/pricing">See plans</a>.</p>
         </div>
       </div>
       <div class="home-tour">
@@ -309,7 +309,7 @@ Two to patch first, both with public exploit code:
           <tr><td>KEV deadline and exploit links on each CVE</td><td class="ok">Yes</td><td class="faint">Partly</td><td class="faint">Partly</td><td>Yes</td></tr>
           <tr><td>Lockfile check at installed versions</td><td class="ok">Yes</td><td class="faint">No</td><td class="faint">No</td><td>Varies</td></tr>
           <tr><td>MCP server for coding agents</td><td class="ok">Yes</td><td class="faint">No</td><td class="faint">No</td><td>Varies</td></tr>
-          <tr><td>Price</td><td class="home-us">Free</td><td>Free</td><td>Free tier</td><td>Talk to sales</td></tr>
+          <tr><td>Plans</td><td class="home-us"><a href="/pricing">Free and Enterprise</a></td><td>Free</td><td>Free tier</td><td>Talk to sales</td></tr>
         </tbody>
       </table></div>
     </section>
@@ -348,7 +348,7 @@ Two to patch first, both with public exploit code:
   return layout({
     title: 'cvefeed: know what is exploited, and whether you run it',
     description:
-      'cvefeed ranks every new CVE by evidence of exploitation and checks your lockfiles against it on every build. Free live feed, dependency check and MCP server.',
+      'cvefeed ranks every new CVE by evidence of exploitation and checks your lockfiles against it on every build: a live feed, a dependency check and an MCP server.',
     canonical,
     body: body + webmcp,
     current: '/',
@@ -364,7 +364,7 @@ Two to patch first, both with public exploit code:
         applicationCategory: 'SecurityApplication',
         operatingSystem: 'Any',
         description: 'Vulnerability intelligence ranked by real-world exploitation, with a dependency check and an MCP server for AI agents.',
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        offers: { '@type': 'Offer', name: 'Free plan', price: '0', priceCurrency: 'USD', url: `${origin}/pricing` },
         screenshot: `${origin}/og.png`,
       },
       {
@@ -393,7 +393,7 @@ export function homeMarkdown({ top = [], exploitedTotal = 0, origin }) {
 
   return `# cvefeed
 
-> Vulnerabilities, ranked by whether anyone is exploiting them. A free live feed of every new CVE, a dependency check, and an MCP server for AI agents. No account needed to browse.
+> Vulnerabilities, ranked by whether anyone is exploiting them. A live feed of every new CVE, a dependency check, and an MCP server for AI agents. No account needed to browse.
 
 ## Pages
 

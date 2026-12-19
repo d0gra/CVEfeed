@@ -63,12 +63,13 @@ export const dashboardButton = (active = false) =>
 const inWorkspace = (current) => /^\/(scans|account)(\/|$)/.test(current ?? '');
 export const NAV_AUX = ['/mcp', 'API & MCP'];
 export const NAV_DOCS = ['/docs', 'Docs'];
+export const NAV_PRICING = ['/pricing', 'Pricing'];
 
 /** Which nav entry a path belongs to: /ai-stack/mcp is still the AI stack. */
 const sectionOf = (current) => {
   if (!current) return '';
   if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return '/vendor';
-  const hit = [...NAV, NAV_DOCS, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
+  const hit = [...NAV, NAV_PRICING, NAV_DOCS, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
   return hit[0] ?? '';
 };
 
@@ -132,6 +133,7 @@ export function shellHeader(current = '') {
   // where the right-hand cluster has room for search and the account alone.
   const links =
     NAV.map(([href, label, when]) => `<a href="${href}"${here(href)}${when ? ` data-when="${when}"` : ''}>${escapeHtml(label)}</a>`).join('') +
+    `<a class="nav-aux" href="/pricing"${here('/pricing')}>Pricing</a>` +
     `<a class="nav-aux" href="/docs"${here('/docs')}>Docs</a>` +
     `<a class="nav-aux" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>`;
 
@@ -141,6 +143,7 @@ export function shellHeader(current = '') {
     <nav class="nav" aria-label="Sections">${links}</nav>
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
+    <a class="shell-link" href="/pricing"${here('/pricing')}>Pricing</a>
     <a class="shell-link" href="/docs"${here('/docs')}>Docs</a>
     <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
     ${dashboardButton(inWorkspace(current))}
@@ -153,7 +156,7 @@ export function shellFooter() {
   return `<footer class="shell-footer">
   <div class="shell-footer-inner">
     <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/docs">Docs</a><a href="/docs/api">API reference</a><a href="/mcp">MCP</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/docs">Docs</a><a href="/docs/api">API reference</a><a href="/mcp">MCP</a><a href="/pricing">Pricing</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }
@@ -258,7 +261,7 @@ export const organizationJsonLd = (origin) => ({
   name: SITE_NAME,
   url: `${origin}/`,
   logo: `${origin}/apple-touch-icon.png`,
-  description: 'Operator of cvefeed, a free vulnerability feed ranked by real-world exploitation, with a dependency check and an MCP server for AI agents.',
+  description: 'Operator of cvefeed, a vulnerability feed ranked by real-world exploitation, with a dependency check and an MCP server for AI agents.',
   sameAs: [REPO_URL],
   contactPoint: [
     {

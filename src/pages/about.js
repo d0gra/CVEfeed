@@ -18,7 +18,7 @@ export function aboutPage({ origin, canonical, assetVersion }) {
     <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>About</span></nav>
     <h1>About cvefeed</h1>
     <p class="lede">cvefeed ranks published vulnerabilities by evidence that someone is exploiting them,
-    and makes that ranking available to people and to AI agents. It is a free service, and browsing needs no account.</p>
+    and makes that ranking available to people and to AI agents. Browsing needs no account; accounts start on the Free plan, and teams can move to Enterprise (see <a href="/pricing">pricing</a>).</p>
 
     <section class="block" id="what-it-is">
       <h2>What it is</h2>

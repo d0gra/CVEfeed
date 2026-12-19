@@ -8,6 +8,7 @@ export { scansPage } from './scans.js';
 export { hubPage, hubIndexPage, hubMissingPage, hubPath, slugFor, HUB_KINDS } from './hubs.js';
 export { termsPage } from './legal.js';
 export { privacyPage } from './privacy.js';
+export { pricingPage } from './pricing.js';
 export { aboutPage } from './about.js';
 export { securityPage, securityTxt } from './security.js';
 export { moderatePage } from './moderate.js';

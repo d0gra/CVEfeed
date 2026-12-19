@@ -53,7 +53,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       <li><strong>Exact versions</strong><span>4.17.15 and 4.17.21 are not the same answer. Matched by ecosystem, name and version — no keyword guessing.</span></li>
       <li><strong>Exploit-first ranking</strong><span>Metasploit modules, Exploit-DB entries, public PoCs, Nuclei templates and CISA KEV, surfaced per finding.</span></li>
       <li><strong>A fix, not just a flag</strong><span>Patch first tells you which packages to upgrade, in what order, and to which version.</span></li>
-      <li><strong>${gated ? 'Free, with history' : 'Free, no signup'}</strong><span>${
+      <li><strong>${gated ? 'Saved, with history' : 'No signup'}</strong><span>${
         gated
           ? 'Sign in once with Google or GitHub. Every check is saved to Scans, from the browser, the CLI or CI, and compared with the last run.'
           : 'In the browser, over HTTP, or as an MCP tool your agent calls itself.'
@@ -92,7 +92,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       </div>
       ${
         gated
-          ? `<p class="dep-account" id="dep-account" data-when="out">Free with a GitHub account, and every check is saved to your scans.
+          ? `<p class="dep-account" id="dep-account" data-when="out">Sign in with GitHub and every check is saved to your scans.
         <button type="button" class="quiet dep-signin" id="dep-account-signin">Sign in</button></p>
       <p class="dep-account" data-when="in"><span class="dep-account-dot"></span>Signed in. Each check is saved to
         <a href="/scans">Scans</a>, where you can compare it with the last run.</p>`
@@ -183,7 +183,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
   return layout({
     title: 'Check your dependencies for exploitable vulnerabilities | cvefeed',
     description:
-      'Free dependency vulnerability scanner with scan history. Paste a lockfile and get the vulnerabilities in your exact installed versions, ranked by real exploit availability, with the version to upgrade to. npm, PyPI, Go, Cargo, RubyGems, Composer.',
+      'Dependency vulnerability scanner with scan history. Paste a lockfile and get the vulnerabilities in your exact installed versions, ranked by real exploit availability, with the version to upgrade to. npm, PyPI, Go, Cargo, RubyGems, Composer.',
     canonical,
     body,
     current: '/dependencies',

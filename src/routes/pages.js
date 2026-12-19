@@ -25,7 +25,7 @@ import { docsPaths, renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage, pricingPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -456,6 +456,11 @@ router.get('/earn', (req, res) => {
   html(res, earnPage({ origin, canonical: `${origin}/earn`, assetVersion }));
 });
 
+router.get('/pricing', (req, res) => {
+  const origin = originFor(req);
+  html(res, pricingPage({ canonical: `${origin}/pricing`, assetVersion }));
+});
+
 router.get('/terms', (req, res) => {
   const origin = originFor(req);
   html(res, termsPage({ origin, canonical: `${origin}/terms`, assetVersion }));
@@ -622,6 +627,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
       { loc: `${origin}/package`, priority: '0.8', changefreq: 'daily' },
       { loc: `${origin}/mcp`, priority: '0.8', changefreq: 'weekly' },
       ...docsPaths({ origin, mcp: '' }).map((path) => ({ loc: `${origin}${path}`, priority: path === '/docs' ? '0.8' : '0.6', changefreq: 'weekly' })),
+      { loc: `${origin}/pricing`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
       { loc: `${origin}/privacy`, priority: '0.3', changefreq: 'yearly' },

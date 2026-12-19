@@ -64,8 +64,9 @@ export function termsPage({ origin, canonical, assetVersion }) {
       <h2>What cvefeed is</h2>
       <p>cvefeed gathers public vulnerability information, ranks it by evidence of real-world exploitation,
       and lets you check your own dependencies against it, from the browser, the API, the CLI, CI, or an AI
-      agent over MCP. It is free to use today. If paid plans are offered later they will come with their own
-      terms, and nothing will be charged without your agreement.</p>
+      agent over MCP. It is offered on two <a href="/pricing">plans</a>: Free, within the limits shown on the
+      pricing page, and Enterprise, which is arranged with the operator under a separate written agreement.
+      Nothing is charged without your agreement.</p>
       <p>Features may change, be limited or be withdrawn. We try to keep the service available but do not
       promise that it always will be.</p>
     </section>
@@ -159,7 +160,7 @@ export function termsPage({ origin, canonical, assetVersion }) {
       <p>To the fullest extent the law allows, the operator of cvefeed is not liable for indirect or
       consequential loss, lost profits or data, or harm arising from security decisions made using the
       service, and total liability for any claim is limited to the amount you paid for the service in the
-      twelve months before it (for the free service, nothing). Nothing here limits liability that the law does
+      twelve months before it (on the Free plan, nothing). Nothing here limits liability that the law does
       not allow to be limited.</p>
     </section>
 

@@ -42,7 +42,7 @@ export function signinPage({ canonical, assetVersion, supabaseUrl }) {
         configured
           ? `<p class="signin-onward" data-when="in" role="status"><span class="spinner"></span> You are signed in. Taking you back…</p>
           <div data-when="out">
-            <p class="signin-sub">Free account. No password, no credit card.</p>
+            <p class="signin-sub">No password needed. Accounts start on the Free plan.</p>
             <p class="signin-error" id="signin-error" role="alert" hidden></p>
             <div class="signin-providers">
               <button type="button" class="provider-btn provider-google" data-provider="google">
@@ -82,8 +82,8 @@ export function signinPage({ canonical, assetVersion, supabaseUrl }) {
           : '<p class="signin-sub">Sign-in is not configured on this host.</p>'
       }
     </section>
-    <aside class="signin-aside" aria-label="What a free account gets">
-      <div class="lbl">What a free account gets</div>
+    <aside class="signin-aside" aria-label="What the Free plan includes">
+      <div class="lbl">What the Free plan includes</div>
       <ul class="signin-perks">
         ${perks
           .map(([t, d]) => `<li>${tick}<div><strong>${escapeHtml(t)}</strong><span>${escapeHtml(d)}</span></div></li>`)

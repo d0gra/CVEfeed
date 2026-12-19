@@ -28,7 +28,7 @@ export function inventoryPage({ origin, assetVersion, supabaseUrl }) {
       <div class="empty-box">
         <strong>Sign in to see your dependencies</strong>
         <p class="scans-gate-note" id="inv-gate-note" role="status" hidden></p>
-        <p>Free with a GitHub account. The inventory is built from your own checks and only you can see it.</p>
+        <p>Sign in with GitHub. The inventory is built from your own checks and only you can see it.</p>
         <p><button type="button" class="btn sm" id="inv-signin">Sign in</button></p>
       </div>
     </section>

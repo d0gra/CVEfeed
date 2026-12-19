@@ -320,5 +320,18 @@ const check = (name, cond, extra = '') => {
   check('the researcher band counts every exploited CVE with no public code', withData.includes('29 exploited vulnerabilities have no public proof of concept'));
 }
 
+/* ---------- /pricing: Free and Enterprise ---------- */
+{
+  const { pricingPage } = await import('../src/pages/pricing.js');
+  const { homePage } = await import('../src/pages/home.js');
+  const { shellHeader } = await import('../src/pages/layout.js');
+  const page = pricingPage({ canonical: 'https://x.test/pricing', assetVersion: 'v1' });
+  check('pricing shows exactly the Free and Enterprise plans', page.includes('id="plan-free">Free<') && page.includes('id="plan-ent">Enterprise<') && (page.match(/class="price-plan[ "]/g) ?? []).length === 2);
+  check('Talk to sales opens the Cal.com booking, with a plain link to it as well', page.includes('data-cal-link="cve.zerocrew.in/30min"') && page.includes('data-cal-namespace="30min"') && page.includes('href="https://cal.com/cve.zerocrew.in/30min"') && page.includes('/assets/cal.js?v=v1'));
+  check('the header links to pricing', shellHeader('/feed').includes('href="/pricing"'));
+  const home = homePage({ origin: 'https://x.test', canonical: 'https://x.test/' });
+  check('the homepage no longer calls the whole service free', !/free account|stay free|Is it free|\. Free, in the browser|Free live feed/i.test(home) && home.includes('href="/pricing"'));
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

@@ -75,7 +75,7 @@ export const quickstart = ({ origin, mcp }) => ({
       id: 'get-a-key',
       title: '1. Get an API key',
       html: steps([
-        { title: 'Sign in', html: `<p>Open <a href="/account/keys">${origin.replace(/^https?:\/\//, '')}/account/keys</a> and sign in. Accounts are free.</p>` },
+        { title: 'Sign in', html: `<p>Open <a href="/account/keys">${origin.replace(/^https?:\/\//, '')}/account/keys</a> and sign in. Accounts start on the <a href="/pricing">Free plan</a>.</p>` },
         { title: 'Create a key', html: '<p>Name it after where it will run, such as <code>laptop</code> or <code>github-actions</code>, so runs are easy to tell apart in your history.</p>' },
         { title: 'Copy it now', html: '<p>The key is shown once, as <code>cvf_live_…</code>. Only a hash is stored, so a lost key cannot be shown again: revoke it and make another.</p>' },
       ]) + callout('note', 'Browsing needs no key', '<p>The feed, record pages and the read-only API are public. A key is only needed to check dependencies, which costs upstream lookups.</p>'),
