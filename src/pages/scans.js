@@ -29,7 +29,7 @@ const gate = `<section class="scans-gate" id="scans-gate" data-when="out">
       <p class="scans-gate-note" id="scans-gate-note" role="status" hidden></p>
       <p>Every dependency check you run — in the browser, from the CLI, in CI or from an agent — is kept here,
       with what it found and what changed since the last run.</p>
-      <p><button type="button" class="btn sm" id="scans-signin">Sign in with GitHub</button></p>
+      <p><button type="button" class="btn sm" id="scans-signin">Sign in</button></p>
     </div>
   </section>`;
 

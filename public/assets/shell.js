@@ -98,6 +98,16 @@
     if (!slot) return;
     menu(slot);
     var signin = slot.querySelector('[data-signin]');
+    // Which provider this session came from, when session.js recorded it.
+    var via = slot.querySelector('[data-account-provider]');
+    if (via) {
+      var provider = null;
+      try {
+        var stored = JSON.parse(localStorage.getItem('cvefeed.sb.token') || 'null');
+        provider = stored && ({ github: 'GitHub', google: 'Google' })[stored.provider];
+      } catch (e) { /* storage refused */ }
+      via.textContent = provider ? 'with ' + provider : '';
+    }
     var here = location.pathname + location.search;
     if (signin && location.pathname !== '/signin') {
       signin.setAttribute('href', '/signin?next=' + encodeURIComponent(here));

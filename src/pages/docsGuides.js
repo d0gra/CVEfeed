@@ -351,7 +351,7 @@ export const agents = ({ mcp }) => ({
     {
       id: 'auth',
       title: 'Signing in',
-      html: `<p>Your client opens a browser once so you can sign in with GitHub and approve it. For an agent with no browser, such as one in CI, send an API key instead:</p>
+      html: `<p>Your client opens a browser once so you can sign in (Google or GitHub) and approve it. For an agent with no browser, such as one in CI, send an API key instead:</p>
 ${code(`claude mcp add --transport http cvefeed ${mcp} \\\n  --header "Authorization: Bearer cvf_live_..."`, { lang: 'bash', title: 'Headless' })}`,
     },
     {

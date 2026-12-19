@@ -23,7 +23,6 @@
  */
 import { layout } from './layout.js';
 import { sessionHead } from './signin.js';
-import { brandIcon } from './brandIcons.js';
 
 export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publishableKey }) {
   const configured = Boolean(supabaseUrl && publishableKey);
@@ -39,7 +38,7 @@ export function oauthConsentPage({ canonical, assetVersion, supabaseUrl, publish
 
         <div id="oc-signin" hidden>
           <p>Sign in to continue. No password, and nothing to fill in.</p>
-          <button type="button" id="oc-github" class="install-btn signin-btn">${brandIcon('github')}<span>Continue with GitHub</span></button>
+          <button type="button" id="oc-github" class="install-btn signin-btn"><span>Sign in to continue</span></button>
         </div>
 
         <div id="oc-request" hidden>

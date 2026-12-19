@@ -1,9 +1,13 @@
 /*
  * One sign-in, shared by every page that needs it.
  *
- * GitHub is the only way in. Supabase sends the browser back with the session
- * in the URL fragment; this takes it, keeps it for this tab only, and strips
- * it from the address bar so it is not left in history or sent in a Referer.
+ * GitHub or Google, through Supabase Auth. Every provider round trip comes
+ * back to /signin?next=..., never straight to the page that asked: /signin
+ * always loads this script, so the session in the URL fragment is always
+ * claimed, then it forwards on. Returning straight to a page that did not load
+ * this script (the feed) left the token unclaimed and the visitor signed out.
+ * The fragment is stripped from the address bar so it is not left in history
+ * or sent in a Referer.
  *
  * localStorage, bounded by the token's own expiry (an hour). It was
  * sessionStorage, and that made every MCP client sign-in a GitHub round trip:
@@ -16,6 +20,8 @@
  */
 (function () {
   var KEY = 'cvefeed.sb.token';
+  var PENDING = 'cvefeed.sb.provider'; // which provider the round trip went to
+  var PROVIDERS = { github: 'GitHub', google: 'Google' };
   var meta = document.querySelector('meta[name="cvefeed-auth"]');
   var AUTH = meta ? meta.getAttribute('content') : '';
 
@@ -55,7 +61,9 @@
     var token = hash.get('access_token');
     if (!token) return;
     var expiresIn = Number(hash.get('expires_in') || 3600);
-    write({ token: token, expiresAt: Date.now() + expiresIn * 1000 });
+    var provider = null;
+    try { provider = sessionStorage.getItem(PENDING); sessionStorage.removeItem(PENDING); } catch (e) { /* ignore */ }
+    write({ token: token, expiresAt: Date.now() + expiresIn * 1000, provider: PROVIDERS[provider] ? provider : null });
     history.replaceState(null, '', window.location.pathname + window.location.search);
   })();
 
@@ -104,12 +112,28 @@
       var s = read();
       return s && s.token ? s.expiresAt || null : null;
     },
-    signIn: function (next, trigger) {
-      if (!AUTH) return;
+    /**
+     * With a provider, leave for it now. Without one, go to /signin, which
+     * offers every provider and brings the visitor back to `next`.
+     */
+    signIn: function (next, trigger, provider) {
       var active = document.activeElement || null;
+      var target = safeNext(next || window.location.pathname + window.location.search);
+      if (!PROVIDERS[provider]) {
+        markBusy(trigger || (active && /^(BUTTON|A)$/.test(active.tagName) ? active : null));
+        window.location.assign('/signin?next=' + encodeURIComponent(target));
+        return;
+      }
+      if (!AUTH) return;
       markBusy(trigger || (active && /^(BUTTON|A)$/.test(active.tagName) ? active : null));
-      var back = window.location.origin + safeNext(next || window.location.pathname + window.location.search);
-      window.location.assign(AUTH + '/authorize?provider=github&redirect_to=' + encodeURIComponent(back));
+      try { sessionStorage.setItem(PENDING, provider); } catch (e) { /* ignore */ }
+      var back = window.location.origin + '/signin?next=' + encodeURIComponent(target);
+      window.location.assign(AUTH + '/authorize?provider=' + provider + '&redirect_to=' + encodeURIComponent(back));
+    },
+    /** "GitHub" or "Google", for a session claimed since providers were recorded. */
+    provider: function () {
+      var s = read();
+      return s && s.provider && PROVIDERS[s.provider] ? PROVIDERS[s.provider] : null;
     },
     signOut: function () { write(null); },
     safeNext: safeNext,

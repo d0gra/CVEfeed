@@ -109,7 +109,7 @@ export const ACCOUNT_SLOT = `<div class="account-slot" data-account>
           <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
         </button>
         <div class="account-pop" id="account-menu" role="menu" hidden>
-          <div class="account-pop-head"><span class="avatar" data-account-initial>You</span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub">with GitHub</div></div></div>
+          <div class="account-pop-head"><span class="avatar" data-account-initial>You</span><div><div class="account-pop-email" data-account-email>Signed in</div><div class="account-pop-sub" data-account-provider></div></div></div>
           <a role="menuitem" href="/scans">Dashboard</a>
           <a role="menuitem" href="/account/keys">API keys</a>
           <a role="menuitem" href="/account">Usage &amp; profile</a>

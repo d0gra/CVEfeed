@@ -330,7 +330,7 @@ if (form && input && results) {
       if (response.status === 401 && gated) {
         const hadSession = Boolean(token());
         session?.signOut();
-        signedOutError(hadSession ? 'Your session has ended.' : 'Sign in with GitHub to run the check.');
+        signedOutError(hadSession ? 'Your session has ended.' : 'Sign in to run the check.');
         return;
       }
       if (!response.ok) {

@@ -31,7 +31,7 @@ const gate = (view) => `<section class="scans-gate" data-when="out">
       <strong>Sign in to ${view === 'keys' ? 'manage your API keys' : 'see your account'}</strong>
       <p class="scans-gate-note" id="acct-gate-note" role="status" hidden></p>
       <p>Free with a GitHub account: ${view === 'keys' ? 'keys for the CLI, CI and headless agents, drawing on your own allowance.' : 'your allowance, your API keys and every dependency check you run, in one place.'}</p>
-      <p><button type="button" class="btn sm" id="acct-signin">Sign in with GitHub</button></p>
+      <p><button type="button" class="btn sm" id="acct-signin">Sign in</button></p>
     </div>
   </section>`;
 
@@ -56,7 +56,7 @@ function overviewBody() {
           <span class="acct-avatar" id="acct-avatar" aria-hidden="true"></span>
           <div>
             <div class="acct-email" id="acct-email"></div>
-            <div class="acct-meta">Signed in with GitHub · <span class="pill sm" id="acct-tier"></span></div>
+            <div class="acct-meta">Signed in · <span class="pill sm" id="acct-tier"></span></div>
           </div>
         </div>
         <div class="acct-actions">

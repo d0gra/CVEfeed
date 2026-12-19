@@ -18,7 +18,6 @@
  */
 import { layout } from './layout.js';
 import { sessionHead } from './signin.js';
-import { brandIcon } from './brandIcons.js';
 
 export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishableKey }) {
   const configured = Boolean(supabaseUrl && publishableKey);
@@ -31,7 +30,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       configured
         ? `<div id="ad-signin" hidden>
           <p class="lede">Sign in to read the gateway's records.</p>
-          <button type="button" id="ad-github" class="install-btn signin-btn">${brandIcon('github')}<span>Continue with GitHub</span></button>
+          <button type="button" id="ad-github" class="install-btn signin-btn"><span>Sign in to continue</span></button>
         </div>
 
         <div id="ad-main" hidden>
@@ -63,7 +62,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
 
           <section>
             <h2>Accounts</h2>
-            <p class="ad-note">Anyone can sign up with GitHub. New accounts start at 60 calls an hour
+            <p class="ad-note">Anyone can sign up with Google or GitHub. New accounts start at 60 calls an hour
                and 10 dependency checks; raise one when you recognise it. Tiers set quota only &mdash;
                access to this page comes from <code>app_metadata.role</code>, which is not settable here.</p>
             <div class="ad-table" id="ad-users"></div>

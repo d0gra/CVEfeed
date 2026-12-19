@@ -169,6 +169,8 @@ let aliceKey;
   const html = await res.text();
   check('/signin renders', res.status === 200, `got ${res.status}`);
   check('/signin offers GitHub', html.includes('Continue with GitHub'));
+  check('/signin offers Google', html.includes('data-provider="google"'));
+
   check('/signin has no email sign-in', !/type="email"|magic link|\/otp/i.test(html));
   check('/signin never carries the secret key', !html.includes(config.supabaseSecretKey));
 }
@@ -177,7 +179,7 @@ let aliceKey;
   const html = await res.text();
   const hiddenStart = html.indexOf('id="signed-in" data-when="in"');
   const firstButton = html.indexOf('class="install-btn" href="vscode:');
-  check('/mcp leads signed-out visitors to sign in', html.includes('Sign in with GitHub to connect'));
+  check('/mcp leads signed-out visitors to sign in', html.includes('Sign in to connect'));
   check('/mcp keeps the install buttons inside the signed-in view', hiddenStart > -1 && firstButton > hiddenStart);
   check('/mcp never carries the secret key', !html.includes(config.supabaseSecretKey));
 }

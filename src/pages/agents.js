@@ -5,7 +5,7 @@
  * this, an MCP client gets the protocol. One URL to give someone, whichever
  * of the two they are.
  *
- * Signed out, it is a pitch and a sign-in button. Signed in with GitHub, it is
+ * Signed out, it is a pitch and a sign-in button. Signed in, it is
  * your account - tier, what you have left of each budget, your keys - and the
  * install buttons. Hiding the buttons is presentation: the URL is public and
  * the gateway refusing unauthenticated calls is the enforcement. But a button
@@ -138,7 +138,7 @@ function installSection(endpoint) {
            agent instead, it never reads VS Code's list. Run the Copilot CLI command above once, in a
            terminal, and that agent will have it too.</p>
         <p>The first connection opens your browser to sign in. Allow VS Code to open the page,
-           sign in with GitHub, then press <em>Allow</em>. After that, the client renews the sign-in
+           sign in with Google or GitHub, then press <em>Allow</em>. After that, the client renews the sign-in
            on its own.</p>
       </details>
       <div class="endpoint">
@@ -166,7 +166,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     ? `<section class="install">
       <div id="signed-out" data-when="out">
         <a class="install-btn signin-btn" id="signin-link" href="/signin?next=%2Fmcp">
-          ${brandIcon('github')}<span>Sign in with GitHub to connect</span>
+          <span>Sign in to connect</span>
         </a>
         <p class="aside">Free. New accounts get 60 MCP calls an hour, and you'll see exactly what you
           have left before you install anything.</p>
@@ -271,7 +271,7 @@ export function agentsPage({ origin, canonical, assetVersion, stats }) {
     description:
       'Add cvefeed to VS Code, Cursor, Claude or Codex: live vulnerability and exploit ' +
       'intelligence over MCP, and a dependency check. ' +
-      (gated ? 'Free; sign in with GitHub.' : 'No account, no API key.'),
+      (gated ? 'Free; sign in with Google or GitHub.' : 'No account, no API key.'),
     canonical,
     body,
     current: '/mcp',

@@ -660,7 +660,7 @@ const GATES = {
   out: {
     title: 'See only what affects your projects',
     text: 'Sign in, add your projects from CI or a lockfile, and this feed narrows to the advisories that hit the exact versions you run, direct and transitive, with the project each one lands in.',
-    actions: `<a class="btn sm" href="/signin?next=${encodeURIComponent('/feed?mine=1')}">Sign in with GitHub</a>`,
+    actions: `<a class="btn sm" href="/signin?next=${encodeURIComponent('/feed?mine=1')}">Sign in</a>`,
   },
   off: {
     title: 'Turn on the dependency inventory',

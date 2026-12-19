@@ -55,7 +55,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       <li><strong>A fix, not just a flag</strong><span>Patch first tells you which packages to upgrade, in what order, and to which version.</span></li>
       <li><strong>${gated ? 'Free, with history' : 'Free, no signup'}</strong><span>${
         gated
-          ? 'Sign in with GitHub once. Every check is saved to Scans, from the browser, the CLI or CI, and compared with the last run.'
+          ? 'Sign in once with Google or GitHub. Every check is saved to Scans, from the browser, the CLI or CI, and compared with the last run.'
           : 'In the browser, over HTTP, or as an MCP tool your agent calls itself.'
       }</span></li>
     </ul>
@@ -93,7 +93,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       ${
         gated
           ? `<p class="dep-account" id="dep-account" data-when="out">Free with a GitHub account, and every check is saved to your scans.
-        <button type="button" class="quiet dep-signin" id="dep-account-signin">Sign in with GitHub</button></p>
+        <button type="button" class="quiet dep-signin" id="dep-account-signin">Sign in</button></p>
       <p class="dep-account" data-when="in"><span class="dep-account-dot"></span>Signed in. Each check is saved to
         <a href="/scans">Scans</a>, where you can compare it with the last run.</p>`
           : ''
