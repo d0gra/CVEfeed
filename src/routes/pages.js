@@ -91,9 +91,9 @@ router.get('/scans/:id', (req, res, next) => {
  * Your account, in the same workspace as Scans: profile and this hour's
  * allowance, and your API keys. Private frames, filled by the page.
  */
-router.get(['/account', '/account/keys'], (req, res, next) => {
+router.get(['/account', '/account/keys', '/account/alerts'], (req, res, next) => {
   if (!supabaseConfigured()) return next();
-  const view = req.path.endsWith('/keys') ? 'keys' : 'account';
+  const view = req.path.endsWith('/keys') ? 'keys' : req.path.endsWith('/alerts') ? 'alerts' : 'account';
   privatePage(res, accountPage({ origin: originFor(req), view, assetVersion, supabaseUrl: config.supabaseUrl }));
 });
 

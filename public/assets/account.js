@@ -340,7 +340,8 @@
         return;
       }
       if (view === 'keys') renderKeys(r.payload);
-      else renderOverview(r.payload);
+      else if (view === 'account') renderOverview(r.payload);
+      // The alerts view draws itself (alerts.js); /me only proves the session.
       loaded = true;
       el('acct-loading').hidden = true;
       el('acct-error').hidden = true;

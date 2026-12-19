@@ -150,23 +150,38 @@ that exits rather than in the one serving your site.
 Run `npm run refresh:all` once by hand after the first deploy so the site has
 data immediately rather than at the next cron tick.
 
-Three more jobs keep the enrichment and alerts going:
+Three more jobs keep the enrichment and alerts going. Write them in the same
+form as the two refresh jobs in the README ("Refreshing from cron"): Hostinger
+runs a cron command without a shell, so `cd`, `&&` and `>/dev/null` fail, and
+cron cannot see the panel's variables, so each job reads `.cvefeed.env`.
 
 ```bash
-41 6 * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:epss >/dev/null 2>&1
-29 * * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:cveorg >/dev/null 2>&1
-7 * * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:deps >/dev/null 2>&1
+41 6 * * * env DISK_CACHE=false DOTENV_CONFIG_PATH=/home/<user>/domains/<domain>/.cvefeed.env /opt/alt/alt-nodejs24/root/bin/node /home/<user>/domains/<domain>/hbuilds/current/nodejs/scripts/refresh.js --require-db --epss
+29 * * * * env DISK_CACHE=false DOTENV_CONFIG_PATH=/home/<user>/domains/<domain>/.cvefeed.env /opt/alt/alt-nodejs24/root/bin/node /home/<user>/domains/<domain>/hbuilds/current/nodejs/scripts/refresh.js --require-db --cveorg
+7 * * * * env DISK_CACHE=false DOTENV_CONFIG_PATH=/home/<user>/domains/<domain>/.cvefeed.env /opt/alt/alt-nodejs24/root/bin/node /home/<user>/domains/<domain>/hbuilds/current/nodejs/scripts/refresh-deps.js
 ```
 
-- `refresh:epss` applies FIRST's daily EPSS file (published early UTC) to the
-  CVEs already stored. It skips itself when that day's file is already in.
-- `refresh:cveorg` applies CVE.org changes since its last run, with CISA's
-  SSVC decision points, to the CVEs already stored. After the first deploy,
-  run `node scripts/backfill-cveorg.js` by hand until it says none remain.
-- `refresh:deps` refreshes Enterprise accounts' dependency matches and sends
-  their alerts. It needs `ALERT_SECRET_KEY` (`openssl rand -hex 32`) in the
-  env file, and does nothing for Free accounts. A Mongo lock stops two runs
-  overlapping.
+- `--epss` applies FIRST's daily EPSS file (published early UTC) to the CVEs
+  already stored. It skips itself when that day's file is already in.
+- `--cveorg` applies CVE.org changes since its last run, with CISA's SSVC
+  decision points, to the CVEs already stored. After the first deploy, run
+  the backfill below until it says none remain.
+- `refresh-deps.js` refreshes Enterprise accounts' dependency matches and
+  sends their alerts. It does nothing for Free accounts, and a Mongo lock
+  stops two runs overlapping. It needs three more lines in `.cvefeed.env`:
+  `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `ALERT_SECRET_KEY`, the same
+  values as in the panel.
+
+**CVE.org backfill, once.** The hourly job only sees the List's last 30 days
+of changes. To give older CVEs their record, add a temporary job:
+
+```bash
+*/15 * * * * env DISK_CACHE=false DOTENV_CONFIG_PATH=/home/<user>/domains/<domain>/.cvefeed.env /opt/alt/alt-nodejs24/root/bin/node /home/<user>/domains/<domain>/hbuilds/current/nodejs/scripts/backfill-cveorg.js --limit 2000
+```
+
+Each run takes the newest CVEs still without a record and ends with
+`backfill: N applied (M with SSVC), F failed, more remaining - run again`.
+When a run says `none remaining`, delete the job.
 
 The admin area (gateway dashboard, account plans, PoC moderation) is served
 only at `/<ADMIN_PATH>`. Put `ADMIN_PATH=` and the output of

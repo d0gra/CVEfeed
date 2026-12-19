@@ -85,33 +85,49 @@ function overviewView() {
 }
 
 function findingsView() {
+  const menu = (id, label) => `<details class="fx-menu" data-menu="${id}"><summary class="fx-chip">${label} <span class="fx-val" id="${id}-val"></span><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></summary><div class="fx-pop" id="${id}"></div></details>`;
   return `<section class="ws-view" id="view-findings" aria-label="Findings" hidden>
-      <div class="split ws-split">
-        <aside class="side filters" id="ff" aria-label="Filters">
-          ${filtersHead('ff')}
-          <div class="filters-body" id="ff-body">
-            <div class="filter-group"><label class="lbl" for="ff-q">Search</label><input class="in" id="ff-q" type="search" placeholder="Package or advisory" autocomplete="off"></div>
-            <div class="filter-group"><div class="lbl">Severity</div><div id="ff-sev"></div></div>
-            <div class="filter-group"><div class="lbl">Exploit</div><div id="ff-x"></div></div>
-            <div class="filter-group"><div class="lbl">Ecosystem</div><div id="ff-eco"></div></div>
-            <div class="filter-group"><div class="lbl">Project</div><div id="ff-proj"></div></div>
-          </div>
-        </aside>
-        <div class="main-col">
-          <div class="ws-toolbar">
-            <div class="seg" id="ff-status" role="group" aria-label="Status"><button type="button" data-status="open">Open <span class="n" id="ff-n-open"></span></button><button type="button" data-status="fixed">Fixed <span class="n" id="ff-n-fixed"></span></button></div>
-            <div class="showing" id="ff-showing"></div>
-          </div>
-          <div class="tablewrap scroll" id="ff-wrap">
-            <table class="t ws-table ff-table">
-              <thead id="ff-head"></thead>
-              <tbody id="ff-rows"></tbody>
-            </table>
+      <div class="fx-tabs" id="ff-status" role="tablist" aria-label="Which findings">
+        <button type="button" role="tab" data-status="action" title="No decision yet, being investigated, or confirmed and being fixed">Needs action <span class="n" id="ff-n-action"></span></button>
+        <button type="button" role="tab" data-status="decided" title="Marked not affected, risk accepted or fixed">Decided <span class="n" id="ff-n-decided"></span></button>
+        <button type="button" role="tab" data-status="resolved" title="Gone from a project's next complete scan">Resolved <span class="n" id="ff-n-resolved"></span></button>
+        <button type="button" role="tab" data-status="all">All <span class="n" id="ff-n-all"></span></button>
+      </div>
+      <div class="fx-toolbar">
+        <label class="fx-search"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" fill="none" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5"/></svg><input id="ff-q" type="search" placeholder="Filter by package or advisory" autocomplete="off" aria-label="Filter by package or advisory"><kbd>/</kbd></label>
+        ${menu('ff-sev', 'Severity')}
+        ${menu('ff-x', 'Exploit')}
+        ${menu('ff-tri', 'Status')}
+        ${menu('ff-proj', 'Project')}
+        ${menu('ff-eco', 'Ecosystem')}
+        <button type="button" class="fx-reset" data-reset="ff" id="ff-reset" hidden>Reset</button>
+        <span class="spacer"></span>
+        <label class="fx-chip fx-select">Group <select id="ff-group" aria-label="Group findings"><option value="">None</option><option value="package">Package upgrade</option></select></label>
+        <label class="fx-chip fx-select">Sort <select id="ff-sort" aria-label="Sort findings"><option value="priority">Priority</option><option value="age">Open longest</option><option value="projects">Most projects</option></select></label>
+        <button type="button" class="fx-chip" id="ff-vex" title="Your decisions as an OpenVEX document, for scanners that read VEX">Export VEX</button>
+      </div>
+      <div class="showing fx-showing" id="ff-showing"></div>
+      <div class="fx-split" id="ff-split">
+        <div class="fx-list">
+          <div class="fx-card" id="ff-wrap">
+            <div class="fx-scroll" id="ff-list"></div>
+            <div class="fx-bulk" id="ff-bulk" role="toolbar" aria-label="Selected findings" hidden>
+              <strong id="ff-bulk-n"></strong><span class="fx-sep"></span>
+              <span class="fx-bulk-acts" id="ff-bulk-acts"></span>
+              <span class="spacer"></span>
+              <button type="button" class="fx-bulk-clear" id="ff-bulk-clear">Clear</button>
+            </div>
+            <div class="fx-foot" id="ff-foot">
+              <span id="ff-foot-text"></span><span class="spacer"></span>
+              <span class="fx-keys"><span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>X</kbd> select</span><span><kbd>1</kbd>–<kbd>6</kbd> status</span><span><kbd>Esc</kbd> close</span></span>
+            </div>
           </div>
           <div class="empty-box ws-none" id="ff-none" hidden><strong id="ff-none-text">No findings match these filters.</strong><p><button type="button" class="filter-more" data-reset="ff">Reset filters</button></p></div>
           <div class="pager" id="ff-pager"></div>
         </div>
+        <aside class="fx-panel" id="ff-panel" aria-label="Finding detail" hidden></aside>
       </div>
+      <div class="fx-menu-pop" id="ff-rowmenu" role="menu" hidden></div>
     </section>`;
 }
 

@@ -313,10 +313,76 @@ const STALE_DAYS = 14;
 const VIEWS = ['overview', 'findings', 'projects', 'scans'];
 const VIEW_HEAD = {
   overview: ['Overview', 'What is exposed across every lockfile you check, and how it is moving.'],
-  findings: ['Findings', 'Every advisory open in your projects, one row each, ranked by what an attacker could do with it.'],
+  findings: ['Findings', 'Every advisory in your latest scans, worst first. Decide on one at a time, or tick several and decide on them together.'],
   projects: ['Projects', 'Each lockfile you check, with what is open in it now.'],
   scans: ['Scans', 'Every check on your account, from the browser, the CLI, CI and the API, newest first.'],
 };
+
+/* Triage decisions (/account/api/decisions), matched the way the server
+   matches them: this project first, then one made for every project ('*'). */
+const DECISION_LABEL = { not_affected: 'Not affected', risk_accepted: 'Risk accepted', under_investigation: 'Investigating', affected: 'Affected, fixing', fixed: 'Marked fixed' };
+const CLOSING = new Set(['not_affected', 'fixed', 'risk_accepted']);
+const ALL_PROJECTS = '*';
+const decisionKey = (project, advisory, ecosystem, pkg) => [project, String(advisory).toUpperCase(), ecosystem ?? '', pkg].join('\u0000');
+const closes = (d) => Boolean(d && CLOSING.has(d.status) && !d.expired);
+function decisionLookup(list) {
+  const by = new Map((list ?? []).map((d) => [decisionKey(d.project, d.advisory, d.ecosystem, d.package), d]));
+  return (project, f) => by.get(decisionKey(project, f.id, f.ecosystem, f.package)) ?? by.get(decisionKey(ALL_PROJECTS, f.id, f.ecosystem, f.package)) ?? null;
+}
+/** A review deadline, as the day it was set for: stored as that day's end in UTC. */
+const dueDate = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+function decisionChip(d) {
+  const chip = el('span', `aff-dec is-${d.status}${d.expired ? ' is-expired' : ''}`, `${DECISION_LABEL[d.status] ?? d.status}${d.expired ? ' · expired' : ''}${d.project === ALL_PROJECTS ? ' · all projects' : ''}`);
+  chip.title = [d.note, d.expiresAt ? `${d.expired ? 'Expired' : 'Review by'} ${dueDate(d.expiresAt)}` : ''].filter(Boolean).join('\n');
+  return chip;
+}
+
+/* The status of a finding in triage: its decision, or none yet. */
+const TRI_LABEL = { new: 'Needs triage', expired: 'Review due', under_investigation: 'Investigating', affected: 'Affected', not_affected: 'Not affected', risk_accepted: 'Risk accepted', fixed: 'Marked fixed', mixed: 'Mixed' };
+const TRI_ORDER = ['new', 'expired', 'under_investigation', 'affected', 'not_affected', 'risk_accepted', 'fixed'];
+/** The choices in the panel and the row menu, in keyboard order. */
+const OPTIONS = [
+  ['under_investigation', 'Investigating', 'Stays open, labelled', '1'],
+  ['affected', 'Affected', 'Stays open until the upgrade', '2'],
+  ['not_affected', 'Not affected', 'Leaves the list, needs a reason', '3'],
+  ['risk_accepted', 'Accept risk', 'Hidden until a review date', '4'],
+  ['fixed', 'Fixed', 'Leaves now; the next scan confirms', '5'],
+  ['new', 'Needs triage', 'Clears the decision', '6'],
+];
+const JUSTIFICATIONS = [
+  ['vulnerable_code_not_in_execute_path', 'Vulnerable code is never run'],
+  ['vulnerable_code_not_present', 'Vulnerable code is not in our build'],
+  ['component_not_present', 'Component is not actually present'],
+  ['vulnerable_code_cannot_be_controlled_by_adversary', 'Attacker cannot reach or control it'],
+  ['inline_mitigations_already_exist', 'Mitigated by our own controls'],
+];
+const statusOf = (d) => (!d ? 'new' : d.expired ? 'expired' : d.status);
+function rowStatus(items) {
+  const all = new Set(items.map((i) => statusOf(i.d)));
+  return all.size === 1 ? [...all][0] : 'mixed';
+}
+
+/** Dotted versions compared part by part, numbers as numbers. */
+function cmpVer(a, b) {
+  const parts = (v) => String(v ?? '').replace(/^v/i, '').split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    const p = x[i] ?? 0;
+    const q = y[i] ?? 0;
+    if (p === q) continue;
+    if (typeof p === 'number' && typeof q === 'number') return p - q;
+    return String(p).localeCompare(String(q));
+  }
+  return 0;
+}
+/** The first listed fix above every installed version, else the highest one. */
+function fixFor(f, versions = []) {
+  const fixes = [...(f.fixedIn ?? [])].sort(cmpVer);
+  if (!fixes.length) return null;
+  const top = versions.filter(Boolean).sort(cmpVer).pop();
+  return (top && fixes.find((v) => cmpVer(v, top) > 0)) || fixes[fixes.length - 1];
+}
 
 const sevOf = (f) => f.severity ?? 'unrated';
 function exploitOf(f) {
@@ -344,8 +410,9 @@ const median = (list) => {
 };
 
 /** Open, new and fixed findings, worked out run by run within each project. */
-function analyse(scans, index) {
+function analyse(scans, index, decisionFor = () => null) {
   const F = index.findings ?? [];
+  const decided = [];
   const seenById = new Map((index.scans ?? []).map((s) => [s.id, s]));
   const fixed = [];
   const events = [];
@@ -388,7 +455,11 @@ function analyse(scans, index) {
       delta.set(run.id, { added, fixed: gone, first: !compared, open: open.size });
       compared = true;
     }
-    const items = [...open].map(([fi, st]) => ({ f: F[fi], project: name, ...st }));
+    // A finding someone has closed (not affected, risk accepted, fixed) leaves
+    // the open set and every count built on it; it is listed under Decided.
+    const all = [...open].map(([fi, st]) => ({ f: F[fi], project: name, ...st, d: decisionFor(name, F[fi]) }));
+    const items = all.filter((o) => !closes(o.d));
+    decided.push(...all.filter((o) => closes(o.d)));
     const count = (pred) => items.filter((o) => pred(o.f)).length;
     projects.push({
       name,
@@ -401,7 +472,7 @@ function analyse(scans, index) {
     });
   }
   events.sort((a, b) => a.t - b.t);
-  return { projects, open: projects.flatMap((p) => p.open), fixed, events, delta };
+  return { projects, open: projects.flatMap((p) => p.open), fixed, decided, events, delta };
 }
 
 /** Open findings grouped by advisory: one row for each, with every project it is open in. */
@@ -692,7 +763,7 @@ function exportRows(name, rows, format) {
 }
 
 async function overview() {
-  const [loaded, idx] = await Promise.all([loadAllScans(), api('/scans/findings')]);
+  const [loaded, idx, dec] = await Promise.all([loadAllScans(), api('/scans/findings'), api('/decisions')]);
   if (!loaded.ok) return failed(loaded);
   $('scans-loading').hidden = true;
 
@@ -707,7 +778,16 @@ async function overview() {
   }
   $('scans-app').hidden = false;
 
-  let A = analyse(scans, index);
+  let decisionFor = decisionLookup(dec.ok ? dec.payload.decisions : []);
+  let A = analyse(scans, index, decisionFor);
+
+  /** After a decision is saved or cleared: read them again and redraw. */
+  async function refreshDecisions() {
+    const r = await api('/decisions');
+    if (r.ok) decisionFor = decisionLookup(r.payload.decisions);
+    A = analyse(scans, index, decisionFor);
+    render();
+  }
 
   /* ---------- state, kept in the URL ---------- */
 
@@ -720,7 +800,11 @@ async function overview() {
     view: VIEWS.includes(requested) ? requested : params.get('project') ? 'scans' : 'overview',
     period: ['7', '90'].includes(params.get('period')) ? Number(params.get('period')) : 30,
     // findings
-    fstatus: params.get('status') === 'fixed' ? 'fixed' : 'open',
+    fstatus: { fixed: 'resolved', resolved: 'resolved', decided: 'decided', all: 'all' }[params.get('status')] ?? 'action',
+    ftri: set('tri'),
+    fgroup: params.get('group') === 'package' ? 'package' : '',
+    fsort: ['age', 'projects'].includes(params.get('fsort')) ? params.get('fsort') : 'priority',
+    focus: params.get('f') ?? '',
     fq: params.get('fq') ?? '',
     fsev: set('sev'),
     fx: set('x'),
@@ -745,7 +829,6 @@ async function overview() {
   };
   const state = stateFrom(location.search);
   const selected = new Set();
-  const expanded = new Set();
 
   function url() {
     const q = new URLSearchParams();
@@ -755,7 +838,11 @@ async function overview() {
     };
     if (state.view === 'overview') put('period', String(state.period), '30');
     if (state.view === 'findings') {
-      put('status', state.fstatus, 'open');
+      put('status', state.fstatus, 'action');
+      put('tri', [...state.ftri].join(','));
+      put('group', state.fgroup);
+      put('fsort', state.fsort, 'priority');
+      put('f', state.focus);
       put('fq', state.fq);
       put('sev', [...state.fsev].join(','));
       put('x', [...state.fx].join(','));
@@ -805,11 +892,11 @@ async function overview() {
     const per = `${state.period} days`;
 
     $('ov-kpis').replaceChildren(
-      stat('Open findings', A.open.length, `${plural(groups.length, 'advisory', 'advisories')} across ${plural(A.projects.length, 'project')}`, '', () => go('findings', { fstatus: 'open', fpage: 1 })),
-      stat('Exploitable', xs.length, wild ? `${wild} exploited in the wild` : 'with exploit code or a PoC', xs.length ? 'crit' : 'low', xs.length ? () => go('findings', { fstatus: 'open', fx: new Set(['wild', 'code', 'poc']), fpage: 1 }) : null),
-      stat('Critical & high', critHigh, `${crit} critical`, critHigh ? 'high' : 'low', critHigh ? () => go('findings', { fstatus: 'open', fsev: new Set(['critical', 'high']), fpage: 1 }) : null),
+      stat('Open findings', A.open.length, `${plural(groups.length, 'advisory', 'advisories')} across ${plural(A.projects.length, 'project')}`, '', () => go('findings', { fstatus: 'action', fpage: 1 })),
+      stat('Exploitable', xs.length, wild ? `${wild} exploited in the wild` : 'with exploit code or a PoC', xs.length ? 'crit' : 'low', xs.length ? () => go('findings', { fstatus: 'action', fx: new Set(['wild', 'code', 'poc']), fpage: 1 }) : null),
+      stat('Critical & high', critHigh, `${crit} critical`, critHigh ? 'high' : 'low', critHigh ? () => go('findings', { fstatus: 'action', fsev: new Set(['critical', 'high']), fpage: 1 }) : null),
       stat('Exposed projects', `${exposed}/${A.projects.length}`, `${A.projects.length - exposed} clean`, exposed ? 'high' : 'low', exposed ? () => go('projects', { pstatus: 'exposed' }) : null),
-      stat(`Fixed · ${per}`, fixedP, `${newP} new in the same ${per}`, fixedP ? 'low' : '', fixedP ? () => go('findings', { fstatus: 'fixed', fpage: 1 }) : null),
+      stat(`Fixed · ${per}`, fixedP, `${newP} new in the same ${per}`, fixedP ? 'low' : '', fixedP ? () => go('findings', { fstatus: 'resolved', fpage: 1 }) : null),
       stat('Time to fix', ttf == null ? '—' : duration(ttf), ttf == null ? 'nothing fixed yet' : `median of ${plural(A.fixed.length, 'fix', 'fixes')}`),
     );
 
@@ -827,7 +914,7 @@ async function overview() {
         label: SEV_LABEL[s],
         n: A.open.filter((o) => sevOf(o.f) === s).length,
         tone: SEV_TONE[s] === 'quiet' ? 'none' : SEV_TONE[s],
-        onClick: () => go('findings', { fstatus: 'open', fsev: new Set([s]), fx: new Set(), fpage: 1 }),
+        onClick: () => go('findings', { fstatus: 'action', fsev: new Set([s]), fx: new Set(), fpage: 1 }),
       })),
     );
     bars(
@@ -836,7 +923,7 @@ async function overview() {
         label: X_LABEL[k],
         n: A.open.filter((o) => exploitOf(o.f) === k).length,
         tone: X_TONE[k],
-        onClick: () => go('findings', { fstatus: 'open', fx: new Set([k]), fsev: new Set(), fpage: 1 }),
+        onClick: () => go('findings', { fstatus: 'action', fx: new Set([k]), fsev: new Set(), fpage: 1 }),
       })),
     );
 
@@ -923,6 +1010,11 @@ async function overview() {
 
   /* ---------- findings ---------- */
 
+  const picked = new Set(); // advisory keys ticked for a decision on many
+  const historyCache = new Map();
+  let panelDraft = null; // the panel's form, kept across redraws: { for, status, just, note, exp, scope }
+  let visible = []; // the rows on screen, in order, for J and K
+
   function findingMatches(f, project, skip) {
     if (state.fq) {
       const hay = `${f.package} ${f.id} ${f.summary ?? ''} ${f.ecosystem ?? ''}`.toLowerCase();
@@ -934,163 +1026,851 @@ async function overview() {
     if (skip !== 'proj' && state.fproj.size && !state.fproj.has(project)) return false;
     return true;
   }
+  const itemMatches = (o, skip) => findingMatches(o.f, o.project, skip) && (skip === 'tri' || !state.ftri.size || state.ftri.has(statusOf(o.d)));
 
-  /** The findings view's rows: open advisories grouped, or fixed ones as they happened. */
+  /** What each tab lists: open findings, decided ones, both, or what went away. */
+  function poolFor(view = state.fstatus) {
+    if (view === 'resolved') return A.fixed;
+    if (view === 'decided') return A.decided;
+    if (view === 'all') return [...A.open, ...A.decided];
+    return A.open;
+  }
+
+  /** The tab's rows: one per advisory, with every project it is in, or what went away, newest first. */
   function findingRows(skip) {
-    if (state.fstatus === 'fixed') return A.fixed.filter((x) => findingMatches(x.f, x.project, skip)).sort((a, b) => b.at - a.at);
-    const items = A.open.filter((o) => findingMatches(o.f, o.project, skip));
-    return groupOpen(items).sort((a, b) => findingRisk(b.f) - findingRisk(a.f) || a.first - b.first);
+    const pool = poolFor();
+    if (state.fstatus === 'resolved') return pool.filter((x) => findingMatches(x.f, x.project, skip)).sort((a, b) => b.at - a.at);
+    const rows = groupOpen(pool.filter((o) => itemMatches(o, skip))).map((g) => ({ ...g, status: rowStatus(g.items) }));
+    const order = {
+      priority: (a, b) => findingRisk(b.f) - findingRisk(a.f) || a.first - b.first,
+      age: (a, b) => a.first - b.first,
+      projects: (a, b) => b.items.length - a.items.length || findingRisk(b.f) - findingRisk(a.f),
+    };
+    return rows.sort(order[state.fsort] ?? order.priority);
+  }
+
+  /** Rows grouped by package: one upgrade usually closes every advisory in it. */
+  function packageGroups(rows) {
+    const by = new Map();
+    for (const r of rows) {
+      const k = `${r.f.ecosystem ?? ''}:${r.f.package}`;
+      if (!by.has(k)) by.set(k, { key: k, f: r.f, rows: [] });
+      by.get(k).rows.push(r);
+    }
+    return [...by.values()]
+      .map((g) => {
+        const fixes = g.rows.map((r) => fixFor(r.f, r.versions));
+        const known = fixes.filter(Boolean).sort(cmpVer);
+        return {
+          ...g,
+          versions: [...new Set(g.rows.flatMap((r) => r.versions))],
+          target: known.pop() ?? null,
+          unfixed: fixes.filter((x) => !x).length,
+          projects: [...new Set(g.rows.flatMap((r) => r.items.map((i) => i.project)))],
+          risk: Math.max(...g.rows.map((r) => findingRisk(r.f))),
+          worst: SEV_ORDER.find((s) => g.rows.some((r) => sevOf(r.f) === s)) ?? 'unrated',
+        };
+      })
+      .sort((a, b) => b.risk - a.risk || b.rows.length - a.rows.length);
+  }
+
+  /** A row anywhere in the account, for the panel: the tab's own first, else open and decided together. */
+  function rowFor(key, rows) {
+    const here = rows.find((r) => r.f.key === key);
+    if (here) return here;
+    const all = groupOpen([...A.open, ...A.decided].filter((o) => o.f.key === key));
+    return all.length ? { ...all[0], status: rowStatus(all[0].items) } : null;
+  }
+
+  const sevCvss = (f) => el('span', `pill sm pill-${SEV_TONE[sevOf(f)]}`, Number.isFinite(f.cvss) ? `${SEV_LABEL[sevOf(f)]} ${f.cvss.toFixed(1)}` : SEV_LABEL[sevOf(f)]);
+
+  /** One menu, three facts and a filter: a checkbox list in a drop-down. */
+  function fxFacet(id, values, chosen, counts, labelFor, dotFor) {
+    const box = $(id);
+    box.replaceChildren(
+      ...values.map((v) => {
+        const label = el('label', 'chk');
+        const input = Object.assign(document.createElement('input'), { type: 'checkbox', checked: chosen.has(v) });
+        input.addEventListener('change', () => {
+          if (input.checked) chosen.add(v);
+          else chosen.delete(v);
+          state.fpage = 1;
+          render();
+        });
+        const left = el('span');
+        left.append(input);
+        if (dotFor) left.append(el('span', `dot dot-${dotFor(v)}`));
+        left.append(document.createTextNode(labelFor(v)));
+        const n = counts.get(v) ?? 0;
+        label.append(left, el('span', null, String(n)));
+        label.dataset.empty = String(n === 0 && !chosen.has(v));
+        return label;
+      }),
+    );
+    if (!values.length) box.append(el('p', 'fx-pop-empty faint', 'Nothing to filter by here.'));
+    const menu = box.closest('details');
+    menu.classList.toggle('is-on', chosen.size > 0);
+    $(`${id}-val`).textContent = chosen.size === 1 ? labelFor([...chosen][0]) : chosen.size ? String(chosen.size) : '';
+  }
+
+  function statusButton(row, items = row.items) {
+    const st = items === row.items ? row.status : rowStatus(items);
+    const b = el('button', `fx-st is-${st}`);
+    b.type = 'button';
+    b.append(el('i', `fx-dot is-${st}`), document.createTextNode(TRI_LABEL[st]));
+    const d = items.find((i) => i.d)?.d;
+    const tip = [];
+    if (d) {
+      if (d.project === ALL_PROJECTS) tip.push('Decided for every project');
+      if (d.expiresAt) tip.push(`${d.expired ? 'Review was due' : 'Review by'} ${dueDate(d.expiresAt)}`);
+      if (d.note) tip.push(d.note);
+    }
+    b.title = tip.join('\n') || 'Set a status';
+    b.setAttribute('aria-haspopup', 'menu');
+    b.setAttribute('aria-label', `Status of ${row.f.id} in ${row.f.package}${items.length === 1 && row.items.length > 1 ? `, ${items[0].project}` : ''}: ${TRI_LABEL[st]}. Change it`);
+    if (!row.f.ecosystem) {
+      // A decision names one package in one ecosystem; without it, none can apply.
+      b.disabled = true;
+      b.title = 'This finding has no ecosystem recorded, so it cannot be decided here.';
+    }
+    b.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openRowMenu(b, row, items);
+    });
+    return b;
+  }
+
+  function findingRow(r) {
+    const tr = el('tr', 'fx-row');
+    tr.dataset.key = r.f.key;
+    tr.classList.toggle('is-focus', state.focus === r.f.key && !picked.size);
+    tr.classList.toggle('is-picked', picked.has(r.f.key));
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: picked.has(r.f.key), disabled: !r.f.ecosystem });
+    box.setAttribute('aria-label', `Select ${r.f.id} in ${r.f.package}`);
+    box.addEventListener('click', (event) => event.stopPropagation());
+    box.addEventListener('change', () => togglePick([r.f.key], box.checked));
+    const pick = el('td', 'c-pick');
+    pick.append(box);
+    const sev = el('td', 'c-sev');
+    sev.append(sevCvss(r.f));
+    const st = el('td', 'c-st');
+    st.append(statusButton(r));
+    const fix = el('td', 'c-fix');
+    const fv = fixFor(r.f, r.versions);
+    fix.append(fv ? el('span', 'mono ff-fix', `→ ${fv}`) : el('span', 'faint', 'No fix yet'));
+    const proj = el('td', 'r mono c-n', String(r.items.length));
+    proj.title = r.items.map((i) => i.project).join('\n');
+    const age = Date.now() - r.first;
+    const open = el('td', `r mono c-age${age > 30 * DAY ? ' t-high' : ''}`, duration(age));
+    open.title = `First seen ${fullDate(new Date(r.first).toISOString())}`;
+    tr.append(pick, findingCell(r.f, r.versions), sev, exploitCell(r.f), st, fix, proj, open);
+    tr.addEventListener('click', (event) => {
+      if (event.target.closest('a, button, input, label')) return;
+      if (event.shiftKey || event.metaKey || event.ctrlKey) togglePick([r.f.key], !picked.has(r.f.key));
+      else focusRow(r.f.key);
+    });
+    return tr;
+  }
+
+  function groupRow(g) {
+    const tr = el('tr', 'fx-grp');
+    const td = el('td');
+    td.colSpan = 8;
+    const keys = g.rows.filter((r) => r.f.ecosystem).map((r) => r.f.key);
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: keys.length > 0 && keys.every((k) => picked.has(k)), disabled: !keys.length });
+    box.indeterminate = !box.checked && keys.some((k) => picked.has(k));
+    box.setAttribute('aria-label', `Select every finding in ${g.f.package}`);
+    box.addEventListener('change', () => togglePick(keys, box.checked));
+    const line = el('div', 'fx-grp-line');
+    const name = el('span', 'mono fx-grp-name', g.f.package);
+    if (g.versions.length) name.append(el('span', 'faint', `@${g.versions.slice(0, 2).join(', ')}${g.versions.length > 2 ? ` +${g.versions.length - 2}` : ''}`));
+    line.append(box, name);
+    if (g.target) line.append(el('span', 'mono ff-fix', `→ ${g.target}`));
+    const n = g.rows.length;
+    const what = g.target
+      ? `${g.unfixed ? `fixes ${n - g.unfixed} of ${n}` : `fixes ${plural(n, 'advisory', 'advisories')}`}`
+      : `${plural(n, 'advisory', 'advisories')}, no fix yet`;
+    const where = el('span', 'faint fx-grp-what', `${what} · ${g.projects.length === 1 ? g.projects[0] : `in ${g.projects.length} projects`}`);
+    where.title = g.projects.join('\n');
+    line.append(where);
+    line.append(el('span', 'spacer'));
+    line.append(el('span', `pill sm pill-${SEV_TONE[g.worst]}`, SEV_LABEL[g.worst]));
+    td.append(line);
+    tr.append(td);
+    return tr;
+  }
+
+  function resolvedRow(r) {
+    const tr = el('tr', 'ff-row');
+    const sev = el('td');
+    sev.append(sevCvss(r.f));
+    const proj = el('td', 'scans-project c-proj');
+    proj.append(fileLink(r.project, `/scans/${r.scanId}`));
+    const when = el('td', 'r scans-when', ago(new Date(r.at).toISOString()));
+    when.title = fullDate(new Date(r.at).toISOString());
+    tr.append(findingCell(r.f, [r.version]), sev, proj, when, el('td', 'r mono c-age', duration(r.at - r.first)));
+    clickableRow(tr, `/scans/${r.scanId}`);
+    return tr;
+  }
+
+  function togglePick(keys, on) {
+    for (const k of keys) {
+      if (on) picked.add(k);
+      else picked.delete(k);
+    }
+    panelDraft = null;
+    renderFindings();
+  }
+
+  function focusRow(key, { scroll = true } = {}) {
+    if (state.focus !== key) panelDraft = null;
+    state.focus = key;
+    picked.clear();
+    history.replaceState(null, '', url());
+    renderFindings();
+    if (scroll) document.querySelector(`.fx-row[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closePanel() {
+    state.focus = '';
+    panelDraft = null;
+    picked.clear();
+    history.replaceState(null, '', url());
+    renderFindings();
+  }
+
+  function move(step) {
+    if (!visible.length) return;
+    const at = visible.indexOf(state.focus);
+    const next = at === -1 ? (step > 0 ? 0 : visible.length - 1) : Math.min(Math.max(at + step, 0), visible.length - 1);
+    focusRow(visible[next]);
   }
 
   function renderFindings() {
-    const rerender = () => {
-      state.fpage = 1;
-      render();
-    };
-    const pool = state.fstatus === 'fixed' ? A.fixed : A.open;
+    const resolved = state.fstatus === 'resolved';
+    $('ff-n-action').textContent = String(groupOpen(A.open).length);
+    $('ff-n-decided').textContent = String(groupOpen(A.decided).length);
+    $('ff-n-resolved').textContent = String(A.fixed.length);
+    $('ff-n-all').textContent = String(groupOpen([...A.open, ...A.decided]).length);
+    for (const b of $('ff-status').querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.status === state.fstatus));
+
+    const pool = poolFor();
     const count = (skip, valueOf) => {
       const m = new Map();
       for (const o of pool) {
-        if (!findingMatches(o.f, o.project, skip)) continue;
+        if (resolved ? !findingMatches(o.f, o.project, skip) : !itemMatches(o, skip)) continue;
         const v = valueOf(o);
         m.set(v, (m.get(v) ?? 0) + 1);
       }
       return m;
     };
-    facetList($('ff-sev'), SEV_ORDER.filter((s) => s !== 'unrated' || pool.some((o) => sevOf(o.f) === 'unrated')), state.fsev, count('sev', (o) => sevOf(o.f)), (v) => SEV_LABEL[v], (v) => (SEV_TONE[v] === 'quiet' ? 'none' : SEV_TONE[v]), rerender);
-    facetList($('ff-x'), X_ORDER, state.fx, count('x', (o) => exploitOf(o.f)), (v) => X_LABEL[v], (v) => X_TONE[v], rerender);
-    facetList($('ff-eco'), [...new Set(pool.map((o) => o.f.ecosystem ?? ''))].filter(Boolean).sort(), state.feco, count('eco', (o) => o.f.ecosystem ?? ''), (v) => v, null, rerender);
-    facetList($('ff-proj'), [...new Set(pool.map((o) => o.project))].sort(), state.fproj, count('proj', (o) => o.project), (v) => v, null, rerender);
+    fxFacet('ff-sev', SEV_ORDER.filter((s) => s !== 'unrated' || pool.some((o) => sevOf(o.f) === 'unrated')), state.fsev, count('sev', (o) => sevOf(o.f)), (v) => SEV_LABEL[v], (v) => (SEV_TONE[v] === 'quiet' ? 'none' : SEV_TONE[v]));
+    fxFacet('ff-x', X_ORDER, state.fx, count('x', (o) => exploitOf(o.f)), (v) => X_LABEL[v], (v) => X_TONE[v]);
+    fxFacet('ff-tri', TRI_ORDER.filter((v) => pool.some((o) => statusOf(o.d) === v) || state.ftri.has(v)), state.ftri, count('tri', (o) => statusOf(o.d)), (v) => TRI_LABEL[v], null);
+    fxFacet('ff-proj', [...new Set(pool.map((o) => o.project))].sort(), state.fproj, count('proj', (o) => o.project), (v) => v, null);
+    fxFacet('ff-eco', [...new Set(pool.map((o) => o.f.ecosystem ?? ''))].filter(Boolean).sort(), state.feco, count('eco', (o) => o.f.ecosystem ?? ''), (v) => v, null);
+    $('ff-tri').closest('details').hidden = resolved;
     if ($('ff-q').value !== state.fq) $('ff-q').value = state.fq;
-    const on = state.fsev.size + state.fx.size + state.feco.size + state.fproj.size + Boolean(state.fq);
-    $('ff-count').textContent = on ? ` · ${on} on` : '';
-
-    $('ff-n-open').textContent = String(groupOpen(A.open).length);
-    $('ff-n-fixed').textContent = String(A.fixed.length);
-    for (const b of $('ff-status').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.status === state.fstatus));
+    $('ff-group').value = state.fgroup;
+    $('ff-sort').value = state.fsort;
+    $('ff-group').disabled = resolved;
+    $('ff-sort').disabled = resolved;
+    const on = state.fsev.size + state.fx.size + state.feco.size + state.fproj.size + state.ftri.size + Boolean(state.fq);
+    $('ff-reset').hidden = !on;
 
     const rows = findingRows();
-    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (!resolved) {
+      const here = new Set(rows.map((r) => r.f.key));
+      for (const k of [...picked]) if (!here.has(k)) picked.delete(k);
+    } else picked.clear();
+
+    const grouped = !resolved && state.fgroup === 'package';
+    const units = grouped ? packageGroups(rows) : rows;
+    const pages = Math.max(1, Math.ceil(units.length / PAGE_SIZE));
     state.fpage = Math.min(state.fpage, pages);
     const start = (state.fpage - 1) * PAGE_SIZE;
-    const page = rows.slice(start, start + PAGE_SIZE);
-    const what = state.fstatus === 'fixed' ? 'fix' : 'finding';
+    const page = units.slice(start, start + PAGE_SIZE);
+
+    const noun = resolved ? ['fix', 'fixes'] : grouped ? ['package', 'packages'] : ['finding', 'findings'];
+    const order = resolved ? ', newest first' : grouped ? ', worst first' : { priority: ', most exploitable first', age: ', open longest first', projects: ', in most projects first' }[state.fsort];
     chipBar(
       $('ff-showing'),
-      rows.length ? `${start + 1}–${start + page.length} of ${plural(rows.length, what, what === 'fix' ? 'fixes' : 'findings')}${state.fstatus === 'open' ? ', most exploitable first' : ', newest first'}` : 'Nothing to show',
+      units.length ? `${start + 1}–${start + page.length} of ${plural(units.length, noun[0], noun[1])}${order}` : 'Nothing to show',
       [
         ...(state.fq ? [[`“${state.fq}”`, () => (state.fq = '')]] : []),
         ...[...state.fsev].map((v) => [SEV_LABEL[v], () => state.fsev.delete(v)]),
         ...[...state.fx].map((v) => [X_LABEL[v], () => state.fx.delete(v)]),
+        ...[...state.ftri].map((v) => [TRI_LABEL[v], () => state.ftri.delete(v)]),
         ...[...state.feco].map((v) => [v, () => state.feco.delete(v)]),
         ...[...state.fproj].map((v) => [v, () => state.fproj.delete(v)]),
       ],
-      rerender,
+      () => {
+        state.fpage = 1;
+        render();
+      },
     );
 
+    const table = el('table', `t ws-table fx-table${resolved ? ' is-resolved' : ''}`);
     const head = el('tr');
     const th = (text, cls) => el('th', cls, text);
-    if (state.fstatus === 'open') head.append(th('', 'c-exp'), th('Finding'), th('Severity'), th('Exploit', 'c-x'), th('Fix', 'c-fix'), th('Projects', 'r'), th('Open for', 'r c-age'));
-    else head.append(th('Finding'), th('Severity'), th('Project', 'c-proj'), th('Fixed', 'r'), th('Took', 'r c-age'));
-    $('ff-head').replaceChildren(head);
+    if (resolved) head.append(th('Finding'), th('Severity'), th('Project', 'c-proj'), th('Resolved', 'r'), th('Took', 'r c-age'));
+    else {
+      const pageKeys = (grouped ? page.flatMap((g) => g.rows) : page).filter((r) => r.f.ecosystem).map((r) => r.f.key);
+      const all = Object.assign(document.createElement('input'), { type: 'checkbox', checked: pageKeys.length > 0 && pageKeys.every((k) => picked.has(k)), disabled: !pageKeys.length });
+      all.indeterminate = !all.checked && pageKeys.some((k) => picked.has(k));
+      all.setAttribute('aria-label', 'Select every finding on this page');
+      all.addEventListener('change', () => togglePick(pageKeys, all.checked));
+      const c0 = el('th', 'c-pick');
+      c0.append(all);
+      head.append(c0, th('Finding'), th('Severity', 'c-sev'), th('Exploit', 'c-x'), th('Status', 'c-st'), th('Fix', 'c-fix'), th('Proj.', 'r c-n'), th('Open', 'r c-age'));
+    }
+    const thead = el('thead');
+    thead.append(head);
+    const tbody = el('tbody');
+    if (resolved) tbody.append(...page.map(resolvedRow));
+    else if (grouped) for (const g of page) tbody.append(groupRow(g), ...g.rows.map(findingRow));
+    else tbody.append(...page.map(findingRow));
+    table.append(thead, tbody);
+    $('ff-list').replaceChildren(table);
+    visible = resolved ? [] : (grouped ? page.flatMap((g) => g.rows) : page).map((r) => r.f.key);
 
     $('ff-none').hidden = rows.length > 0;
     $('ff-none-text').textContent = pool.length
       ? 'No findings match these filters.'
-      : state.fstatus === 'fixed'
-        ? 'Nothing has been fixed yet. When a finding disappears from a project’s next complete scan, it shows up here.'
-        : 'Nothing is open. Every project came back clean on its latest complete scan.';
+      : state.fstatus === 'decided'
+        ? 'Nothing decided yet. Set a status on a finding, or tick several and decide on them together.'
+        : resolved
+          ? 'Nothing resolved yet. When a finding disappears from a project’s next complete scan, it shows up here.'
+          : 'Nothing needs action. Every finding is decided, or every project came back clean.';
     $('ff-wrap').hidden = rows.length === 0;
 
-    const body = [];
-    for (const r of page) {
-      const tr = el('tr', 'ff-row');
-      if (state.fstatus === 'fixed') {
-        const sev = el('td');
-        sev.append(sevPill(r.f));
-        const proj = el('td', 'scans-project c-proj');
-        proj.append(fileLink(r.project, `/scans/${r.scanId}`));
-        const when = el('td', 'r scans-when', ago(new Date(r.at).toISOString()));
-        when.title = fullDate(new Date(r.at).toISOString());
-        tr.append(findingCell(r.f, [r.version]), sev, proj, when, el('td', 'r mono c-age', duration(r.at - r.first)));
-        clickableRow(tr, `/scans/${r.scanId}`);
-        body.push(tr);
-        continue;
-      }
-      const open = expanded.has(r.f.key);
-      const toggle = el('button', 'ff-toggle');
-      toggle.type = 'button';
-      toggle.setAttribute('aria-expanded', String(open));
-      toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} details of ${r.f.id} in ${r.f.package}`);
-      toggle.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5L7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-      const flip = () => {
-        if (expanded.has(r.f.key)) expanded.delete(r.f.key);
-        else expanded.add(r.f.key);
-        renderFindings();
-      };
-      toggle.addEventListener('click', flip);
-      const exp = el('td', 'c-exp');
-      exp.append(toggle);
-      const sev = el('td');
-      sev.append(sevPill(r.f));
-      const projectsCell = el('td', 'r mono', String(r.items.length));
-      projectsCell.title = r.items.map((i) => i.project).join('\n');
-      const age = el('td', 'r mono c-age', duration(Date.now() - r.first));
-      age.title = `First seen ${fullDate(new Date(r.first).toISOString())} (within your kept history)`;
-      tr.append(exp, findingCell(r.f, r.versions), sev, exploitCell(r.f), fixCell(r.f), projectsCell, age);
-      tr.classList.toggle('is-open', open);
-      tr.classList.add('is-click');
-      tr.addEventListener('click', (event) => {
-        if (!event.target.closest('a, button')) flip();
-      });
-      body.push(tr);
+    const fresh = rows.filter((r) => r.status === 'new').length;
+    $('ff-foot-text').textContent = resolved
+      ? `${plural(rows.length, 'finding')} resolved by an upgrade or a removal`
+      : state.fstatus === 'action'
+        ? `${rows.length} need action${fresh ? ` · ${fresh} not looked at yet` : ''}`
+        : `${plural(rows.length, 'finding')}`;
+    $('ff-foot').querySelector('.fx-keys').hidden = resolved;
 
-      if (open) {
-        const more = el('tr', 'ff-detail');
-        const td = el('td');
-        td.colSpan = 7;
-        if (r.f.summary) td.append(el('p', 'ff-summary', r.f.summary));
-        const facts = el('div', 'ff-facts');
-        if (r.f.cvss != null) facts.append(el('span', null, `CVSS ${r.f.cvss}`));
-        facts.append(el('span', null, X_LABEL[exploitOf(r.f)]));
-        if (r.f.fixedIn?.length) facts.append(el('span', null, `Fixed in ${r.f.fixedIn.join(', ')}`));
-        const advisory = advisoryLink(r.f.id);
-        advisory.textContent = /^CVE-/.test(r.f.id) ? 'Open the CVE record →' : 'Open the advisory →';
-        facts.append(advisory);
-        td.append(facts);
-        const list = el('ul', 'ff-where');
-        for (const i of [...r.items].sort((a, b) => a.first - b.first)) {
-          const li = el('li');
-          li.append(fileLink(i.project, `/scans/${i.scanId}`), el('span', 'mono faint', `@${i.version || '?'}`), el('span', 'faint', `open since ${shortDate(i.first)}`));
-          list.append(li);
-        }
-        td.append(el('div', 'lbl', `Open in ${plural(r.items.length, 'project')}`), list);
-        more.append(td);
-        body.push(more);
-      }
-    }
-    $('ff-rows').replaceChildren(...body);
+    $('ff-bulk').hidden = picked.size === 0;
+    $('ff-bulk-n').textContent = `${picked.size} selected`;
+    $('ff-bulk-acts').replaceChildren(
+      ...OPTIONS.filter(([v]) => v !== 'new').map(([v, label]) => {
+        const b = el('button', null);
+        b.type = 'button';
+        b.append(el('i', `fx-dot is-${v}`), document.createTextNode(label));
+        b.addEventListener('click', () => bulkQuick(v));
+        return b;
+      }),
+    );
+
     pager($('ff-pager'), state.fpage, pages, (p) => {
       state.fpage = p;
       render();
       $('view-findings').scrollIntoView({ block: 'start' });
     });
+    renderPanel(rows);
     return rows;
+  }
+
+  /* ---------- the panel: one finding, or many ---------- */
+
+  const day = (n) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10);
+
+  /** A fresh form for these rows: what they share, else a blank one. */
+  function draftFor(id, rows) {
+    const ds = rows.flatMap((r) => r.items.map((i) => i.d)).filter(Boolean);
+    const one = rows.length === 1 && ds.length && new Set(ds.map((d) => d.id)).size === 1 ? ds[0] : null;
+    const status = rows.length === 1 ? rows[0].status : 'under_investigation';
+    return {
+      for: id,
+      status: ['new', 'mixed', 'expired'].includes(status) ? (one?.status ?? 'under_investigation') : status,
+      just: one?.justification ?? 'vulnerable_code_not_in_execute_path',
+      note: one?.note ?? '',
+      exp: one?.expiresAt && !one.expired ? one.expiresAt.slice(0, 10) : day(90),
+      scope: one && one.project !== ALL_PROJECTS ? 'each' : 'all',
+    };
+  }
+
+  function renderPanel(rows) {
+    const panel = $('ff-panel');
+    const before = panel.dataset.for;
+    const keep = panel.contains(document.activeElement) ? document.activeElement.dataset.field : null;
+    let body = null;
+    if (picked.size) {
+      const chosen = rows.filter((r) => picked.has(r.f.key));
+      const id = `many:${[...picked].sort().join(',')}`;
+      if (panelDraft?.for !== id) panelDraft = { ...draftFor(id, chosen), status: panelDraft?.status && panelDraft.for.startsWith('many:') ? panelDraft.status : 'under_investigation' };
+      body = manyPanel(chosen);
+    } else if (state.focus && state.fstatus !== 'resolved') {
+      const row = rowFor(state.focus, rows);
+      if (row) {
+        const id = `one:${row.f.key}`;
+        if (panelDraft?.for !== id) panelDraft = draftFor(id, [row]);
+        body = onePanel(row);
+      }
+    }
+    panel.hidden = !body;
+    $('ff-split').classList.toggle('has-panel', Boolean(body));
+    document.body.classList.toggle('fx-drawer-open', Boolean(body));
+    if (!body) {
+      delete panel.dataset.for;
+      return panel.replaceChildren();
+    }
+    panel.replaceChildren(...body);
+    panel.dataset.for = panelDraft.for;
+    // Keep the cursor where it was, but only while it is the same form.
+    if (keep && before === panelDraft.for) panel.querySelector(`[data-field="${keep}"]`)?.focus();
+  }
+
+  function iconButton(label, text, onClick) {
+    const b = el('button', 'fx-icon', text);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function onePanel(row) {
+    const f = row.f;
+    const head = el('div', 'fx-p-head');
+    const link = advisoryLink(f.id);
+    link.textContent = `${f.id} ↗`;
+    link.classList.add('mono');
+    const at = visible.indexOf(f.key);
+    const prev = iconButton('Previous finding (K)', '↑', () => move(-1));
+    const next = iconButton('Next finding (J)', '↓', () => move(1));
+    prev.disabled = at <= 0;
+    next.disabled = at === -1 || at >= visible.length - 1;
+    head.append(link, el('span', 'spacer'), prev, next, iconButton('Close (Esc)', '✕', closePanel));
+
+    const title = el('div');
+    const h = el('h2', 'fx-p-title mono', f.package);
+    if (row.versions.length) h.append(el('span', 'faint', `@${row.versions.join(', ')}`));
+    title.append(h);
+    if (f.summary) title.append(el('p', 'fx-p-sum', f.summary));
+
+    const pills = el('div', 'fx-p-pills');
+    pills.append(sevCvss(f));
+    const x = exploitOf(f);
+    pills.append(el('span', `pill sm pill-${x === 'none' ? 'quiet' : X_TONE[x]}`, X_LABEL[x]));
+    if (f.knownExploited) pills.append(el('span', 'pill sm pill-crit', 'In CISA KEV'));
+
+    const fv = fixFor(f, row.versions);
+    const facts = el('div', 'fx-p-facts');
+    const fact = (label, value, cls) => {
+      const d = el('div', 'fx-fact');
+      d.append(el('span', null, label), el('strong', cls, value));
+      return d;
+    };
+    facts.append(
+      fact('Installed', row.versions.join(', ') || '?', 'mono t-high'),
+      fact('Fixed in', fv ?? 'No fix yet', fv ? 'mono t-low' : 'faint'),
+      fact('Open for', duration(Date.now() - row.first), ''),
+    );
+    if (f.fixedIn?.length > 1) facts.lastChild.previousSibling.title = `Fixed in ${f.fixedIn.join(', ')}`;
+
+    const projects = [...new Set(row.items.map((i) => i.project))];
+    const form = decisionForm([row], {
+      scopeLabels: projects.length === 1 ? [`Only ${projects[0]}`, 'Every project, and new ones'] : [`These ${projects.length} projects only`, 'Every project, and new ones'],
+      primary: 'Save and next',
+      secondary: 'Save',
+    });
+
+    const where = el('section', 'fx-p-sec');
+    where.append(el('div', 'lbl', `In ${plural(projects.length, 'project')}`));
+    for (const i of [...row.items].sort((a, b) => a.first - b.first)) {
+      const line = el('div', 'fx-where');
+      const name = el('span', 'fx-where-name');
+      name.append(fileLink(i.project, `/scans/${i.scanId}`));
+      line.append(name, el('span', 'mono faint', `@${i.version || '?'}`), el('span', 'faint', `since ${shortDate(i.first)}`));
+      if (row.items.length > 1) line.append(statusButton(row, [i]));
+      where.append(line);
+    }
+
+    const hist = el('section', 'fx-p-sec fx-hist');
+    hist.append(el('div', 'lbl', 'History'));
+    const list = el('div', 'fx-hist-list');
+    hist.append(list);
+    const seen = row.items.map((i) => ({ t: i.first, text: `Found in ${i.project}` }));
+    const paint = (events) => {
+      const mine = events.filter((e) => e.package === f.package && (e.ecosystem ?? '') === (f.ecosystem ?? ''));
+      const all = [
+        ...seen,
+        ...mine.map((e) => ({
+          t: Date.parse(e.at),
+          text: `${e.status ? `Marked ${(TRI_LABEL[e.status] ?? e.status).toLowerCase()}` : 'Decision cleared'}${e.project === ALL_PROJECTS ? ' for every project' : e.project ? ` in ${e.project}` : ''}${e.expires_at ? `, review by ${dueDate(e.expires_at)}` : ''}`,
+          note: e.note,
+        })),
+      ].sort((a, b) => b.t - a.t);
+      list.replaceChildren(
+        ...all.slice(0, 12).map((e) => {
+          const d = el('div', 'fx-hist-item');
+          d.append(el('span', 'fx-hist-when', shortDate(e.t)), el('span', null, e.text));
+          if (e.note) d.append(el('span', 'fx-hist-note', e.note));
+          return d;
+        }),
+      );
+    };
+    paint([]);
+    loadHistory(f.id).then((events) => {
+      if (list.isConnected) paint(events);
+    });
+
+    return [head, title, pills, facts, form, where, hist];
+  }
+
+  function manyPanel(rows) {
+    const head = el('div', 'fx-p-head');
+    head.append(el('h2', 'fx-p-title', `${plural(rows.length, 'finding')} selected`), el('span', 'spacer'), iconButton('Clear the selection (Esc)', '✕', closePanel));
+    const list = el('div', 'fx-p-picked');
+    for (const r of rows.slice(0, 8)) {
+      const line = el('div', 'fx-p-pick');
+      line.append(el('span', 'mono fx-id', r.f.id), el('span', 'mono faint', r.f.package), el('span', 'spacer'), el('span', `t-${SEV_TONE[sevOf(r.f)]}`, SEV_LABEL[sevOf(r.f)]));
+      list.append(line);
+    }
+    if (rows.length > 8) list.append(el('div', 'faint small', `and ${rows.length - 8} more`));
+    const form = decisionForm(rows, {
+      scopeLabels: ['Only the projects they are in now', 'Every project, and new ones'],
+      primary: `Apply to ${rows.length}`,
+    });
+    const out = [head, list, form];
+
+    // The upgrades that would close them, one per package.
+    const ups = new Map();
+    for (const r of rows) {
+      const fv = fixFor(r.f, r.versions);
+      if (!fv) continue;
+      const k = `${r.f.ecosystem}:${r.f.package}`;
+      const was = ups.get(k);
+      if (!was || cmpVer(fv, was.to) > 0) ups.set(k, { name: r.f.package, to: fv, n: (was?.n ?? 0) + 1 });
+      else was.n += 1;
+    }
+    if (ups.size) {
+      const sec = el('section', 'fx-p-sec');
+      const lines = [...ups.values()].map((u) => `${u.name} → ${u.to}`);
+      const closesAll = [...ups.values()].reduce((n, u) => n + u.n, 0) === rows.length;
+      sec.append(
+        el('div', 'lbl', 'Or fix them'),
+        el('p', 'fx-p-help', `${plural(ups.size, 'upgrade')} ${closesAll ? `close${ups.size === 1 ? 's' : ''} all ${rows.length}` : `close${ups.size === 1 ? 's' : ''} some of them`}. The next scan moves them to Resolved by itself.`),
+        el('pre', 'fx-p-code mono', lines.join('\n')),
+      );
+      const copy = el('button', 'btn2 sm', 'Copy upgrade list');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(lines.join('\n'));
+          copy.textContent = 'Copied';
+        } catch {
+          copy.textContent = 'Copy failed';
+        }
+        setTimeout(() => (copy.textContent = 'Copy upgrade list'), 1600);
+      });
+      sec.append(copy);
+      out.push(sec);
+    }
+    return out;
+  }
+
+  /** The decision form, for one finding or many: status, the fields it needs, where it applies, save. */
+  function decisionForm(rows, { scopeLabels, primary, secondary }) {
+    const draft = panelDraft;
+    const sec = el('form', 'fx-p-sec fx-decide');
+    sec.noValidate = true;
+    const top = el('div', 'fx-decide-top');
+    top.append(el('div', 'lbl', rows.length > 1 ? `Decision for all ${rows.length}` : 'Your decision'));
+    if (rows.length === 1 && rows[0].status !== 'new') {
+      const now = el('span', 'fx-now');
+      now.append('Now: ', el('span', `fx-st-text is-${rows[0].status}`, TRI_LABEL[rows[0].status]));
+      top.append(now);
+    }
+    sec.append(top);
+
+    const grid = el('div', 'fx-opts');
+    grid.setAttribute('role', 'radiogroup');
+    grid.setAttribute('aria-label', 'Status');
+    for (const [v, label, help, key] of OPTIONS) {
+      if (v === 'new' && rows.every((r) => r.status === 'new')) continue;
+      const b = el('button', 'fx-opt');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(draft.status === v));
+      b.dataset.field = `opt-${v}`;
+      const t = el('b');
+      t.append(el('i', `fx-dot is-${v}`), document.createTextNode(label), el('kbd', null, key));
+      b.append(t, el('span', null, help));
+      b.addEventListener('click', () => {
+        draft.status = v;
+        renderPanel(findingRows());
+      });
+      grid.append(b);
+    }
+    sec.append(grid);
+
+    const field = (label, control, hint) => {
+      const w = el('label', 'fx-field');
+      w.append(el('span', null, label), control);
+      if (hint) w.append(el('span', 'fx-hint', hint));
+      return w;
+    };
+    if (draft.status === 'not_affected') {
+      const sel = el('select', 'in');
+      sel.dataset.field = 'just';
+      for (const [v, label] of JUSTIFICATIONS) sel.append(Object.assign(el('option', null, label), { value: v }));
+      sel.value = draft.just;
+      sel.addEventListener('change', () => (draft.just = sel.value));
+      sec.append(field('Why it does not affect you', sel));
+    }
+    if (draft.status !== 'new') {
+      const note = el('textarea', 'in');
+      note.rows = 2;
+      note.maxLength = 2000;
+      note.dataset.field = 'note';
+      note.value = draft.note;
+      note.placeholder = draft.status === 'risk_accepted' ? 'What makes this acceptable for now' : 'What you checked';
+      note.addEventListener('input', () => (draft.note = note.value));
+      sec.append(field(draft.status === 'risk_accepted' ? 'Why is the risk acceptable?' : 'Note (optional)', note));
+    }
+    if (draft.status === 'risk_accepted') {
+      const row = el('div', 'fx-row2');
+      const date = Object.assign(el('input', 'in mono'), { type: 'date', value: draft.exp, min: day(1), max: day(365) });
+      date.dataset.field = 'exp';
+      date.addEventListener('change', () => {
+        draft.exp = date.value;
+        renderPanel(findingRows());
+      });
+      const quick = el('div', 'fx-quick');
+      for (const [n, label] of [[30, '30 d'], [90, '90 d'], [365, '1 yr']]) {
+        const b = el('button', `fx-chip${draft.exp === day(n) ? ' is-on' : ''}`, label);
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          draft.exp = day(n);
+          renderPanel(findingRows());
+        });
+        quick.append(b);
+      }
+      row.append(field('Review again by', date), field('Quick pick', quick));
+      sec.append(row);
+      if (draft.exp) sec.append(el('p', 'fx-p-help fx-box', `${rows.length > 1 ? 'They come' : 'It comes'} back to Needs action on ${dueDate(`${draft.exp}T23:59:59Z`)}. Enterprise alerts flag sooner any that are added to CISA KEV or get a public exploit.`));
+    }
+    if (draft.status !== 'new') {
+      const scope = el('fieldset', 'fx-scope');
+      scope.append(el('legend', null, 'Applies to'));
+      for (const [v, label] of [['each', scopeLabels[0]], ['all', scopeLabels[1]]]) {
+        const l = el('label');
+        const r = Object.assign(document.createElement('input'), { type: 'radio', name: 'fx-scope', checked: draft.scope === v });
+        r.addEventListener('change', () => (draft.scope = v));
+        l.append(r, document.createTextNode(label));
+        scope.append(l);
+      }
+      sec.append(scope);
+    } else sec.append(el('p', 'fx-p-help', rows.length > 1 ? 'Clears every decision on them: they all need triage again.' : 'Clears the decision: it needs triage again.'));
+
+    const msg = el('p', 'fx-msg', '');
+    msg.setAttribute('role', 'status');
+    const acts = el('div', 'fx-acts');
+    const go1 = el('button', 'btn sm fx-primary', draft.status === 'new' ? (rows.length > 1 ? `Clear ${rows.length}` : 'Clear and next') : primary);
+    go1.type = 'submit';
+    go1.dataset.save = 'primary';
+    acts.append(go1);
+    let goNext = true;
+    if (secondary) {
+      const go2 = el('button', 'btn2 sm', draft.status === 'new' ? 'Clear' : secondary);
+      go2.type = 'button';
+      go2.addEventListener('click', () => {
+        goNext = false;
+        sec.requestSubmit();
+      });
+      acts.append(go2);
+    }
+    acts.append(el('span', 'spacer'), el('span', 'fx-keys', ''));
+    acts.lastChild.append(el('kbd', null, '⌘'), ' ', el('kbd', null, '↵'));
+    sec.append(acts, msg);
+
+    sec.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const next = goNext && rows.length === 1;
+      goNext = true;
+      if (draft.status === 'risk_accepted' && !draft.note.trim()) {
+        msg.textContent = 'Say why the risk is acceptable.';
+        sec.querySelector('[data-field="note"]')?.focus();
+        return;
+      }
+      if (draft.status === 'risk_accepted' && !draft.exp) {
+        msg.textContent = 'Pick a date to review it again.';
+        return;
+      }
+      for (const b of acts.querySelectorAll('button')) b.disabled = true;
+      msg.textContent = 'Saving…';
+      const at = rows.length === 1 ? visible.indexOf(rows[0].f.key) : -1;
+      const after = at === -1 ? null : visible[at + 1] ?? visible[at - 1] ?? null;
+      const r = await applyDecision(rows, { ...draft });
+      if (r.failed) {
+        for (const b of acts.querySelectorAll('button')) b.disabled = false;
+        msg.textContent = r.error ?? 'It could not be saved.';
+        if (r.done) await refreshDecisions();
+        return;
+      }
+      const what = draft.status === 'new' ? 'need triage again' : `${rows.length > 1 ? 'are' : 'is'} ${TRI_LABEL[draft.status].toLowerCase()}`;
+      notice(rows.length > 1 ? `${rows.length} findings ${what}.` : `${rows[0].f.id} in ${rows[0].f.package} ${draft.status === 'new' ? 'needs triage again' : what}.`, 'info');
+      picked.clear();
+      panelDraft = null;
+      if (rows.length > 1) state.focus = '';
+      else if (next && after) state.focus = after;
+      await refreshDecisions();
+      history.replaceState(null, '', url());
+    });
+    return sec;
+  }
+
+  /** Saves one decision on many rows: clears first, so one made for every project is not shadowed by an old one for one. */
+  async function applyDecision(rows, draft) {
+    const clears = [];
+    const posts = [];
+    for (const r of rows) {
+      if (!r.f.ecosystem) continue;
+      const ds = [...new Map(r.items.filter((i) => i.d?.id).map((i) => [i.d.id, i.d])).values()];
+      if (draft.status === 'new') {
+        clears.push(...ds.map((d) => d.id));
+        continue;
+      }
+      const base = {
+        advisory: r.f.id,
+        ecosystem: r.f.ecosystem,
+        package: r.f.package,
+        status: draft.status,
+        ...(draft.status === 'not_affected' ? { justification: draft.just } : {}),
+        ...(draft.status === 'risk_accepted' ? { expiresAt: `${draft.exp}T23:59:59Z` } : {}),
+        ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
+      };
+      if (draft.scope === 'all') {
+        clears.push(...ds.filter((d) => d.project !== ALL_PROJECTS).map((d) => d.id));
+        posts.push({ project: ALL_PROJECTS, ...base });
+      } else for (const p of new Set(r.items.map((i) => i.project))) posts.push({ project: p, ...base });
+      historyCache.delete(r.f.id);
+    }
+    for (const r of rows) historyCache.delete(r.f.id);
+    let done = 0;
+    let error = null;
+    const run = async (jobs, call) => {
+      const queue = [...jobs];
+      await Promise.all(
+        Array.from({ length: Math.min(4, queue.length) }, async () => {
+          while (queue.length && !error) {
+            const r = await call(queue.shift());
+            if (r.ok) done += 1;
+            else error = r.payload?.error ?? 'It could not be saved.';
+          }
+        }),
+      );
+    };
+    await run([...new Set(clears)], (id) => api(`/decisions/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+    if (!error) await run(posts, (body) => api('/decisions', { method: 'POST', body: JSON.stringify(body) }));
+    return { done, failed: Boolean(error), error };
+  }
+
+  function loadHistory(advisory) {
+    if (!historyCache.has(advisory)) {
+      historyCache.set(
+        advisory,
+        api(`/decisions/history?advisory=${encodeURIComponent(advisory)}`).then((r) => (r.ok ? r.payload.events ?? [] : [])),
+      );
+    }
+    return historyCache.get(advisory);
+  }
+
+  /* ---------- the status menu on a row ---------- */
+
+  function closeMenu() {
+    const menu = $('ff-rowmenu');
+    if (menu.hidden) return;
+    menu.hidden = true;
+    menu.replaceChildren();
+    menu.anchor?.focus();
+    menu.anchor = null;
+  }
+
+  function openRowMenu(anchor, row, items) {
+    const menu = $('ff-rowmenu');
+    if (!menu.hidden && menu.anchor === anchor) return closeMenu();
+    const current = items === row.items ? row.status : rowStatus(items);
+    menu.replaceChildren(
+      ...OPTIONS.filter(([v]) => v !== 'new' || current !== 'new').map(([v, label, , key]) => {
+        const b = el('button', `fx-mi${current === v ? ' is-on' : ''}`);
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.append(el('i', `fx-dot is-${v}`), document.createTextNode(v === 'new' ? 'Clear the decision' : label), el('kbd', null, key));
+        b.addEventListener('click', () => {
+          closeMenu();
+          pickFromMenu(row, items, v);
+        });
+        return b;
+      }),
+    );
+    const box = anchor.getBoundingClientRect();
+    menu.hidden = false;
+    menu.anchor = anchor;
+    const h = menu.offsetHeight;
+    menu.style.left = `${Math.min(box.left, window.innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${box.bottom + 4 + h > window.innerHeight ? box.top - h - 4 : box.bottom + 4}px`;
+    menu.querySelector('button')?.focus();
+  }
+
+  /** From the row menu: a status that needs nothing more is saved at once; one that needs a reason opens the panel. */
+  async function pickFromMenu(row, items, status) {
+    const partial = items !== row.items;
+    if (status === 'not_affected' || status === 'risk_accepted') {
+      picked.clear();
+      state.focus = row.f.key;
+      panelDraft = { ...draftFor(`one:${row.f.key}`, [row]), status, ...(partial ? { scope: 'each' } : {}) };
+      history.replaceState(null, '', url());
+      renderFindings();
+      $('ff-panel').querySelector(status === 'not_affected' ? '[data-field="just"]' : '[data-field="note"]')?.focus();
+      return;
+    }
+    const d = items.find((i) => i.d)?.d;
+    const scope = partial ? 'each' : d && d.project !== ALL_PROJECTS ? 'each' : 'all';
+    const r = await applyDecision([{ ...row, items }], { status, just: '', note: '', exp: '', scope });
+    if (r.failed) notice(r.error, 'warn');
+    else notice(`${row.f.id} in ${row.f.package}${partial ? ` (${items[0].project})` : ''}: ${status === 'new' ? 'needs triage again' : TRI_LABEL[status].toLowerCase()}.`, 'info');
+    panelDraft = null;
+    await refreshDecisions();
+  }
+
+  /** The bar under a selection: quick statuses save at once, the two that need a reason go to the panel. */
+  async function bulkQuick(status) {
+    const rows = findingRows().filter((r) => picked.has(r.f.key));
+    if (!rows.length) return;
+    if (status === 'not_affected' || status === 'risk_accepted') {
+      panelDraft.status = status;
+      renderPanel(findingRows());
+      $('ff-panel').querySelector(status === 'not_affected' ? '[data-field="just"]' : '[data-field="note"]')?.focus();
+      return;
+    }
+    const r = await applyDecision(rows, { status, just: '', note: '', exp: '', scope: 'all' });
+    if (r.failed) notice(r.error, 'warn');
+    else notice(`${plural(rows.length, 'finding')} ${rows.length > 1 ? 'are' : 'is'} ${TRI_LABEL[status].toLowerCase()}.`, 'info');
+    picked.clear();
+    panelDraft = null;
+    await refreshDecisions();
   }
 
   function findingsExport() {
     const iso = (t) => new Date(t).toISOString();
-    if (state.fstatus === 'fixed') {
+    if (state.fstatus === 'resolved') {
       return findingRows().map((x) => ({
         advisory: x.f.id, package: x.f.package, ecosystem: x.f.ecosystem ?? '', version: x.version, severity: sevOf(x.f), cvss: x.f.cvss ?? '',
-        exploit: X_LABEL[exploitOf(x.f)], project: x.project, first_seen: iso(x.first), fixed_at: iso(x.at), days_to_fix: ((x.at - x.first) / DAY).toFixed(1),
+        exploit: X_LABEL[exploitOf(x.f)], project: x.project, first_seen: iso(x.first), resolved_at: iso(x.at), days_to_fix: ((x.at - x.first) / DAY).toFixed(1),
         scan_url: `${location.origin}/scans/${x.scanId}`,
       }));
     }
     return findingRows().flatMap((g) =>
       g.items.map((i) => ({
         advisory: g.f.id, package: g.f.package, ecosystem: g.f.ecosystem ?? '', version: i.version, severity: sevOf(g.f), cvss: g.f.cvss ?? '',
-        exploit: X_LABEL[exploitOf(g.f)], fixed_in: g.f.fixedIn ?? [], project: i.project, first_seen: iso(i.first),
+        exploit: X_LABEL[exploitOf(g.f)], fixed_in: fixFor(g.f, [i.version]) ?? '', project: i.project, first_seen: iso(i.first),
+        status: TRI_LABEL[statusOf(i.d)], justification: i.d?.justification ?? '', note: i.d?.note ?? '',
+        decided_for: i.d ? (i.d.project === ALL_PROJECTS ? 'every project' : 'this project') : '', review_by: i.d?.expiresAt ?? '', decided_at: i.d?.updatedAt ?? '',
         summary: g.f.summary ?? '', scan_url: `${location.origin}/scans/${i.scanId}`,
       })),
     );
@@ -1377,7 +2157,7 @@ async function overview() {
   }
 
   function reindex() {
-    A = analyse(scans, index);
+    A = analyse(scans, index, decisionFor);
     if (!scans.length) {
       $('scans-app').hidden = true;
       $('scans-export').hidden = true;
@@ -1403,6 +2183,8 @@ async function overview() {
   window.addEventListener('popstate', () => {
     Object.assign(state, stateFrom(location.search));
     selected.clear();
+    picked.clear();
+    panelDraft = null;
     render();
   });
 
@@ -1412,12 +2194,115 @@ async function overview() {
       render();
     });
   }
+  /* ---------- findings: tabs, menus, keys ---------- */
+
   for (const b of $('ff-status').querySelectorAll('button')) {
     b.addEventListener('click', () => {
-      Object.assign(state, { fstatus: b.dataset.status, fpage: 1 });
+      if (state.fstatus !== b.dataset.status) Object.assign(state, { fstatus: b.dataset.status, fpage: 1, ftri: new Set() });
+      picked.clear();
+      panelDraft = null;
       render();
     });
   }
+  $('ff-group').addEventListener('change', () => {
+    Object.assign(state, { fgroup: $('ff-group').value, fpage: 1 });
+    render();
+  });
+  $('ff-sort').addEventListener('change', () => {
+    Object.assign(state, { fsort: $('ff-sort').value, fpage: 1 });
+    render();
+  });
+  $('ff-bulk-clear').addEventListener('click', () => {
+    picked.clear();
+    panelDraft = null;
+    renderFindings();
+  });
+  // One filter menu open at a time; a click elsewhere closes it, and the row menu.
+  const menus = [...document.querySelectorAll('#view-findings details.fx-menu')];
+  for (const m of menus) {
+    m.addEventListener('toggle', () => {
+      if (m.open) for (const o of menus) if (o !== m) o.open = false;
+    });
+  }
+  document.addEventListener('click', (event) => {
+    for (const m of menus) if (m.open && !m.contains(event.target)) m.open = false;
+    if (!$('ff-rowmenu').hidden && !$('ff-rowmenu').contains(event.target) && !event.target.closest('.fx-st')) closeMenu();
+  });
+  window.addEventListener('scroll', closeMenu, { passive: true });
+  window.addEventListener('resize', closeMenu);
+
+  $('ff-rowmenu').addEventListener('keydown', (event) => {
+    const items = [...$('ff-rowmenu').querySelectorAll('button')];
+    const at = items.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (/^[1-6]$/.test(event.key)) {
+      event.preventDefault();
+      const v = OPTIONS[Number(event.key) - 1][0];
+      $('ff-rowmenu').querySelector(`.fx-dot.is-${v}`)?.closest('button')?.click();
+    }
+  });
+
+  // Triage by keyboard: J and K move, X selects, 1 to 6 pick a status, Cmd+Enter saves.
+  document.addEventListener('keydown', (event) => {
+    if (state.view !== 'findings') return;
+    const target = event.target;
+    const inField = Boolean(target.closest?.('input, textarea, select, [contenteditable="true"]'));
+    if (event.key === 'Escape') {
+      if (!$('ff-rowmenu').hidden) closeMenu();
+      else if (menus.some((m) => m.open)) for (const m of menus) m.open = false;
+      else if (inField) target.blur();
+      else if (picked.size || state.focus) closePanel();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      const form = $('ff-panel').querySelector('form.fx-decide');
+      if (form && !$('ff-panel').hidden) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+      return;
+    }
+    if (inField || event.metaKey || event.ctrlKey || event.altKey || !$('ff-rowmenu').hidden) return;
+    if (event.key === '/') {
+      event.preventDefault();
+      $('ff-q').focus();
+      return;
+    }
+    if (state.fstatus === 'resolved') return;
+    const key = event.key.toLowerCase();
+    if (key === 'j' || key === 'k') {
+      event.preventDefault();
+      move(key === 'j' ? 1 : -1);
+    } else if (key === 'x' && state.focus && visible.includes(state.focus)) {
+      event.preventDefault();
+      const k = state.focus;
+      togglePick([k], !picked.has(k));
+    } else if (/^[1-6]$/.test(key) && panelDraft && !$('ff-panel').hidden) {
+      const v = OPTIONS[Number(key) - 1][0];
+      if (!$('ff-panel').querySelector(`[data-field="opt-${v}"]`)) return;
+      event.preventDefault();
+      panelDraft.status = v;
+      renderPanel(findingRows());
+      $('ff-panel').querySelector(`[data-field="opt-${v}"]`)?.focus();
+    }
+  });
+
+  $('ff-vex').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch('/account/api/decisions/export', { headers: { Authorization: `Bearer ${token()}` } });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? 'The export failed.');
+      download('cvefeed.openvex.json', 'application/json', await response.text());
+    } catch (error) {
+      notice(error.message, 'warn');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   for (const b of $('pp-status').querySelectorAll('button')) {
     b.addEventListener('click', () => {
       state.pstatus = b.dataset.status;
@@ -1445,7 +2330,7 @@ async function overview() {
   }
   for (const b of document.querySelectorAll('[data-reset]')) {
     b.addEventListener('click', () => {
-      if (b.dataset.reset === 'ff') Object.assign(state, { fq: '', fsev: new Set(), fx: new Set(), feco: new Set(), fproj: new Set(), fpage: 1 });
+      if (b.dataset.reset === 'ff') Object.assign(state, { fq: '', fsev: new Set(), fx: new Set(), feco: new Set(), fproj: new Set(), ftri: new Set(), fpage: 1 });
       else Object.assign(state, { q: '', range: 'all', findings: new Set(), source: new Set(), key: new Set(), eco: new Set(), project: '', page: 1 });
       render();
     });
@@ -1471,7 +2356,7 @@ async function overview() {
   for (const b of document.querySelectorAll('[data-export]')) {
     b.addEventListener('click', () => {
       const format = b.dataset.export;
-      if (state.view === 'findings') exportRows(state.fstatus === 'fixed' ? 'fixed-findings' : 'findings', findingsExport(), format);
+      if (state.view === 'findings') exportRows(state.fstatus === 'action' ? 'findings' : `${state.fstatus}-findings`, findingsExport(), format);
       else if (state.view === 'projects') exportRows('projects', projectsExport(), format);
       else exportScans(sortedScans(scans.filter((s) => matches(s))), format);
     });

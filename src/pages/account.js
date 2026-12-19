@@ -19,6 +19,11 @@ const VIEWS = {
     sub: 'Who you are signed in as, and what your account has left this hour across MCP calls, dependency checks and web research.',
     doc: 'Account | cvefeed',
   },
+  alerts: {
+    title: 'Alerts',
+    sub: 'Findings in your dependencies, sent to Slack, Microsoft Teams or your own webhook within the hour. Part of Enterprise.',
+    doc: 'Alerts | cvefeed',
+  },
   keys: {
     title: 'API keys',
     sub: 'For the CLI and GitHub Action, CI, and agents that cannot open a browser. A key draws on your account’s allowance: a second way in, not a second budget.',
@@ -28,7 +33,7 @@ const VIEWS = {
 
 const gate = (view) => `<section class="scans-gate" data-when="out">
     <div class="empty-box">
-      <strong>Sign in to ${view === 'keys' ? 'manage your API keys' : 'see your account'}</strong>
+      <strong>Sign in to ${view === 'keys' ? 'manage your API keys' : view === 'alerts' ? 'set up alerts' : 'see your account'}</strong>
       <p class="scans-gate-note" id="acct-gate-note" role="status" hidden></p>
       <p>Sign in with GitHub: ${view === 'keys' ? 'keys for the CLI, CI and headless agents, drawing on your own allowance.' : 'your allowance, your API keys and every dependency check you run, in one place.'}</p>
       <p><button type="button" class="btn sm" id="acct-signin">Sign in</button></p>
@@ -37,7 +42,7 @@ const gate = (view) => `<section class="scans-gate" data-when="out">
 
 const skeleton = (view) => `<div class="acct-skeleton" id="acct-loading" data-when="in" role="status" aria-label="Loading your account">
     ${
-      view === 'keys'
+      view !== 'account'
         ? `<div class="card card-pad"><div class="skel" style="width:40%"></div><div class="skel w60"></div><div class="skel-block" style="height:90px"></div></div>`
         : `<div class="acct-grid"><div class="card card-pad"><div class="skel" style="width:50%"></div><div class="skel w60"></div></div><div class="card card-pad"><div class="skel" style="width:40%"></div>${'<div class="skel" style="margin-top:18px"></div><div class="skel w60"></div>'.repeat(3)}</div></div>`
     }
@@ -87,6 +92,11 @@ function overviewBody() {
         <strong>Your dependency history</strong>
         <span>Findings across every lockfile you check →</span>
       </a>
+      <a class="card card-pad acct-link-card" href="/account/alerts">
+        <span class="lbl">Alerts</span>
+        <strong id="acct-alerts-summary">Slack, Teams, webhooks</strong>
+        <span>Hear about new findings as they land →</span>
+      </a>
       <a class="card card-pad acct-link-card" href="/mcp">
         <span class="lbl">AI agents</span>
         <strong>Connect over MCP</strong>
@@ -94,50 +104,7 @@ function overviewBody() {
       </a>
     </div>
 
-    <section class="card card-pad acct-alerts" id="alerts" aria-labelledby="alerts-title">
-      <div class="acct-card-head">
-        <h2 class="lbl" id="alerts-title">Alerts</h2>
-        <span class="acct-hint" id="alerts-plan"></span>
-      </div>
-      <p class="ws-note" id="alerts-intro">Hear about new findings in your dependencies in Slack, Microsoft Teams or a signed webhook:
-        a new advisory that matches a package, a finding that turns up in CISA KEV or gets a public exploit,
-        an EPSS jump, CISA's SSVC calling it active, or an accepted risk about to end. Checked every hour.</p>
-      <div class="empty-box" id="alerts-upsell" hidden>
-        <strong>Alerts are part of Enterprise</strong>
-        <p>Enterprise accounts get these alerts and an hourly refresh of every dependency they keep. <a href="/pricing">See pricing →</a></p>
-      </div>
-      <div id="alerts-body" hidden>
-        <div class="tablewrap scroll"><table class="t ws-table" id="alerts-table">
-          <thead><tr><th>Channel</th><th>Where</th><th>Sends</th><th>Last delivery</th><th></th></tr></thead>
-          <tbody id="alerts-rows"></tbody>
-        </table></div>
-        <p class="ws-note" id="alerts-none" hidden>No channels yet.</p>
-        <form class="alert-form" id="alerts-form" novalidate>
-          <select class="in" id="alerts-kind" aria-label="Channel type">
-            <option value="slack">Slack</option>
-            <option value="teams">Microsoft Teams</option>
-            <option value="webhook">Webhook</option>
-          </select>
-          <input class="in" id="alerts-name" maxlength="80" placeholder="Name, e.g. #security" aria-label="Name" required>
-          <input class="in" id="alerts-url" type="url" placeholder="https://hooks.slack.com/services/…" aria-label="Webhook URL" required autocomplete="off">
-          <select class="in" id="alerts-sev" aria-label="Lowest severity to send">
-            <option value="critical">Critical only</option>
-            <option value="high" selected>High and above</option>
-            <option value="medium">Medium and above</option>
-            <option value="none">Everything</option>
-          </select>
-          <label class="alert-check"><input type="checkbox" id="alerts-exploited"> Only exploitable</label>
-          <button type="submit" class="btn sm" id="alerts-add">Add channel</button>
-        </form>
-        <p class="key-msg" id="alerts-msg" role="status" aria-live="polite"></p>
-        <div class="key-reveal" id="alerts-secret" hidden>
-          <strong>Copy this signing secret now; it is not shown again.</strong>
-          <code id="alerts-secret-value"></code>
-          <p class="ws-note">Each request carries <code>X-CVEfeed-Signature: t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, where v1 is
-            HMAC-SHA256 of <code>&lt;t&gt;.&lt;raw body&gt;</code> with this secret. Reject requests whose t is more than 5 minutes old.</p>
-        </div>
-      </div>
-    </section>
+
   </div>`;
 }
 
@@ -212,9 +179,58 @@ function keysBody(endpoint, origin) {
   </div>`;
 }
 
+function alertsBody() {
+  return `<div id="acct-app" data-when="in" hidden>
+    <section class="card card-pad acct-alerts" id="alerts" aria-labelledby="alerts-title">
+      <div class="acct-card-head">
+        <h2 class="lbl" id="alerts-title">Alerts</h2>
+        <span class="acct-hint" id="alerts-plan"></span>
+      </div>
+      <p class="ws-note" id="alerts-intro">Hear about new findings in your dependencies in Slack, Microsoft Teams or a signed webhook:
+        a new advisory that matches a package, a finding that turns up in CISA KEV or gets a public exploit,
+        an EPSS jump, CISA's SSVC calling it active, or an accepted risk about to end. Checked every hour.</p>
+      <div class="empty-box" id="alerts-upsell" hidden>
+        <strong>Alerts are part of Enterprise</strong>
+        <p>Enterprise accounts get these alerts and an hourly refresh of every dependency they keep. <a href="/pricing">See pricing →</a></p>
+      </div>
+      <div id="alerts-body" hidden>
+        <div class="tablewrap scroll"><table class="t ws-table" id="alerts-table">
+          <thead><tr><th>Channel</th><th>Where</th><th>Sends</th><th>Last delivery</th><th></th></tr></thead>
+          <tbody id="alerts-rows"></tbody>
+        </table></div>
+        <p class="ws-note" id="alerts-none" hidden>No channels yet.</p>
+        <form class="alert-form" id="alerts-form" novalidate>
+          <select class="in" id="alerts-kind" aria-label="Channel type">
+            <option value="slack">Slack</option>
+            <option value="teams">Microsoft Teams</option>
+            <option value="webhook">Webhook</option>
+          </select>
+          <input class="in" id="alerts-name" maxlength="80" placeholder="Name, e.g. #security" aria-label="Name" required>
+          <input class="in" id="alerts-url" type="url" placeholder="https://hooks.slack.com/services/…" aria-label="Webhook URL" required autocomplete="off">
+          <select class="in" id="alerts-sev" aria-label="Lowest severity to send">
+            <option value="critical">Critical only</option>
+            <option value="high" selected>High and above</option>
+            <option value="medium">Medium and above</option>
+            <option value="none">Everything</option>
+          </select>
+          <label class="alert-check"><input type="checkbox" id="alerts-exploited"> Only exploitable</label>
+          <button type="submit" class="btn sm" id="alerts-add">Add channel</button>
+        </form>
+        <p class="key-msg" id="alerts-msg" role="status" aria-live="polite"></p>
+        <div class="key-reveal" id="alerts-secret" hidden>
+          <strong>Copy this signing secret now; it is not shown again.</strong>
+          <code id="alerts-secret-value"></code>
+          <p class="ws-note">Each request carries <code>X-CVEfeed-Signature: t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, where v1 is
+            HMAC-SHA256 of <code>&lt;t&gt;.&lt;raw body&gt;</code> with this secret. Reject requests whose t is more than 5 minutes old.</p>
+        </div>
+      </div>
+    </section>
+  </div>`;
+}
+
 /**
  * @param {object} p
- * @param {'account'|'keys'} p.view
+ * @param {'account'|'keys'|'alerts'} p.view
  */
 export function accountPage({ origin, view = 'account', assetVersion, supabaseUrl }) {
   const v = VIEWS[view] ?? VIEWS.account;
@@ -231,18 +247,18 @@ export function accountPage({ origin, view = 'account', assetVersion, supabaseUr
     ${gate(view)}
     ${skeleton(view)}
     <div class="notices" id="acct-notices"></div>
-    ${view === 'keys' ? keysBody(mcpEndpoint(origin), origin) : overviewBody()}
+    ${view === 'keys' ? keysBody(mcpEndpoint(origin), origin) : view === 'alerts' ? alertsBody() : overviewBody()}
   </div>
   </div>
   </div>
   ${sessionHead(supabaseUrl, assetVersion)}
   <script src="/assets/account.js?v=${escapeHtml(assetVersion)}" defer></script>
-  ${view === 'keys' ? '' : `<script src="/assets/alerts.js?v=${escapeHtml(assetVersion)}" defer></script>`}`;
+  ${view === 'alerts' ? `<script src="/assets/alerts.js?v=${escapeHtml(assetVersion)}" defer></script>` : ''}`;
 
   return layout({
     title: v.doc,
     description: 'Your cvefeed account: allowance, API keys and profile.',
-    canonical: `${origin}${view === 'keys' ? '/account/keys' : '/account'}`,
+    canonical: `${origin}${view === 'account' ? '/account' : `/account/${view}`}`,
     body,
     current: '/account',
     noindex: true,

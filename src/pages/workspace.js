@@ -24,12 +24,13 @@ export const ICON = {
   check: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2v5.6M5.2 8h5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   keys: icon('<circle cx="5.5" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   ci: icon('<path d="M5 4L1.8 8 5 12M11 4l3.2 4L11 12M9.3 2.8L6.7 13.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+  alerts: icon('<path d="M4 11.5V7.5a4 4 0 0 1 8 0v4l1.2 1.2H2.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.6 14.2a1.6 1.6 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   account: icon('<circle cx="8" cy="5.5" r="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 14c.6-2.6 2.7-4.2 5.2-4.2s4.6 1.6 5.2 4.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   agent: icon('<rect x="2.5" y="4" width="11" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8V4M5.8 8.2h.1M10.2 8.2h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
 };
 
 /**
- * @param {string} active one of overview, findings, projects, scans, inventory, new, account, keys
+ * @param {string} active one of overview, findings, projects, scans, inventory, new, account, alerts, keys
  */
 export function workspaceRail(active) {
   const item = (view, label, href, { scansView = false, count = false } = {}) =>
@@ -48,6 +49,7 @@ export function workspaceRail(active) {
       <div class="lbl">Account</div>
       <nav class="ws-nav" aria-label="Account">
         ${item('account', 'Usage &amp; profile', '/account')}
+        ${item('alerts', 'Alerts', '/account/alerts')}
         ${item('keys', 'API keys', '/account/keys')}
       </nav>
     </div>
