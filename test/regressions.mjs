@@ -303,18 +303,18 @@ const check = (name, cond, extra = '') => {
   const now = Date.parse('2026-12-19T09:00:00Z');
   const kevRow = (id, added, due, x = {}) => ({ cveId: id, kev: { dateAdded: added, dueDate: due }, exploitation: x });
   const rows = [
-    kevRow('CVE-A', '2026-12-16', '2026-12-19', { weaponized: true, publicPoc: true }),
-    kevRow('CVE-B', '2026-12-16', '2026-12-19', { publicPoc: true }),
-    kevRow('CVE-C', '2026-12-16', '2026-12-19'),
-    kevRow('CVE-D', '2026-12-18', '2026-12-21', { scannable: true }),
-    kevRow('CVE-E', '2026-11-01', '2026-11-22', { publicPoc: true }),
+    kevRow('CVE-2026-10001', '2026-12-16', '2026-12-19', { weaponized: true, publicPoc: true }),
+    kevRow('CVE-2026-10002', '2026-12-16', '2026-12-19', { publicPoc: true }),
+    kevRow('CVE-2026-10003', '2026-12-16', '2026-12-19'),
+    kevRow('CVE-2026-10004', '2026-12-18', '2026-12-21', { scannable: true }),
+    kevRow('CVE-2026-10005', '2026-11-01', '2026-11-22', { publicPoc: true }),
   ];
   const k = kevSummary(rows, now);
   check('the chart covers 30 days ending today, and leaves out older additions', k.perDay.length === 30 && k.perDay[29].day === '2026-12-19' && k.total === 4);
   check('the peak day is the busiest one', k.peak.day === '2026-12-16' && k.peak.count === 3);
   check('the evidence split adds up to the total, strongest evidence first', k.split.module === 1 && k.split.code === 1 && k.split.template === 1 && k.split.none === 1);
   const soon = dueSoonest(rows, now).map((r) => r.cveId);
-  check('due now: nearest deadline first, then the strongest exploit code, and nothing older than a week', soon.join() === 'CVE-A,CVE-B,CVE-C,CVE-D', soon);
+  check('due now: nearest deadline first, then the strongest exploit code, and nothing older than a week', soon.join() === 'CVE-2026-10001,CVE-2026-10002,CVE-2026-10003,CVE-2026-10004', soon);
   const withData = homePage({ top: [row], dueSoon: [row], kevMonth: k, exploitedTotal: 176, needsPoc: [needs], needsPocTotal: 29, origin: 'https://x.test', canonical: 'https://x.test/' });
   check('the data story states the feed total and the peak day', withData.includes('>4</p>') && withData.includes('3 of them on 16 Dec'));
   check('the researcher band counts every exploited CVE with no public code', withData.includes('29 exploited vulnerabilities have no public proof of concept'));
@@ -330,6 +330,21 @@ const check = (name, cond, extra = '') => {
   check('Talk to sales opens the Cal.com booking, with a plain link to it as well', page.includes('data-cal-link="cve.zerocrew.in/30min"') && page.includes('data-cal-namespace="30min"') && page.includes('href="https://cal.com/cve.zerocrew.in/30min"') && page.includes('/assets/cal.js?v=v1'));
   check('the header links to pricing', shellHeader('/feed').includes('href="/pricing"'));
   const home = homePage({ origin: 'https://x.test', canonical: 'https://x.test/' });
+  const { supportedEcosystems } = await import('../src/pages/home.js');
+  const { MANIFEST_TYPES } = await import('../src/lib/manifests.js');
+  const eco = supportedEcosystems();
+  check('the hero lists every lockfile the parser reads, grouped by ecosystem', eco.flatMap((e) => e.files).length === Object.keys(MANIFEST_TYPES).length && ['Python', 'Go', 'Rust'].every((l) => eco.some((e) => e.label === l)) && Object.keys(MANIFEST_TYPES).every((f) => home.includes(`<code>${f}</code>`)));
+  check('the hero has a lockfile box that needs no account', home.includes('id="home-try-form"') && home.includes('/assets/homeTry.js') && home.includes('No account needed'));
+  check('the open-source client is linked from the hero', home.includes('href="https://github.com/d0gra/cvefeed-client"') && home.includes('d0gra/cvefeed-client</strong>'));
+  const unscored = homePage({ origin: 'https://x.test', canonical: 'https://x.test/', dueSoon: [{ cveId: 'CVE-2026-142119', vendor: 'ONLYOFFICE', product: 'Workspace', score: null, exploited: true, kev: { dueDate: '2026-12-18' } }] });
+  check('a CVE NVD has not scored says so instead of a bare dash, and the source is named', unscored.includes('Not yet scored') && unscored.includes("CISA's Known Exploited Vulnerabilities catalog"));
+  const { plausibleCveId, dueSoonest: due } = await import('../src/routes/pages.js');
+  const at = Date.parse('2026-12-19T09:00:00Z');
+  check('a malformed or future CVE ID never reaches the due-now list', plausibleCveId('CVE-2026-142119', at) && !plausibleCveId('CVE-2027-0001', at) && !plausibleCveId('CVE-2026-0000', at) && !plausibleCveId('CVE-XXXX-1234', at)
+    && due([{ cveId: 'CVE-2099-12345', kev: { dateAdded: '2026-12-18', dueDate: '2026-12-21' } }, { cveId: 'CVE-2026-1234', kev: { dateAdded: '2026-12-18', dueDate: '2026-12-21' } }], at).map((r) => r.cveId).join() === 'CVE-2026-1234');
+  const { shellHeader: header } = await import('../src/pages/layout.js');
+  const hdr = header('/feed');
+  check('the header has a menu button wired to the section nav', hdr.includes('class="nav-toggle" aria-controls="site-nav" aria-expanded="false"') && hdr.includes('id="site-nav"') && ['/pricing', '/docs', '/mcp'].every((h) => hdr.match(new RegExp(`id="site-nav"[^]*?class="nav-aux" href="${h}"`))));
   check('the homepage no longer calls the whole service free', !/free account|stay free|Is it free|\. Free, in the browser|Free live feed/i.test(home) && home.includes('href="/pricing"'));
 }
 

@@ -522,4 +522,31 @@
       chord = setTimeout(function () { chord = null; }, 900);
     }
   });
+
+  /* ---------- the menu on narrow screens ---------- */
+
+  (function () {
+    var toggle = document.querySelector('.nav-toggle');
+    var header = document.querySelector('.shell-header');
+    var nav = document.getElementById('site-nav');
+    if (!toggle || !header || !nav) return;
+    function set(open) {
+      header.classList.toggle('nav-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    }
+    toggle.addEventListener('click', function () {
+      var open = toggle.getAttribute('aria-expanded') !== 'true';
+      set(open);
+      if (open) { var first = nav.querySelector('a'); if (first) first.focus(); }
+    });
+    nav.addEventListener('click', function (event) { if (event.target.closest('a')) set(false); });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && header.classList.contains('nav-open')) { set(false); toggle.focus(); }
+    });
+    document.addEventListener('click', function (event) {
+      if (header.classList.contains('nav-open') && !header.contains(event.target)) set(false);
+    });
+    window.matchMedia('(min-width: 901px)').addEventListener('change', function (m) { if (m.matches) set(false); });
+  })();
 })();

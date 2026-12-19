@@ -11,6 +11,9 @@
 import { escapeHtml, layout, organizationJsonLd, websiteJsonLd } from './layout.js';
 import { copyButton, deadlineHtml, exploitPills, fmt, rowData, scoreCell, shortDate, vulnCell } from './rows.js';
 import { mcpEndpoint, TOOLS } from './agents.js';
+import { CLIENT_REPO } from './workspace.js';
+import { BRAND_PATHS } from './brandIcons.js';
+import { MANIFEST_TYPES } from '../lib/manifests.js';
 import config from '../config.js';
 
 /** Teams that use cvefeed, shown under the hero. Width/height keep the row from shifting as they load. */
@@ -56,6 +59,21 @@ export const HOME_FAQ = [
 
 const SIGN_UP = '/signin?next=%2Fscans%2Fnew';
 
+/** How each ecosystem is named to people, in the order the hero lists them. */
+const ECOSYSTEM_LABEL = { npm: 'JavaScript (npm, Yarn)', PyPI: 'Python', Go: 'Go', 'crates.io': 'Rust', RubyGems: 'Ruby', Packagist: 'PHP' };
+
+/** Every lockfile the check reads, grouped by ecosystem, straight from the parser's own list. */
+export function supportedEcosystems() {
+  const groups = new Map(Object.keys(ECOSYSTEM_LABEL).map((id) => [id, []]));
+  for (const [file, { ecosystem }] of Object.entries(MANIFEST_TYPES)) {
+    if (!groups.has(ecosystem)) groups.set(ecosystem, []);
+    groups.get(ecosystem).push(file);
+  }
+  return [...groups].filter(([, files]) => files.length).map(([id, files]) => ({ id, label: ECOSYSTEM_LABEL[id] ?? id, files }));
+}
+
+const GITHUB_MARK = `<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${BRAND_PATHS.github}"/></svg>`;
+
 /** A day key (YYYY-MM-DD) as "16 Dec". */
 const dayLabel = (day) => {
   const t = Date.parse(`${day}T00:00:00Z`);
@@ -66,7 +84,7 @@ function dueRows(items) {
   return items
     .map(
       (item, i) => `<tr ${rowData(item, { order: i })}>
-        <td>${scoreCell(item)}</td>
+        <td>${item.score != null ? scoreCell(item) : '<span class="home-unscored" title="NVD has not published a CVSS score for this CVE yet">Not yet scored</span>'}</td>
         <td>${vulnCell(item, { showStack: false })}</td>
         <td>${exploitPills(item, { inWild: false })}</td>
         <td class="nowrap">${deadlineHtml(item)}</td>
@@ -213,7 +231,8 @@ Two to patch first, both with public exploit code:
         <div><p class="home-eyebrow">Exploited this week</p><h2 id="home-due-title" class="home-h2">Due now, with the code that exists for each.</h2></div>
         <div class="home-sec-aside"><span class="home-live"><span class="home-live-dot"></span>Live${asOfTime ? ` · <span class="mono">${escapeHtml(asOfTime)}</span>` : ''}</span><a href="/exploited">All ${fmt(exploitedTotal || rows.length)} exploited →</a></div>
       </div>
-      <div class="tablewrap home-due"><table class="t hm-live-table"><thead><tr><th>Score</th><th>Vulnerability</th><th>Exploit code</th><th>KEV deadline</th></tr></thead><tbody>${dueRows(rows)}</tbody></table></div>
+      <div class="tablewrap home-due"><table class="t hm-live-table"><thead><tr><th>CVSS</th><th>Vulnerability</th><th>Exploit code</th><th>KEV deadline</th></tr></thead><tbody>${dueRows(rows)}</tbody></table></div>
+      <p class="home-source">IDs, dates and deadlines as published in <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" rel="noopener">CISA's Known Exploited Vulnerabilities catalog</a>; exploit code from Metasploit, Exploit-DB, Nuclei and public PoC repositories. New entries often reach KEV before NVD scores them. Each row links to its full record and sources.</p>
     </section>`
     : '';
 
@@ -251,8 +270,28 @@ Two to patch first, both with public exploit code:
             <a class="btn2 home-btn" href="/feed">Browse the feed</a>
           </div>
           <p class="home-cta-note" data-when="out">Then add your first project. Need more for your team? <a href="/pricing">See plans</a>.</p>
+          <a class="home-gh" href="${CLIENT_REPO}" rel="noopener">${GITHUB_MARK}<span>The CLI and GitHub Action are open source: <strong>d0gra/cvefeed-client</strong></span></a>
         </div>
       </div>
+      <section class="home-try" id="try" aria-labelledby="home-try-title">
+        <form class="home-try-form" id="home-try-form">
+          <div class="home-try-head">
+            <label id="home-try-title" for="home-try-input"><strong>Check a lockfile now</strong><span>No account needed, and nothing is saved.</span></label>
+            <div class="home-try-samples" role="group" aria-label="Load a sample lockfile"><span>Try a sample:</span>${[['npm', 'npm'], ['python', 'Python'], ['go', 'Go'], ['rust', 'Rust']]
+              .map(([id, label]) => `<button type="button" data-sample="${id}">${label}</button>`)
+              .join('')}</div>
+          </div>
+          <textarea id="home-try-input" name="manifest" rows="6" spellcheck="false" autocomplete="off" required placeholder="Paste a lockfile here: package-lock.json, requirements.txt, go.mod, Cargo.lock…"></textarea>
+          <div class="home-try-foot">
+            <dl class="home-eco" aria-label="Supported lockfiles">${supportedEcosystems()
+              .map((e) => `<div><dt>${escapeHtml(e.label)}</dt><dd>${e.files.map((f) => `<code>${escapeHtml(f)}</code>`).join(' ')}</dd></div>`)
+              .join('')}</dl>
+            <button class="btn home-btn" type="submit">Check for exploitable versions</button>
+          </div>
+          <p class="home-try-status" id="home-try-status" role="status"></p>
+        </form>
+        <div class="home-try-result" id="home-try-result" hidden></div>
+      </section>
       <div class="home-tour">
         <div class="home-tabs" role="tablist" aria-label="Product tour">${tabs}</div>
         ${panels}
@@ -275,7 +314,7 @@ Two to patch first, both with public exploit code:
   with:
     fail-on: exploit
     api-key: \${{ secrets.CVEFEED_API_KEY }}</pre>
-          <a href="/docs">Set up CI →</a>
+          <span class="home-links"><a href="/docs">Set up CI →</a><a href="${CLIENT_REPO}" rel="noopener">Source on GitHub</a></span>
         </div>
         <div>
           <h3>In the browser</h3>
@@ -343,7 +382,7 @@ Two to patch first, both with public exploit code:
 
   // WebMCP: the tools a browser agent can call on this page. Loaded deferred,
   // and inert in browsers that have no navigator.modelContext.
-  const webmcp = `<script src="/assets/webmcp.js${v}" defer></script>`;
+  const webmcp = `<script src="/assets/webmcp.js${v}" defer></script><script type="module" src="/assets/homeTry.js${v}"></script>`;
 
   return layout({
     title: 'cvefeed: know what is exploited, and whether you run it',

@@ -143,6 +143,15 @@ html[data-auth="in"] [data-when="out"] { display: none !important; }
 
 .shell-spacer { flex: 1; }
 
+/* The menu button: only where the sections and developer links no longer fit
+   in one row. It opens the same nav as a panel under the bar. */
+.nav-toggle {
+  display: none; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px;
+  border: 1px solid var(--line-3); border-radius: 8px; background: var(--surface); color: var(--text-2); cursor: pointer;
+}
+.nav-toggle:hover { color: var(--text); }
+.nav-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+
 .search-trigger {
   display: flex; align-items: center; gap: 10px; flex: none;
   height: 34px; width: 230px; padding: 0 10px;
@@ -570,6 +579,15 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 
 @media (max-width: 900px) {
   .shell-bar { padding: 0 16px; gap: 12px; }
+  .nav-toggle { display: inline-flex; }
+  .shell-link { display: none; }
+  .nav {
+    display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; overflow: visible;
+    padding: 8px 12px 14px; background: var(--ground); border-bottom: 1px solid var(--line); box-shadow: 0 18px 40px rgba(0, 0, 0, .45);
+  }
+  .shell-header.nav-open .nav { display: flex; }
+  .nav a, .nav a.nav-aux { display: block; padding: 12px 12px; font-size: 15px; color: var(--text-2); }
+  .nav a:not(.nav-aux) + .nav-aux { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; }
   .shell-main { padding: 20px 16px 0; }
   .shell-footer-inner { padding: 20px 16px; }
   /* Stretch, not flex-start: a column sized to its content let wide tables
@@ -600,17 +618,9 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 }
 
 @media (max-width: 640px) {
-  /* Header: logo, search and account on one row, the sections on a second
-     row that scrolls sideways, so every section stays one swipe away. */
-  .shell-bar { flex-wrap: wrap; height: auto; padding: 8px 16px 0; row-gap: 4px; column-gap: 10px; }
-  .brand { height: 40px; }
-  .nav {
-    order: 5; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 0 10px 6px;
-    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent);
-  }
-  .nav a { padding: 7px 10px; }
-  .nav a.nav-aux { display: block; }
-  .shell-link { display: none; }
+  /* Header: logo, search, account and the menu button on one row; every
+     section and developer link is in the menu. */
+  .shell-bar { column-gap: 8px; }
 
   .shell-main { padding: 16px 16px 0; }
   .shell-footer { margin-top: 40px; }

@@ -280,12 +280,19 @@ const evidenceRank = (x = {}) => (x.weaponized ? 0 : x.publicExploit ? 1 : x.pub
  * Added to KEV in the last week, nearest federal deadline first, and among
  * equal deadlines the ones with the strongest public exploit code.
  */
+/** A well-formed CVE ID from a real year: anything else is not shown as fact on the homepage. */
+const CVE_ID = /^CVE-(\d{4})-(\d{4,7})$/;
+export const plausibleCveId = (id, now = Date.now()) => {
+  const m = CVE_ID.exec(String(id ?? ''));
+  return Boolean(m) && Number(m[1]) >= 1999 && Number(m[1]) <= new Date(now).getUTCFullYear() && Number(m[2]) > 0;
+};
+
 export function dueSoonest(items, now = Date.now(), limit = 6) {
   const since = now - 7 * DAY_MS;
   return items
     .filter((item) => {
       const added = Date.parse(item.kev?.dateAdded ?? item.kevAdded ?? '');
-      return Number.isFinite(added) && added >= since - DAY_MS;
+      return Number.isFinite(added) && added >= since - DAY_MS && plausibleCveId(item.cveId, now) && Boolean(item.kev?.dueDate);
     })
     .sort((a, b) => {
       const da = Date.parse(a.kev?.dueDate ?? '') || Infinity;

@@ -741,6 +741,41 @@ body:has(.home) { overflow-x: clip; }
 .home-blip-quiet { color: var(--none); }
 .home-blip::after { content: ""; position: absolute; inset: -5px; border: 1px solid currentColor; border-radius: 50%; opacity: 0; animation: home-ping 3.2s ease-out infinite; animation-delay: inherit; }
 
+/* The open-source client, under the buttons. */
+.home-gh { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--muted); }
+.home-gh svg { flex: none; color: var(--text-2); }
+.home-gh strong { font-weight: 500; color: var(--link); }
+.home-gh:hover strong { text-decoration: underline; }
+
+/* Try it: paste a lockfile, no account. */
+.home-try { margin-top: 44px; }
+.home-try-form { padding: 18px; border: 1px solid var(--line-3); border-radius: 14px; background: rgba(17, 19, 24, .88); backdrop-filter: blur(6px); }
+.home-try-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 20px; margin-bottom: 12px; }
+.home-try-head label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.home-try-head label strong { font-size: 15px; font-weight: 600; color: #fff; }
+.home-try-head label span { font-size: 13px; color: var(--faint); }
+.home-try-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--faint); }
+.home-try-samples button { height: 26px; padding: 0 10px; border: 1px solid var(--line-3); border-radius: 6px; background: var(--raised); color: var(--text-2); font: 500 12px var(--sans); cursor: pointer; }
+.home-try-samples button:hover { color: #fff; border-color: var(--faint); }
+.home-try textarea { display: block; width: 100%; min-height: 128px; resize: vertical; padding: 12px 14px; border: 1px solid var(--line-3); border-radius: 10px; background: var(--sunk); color: var(--text); font: 12.5px/1.6 var(--mono); }
+.home-try textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.home-try-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px 24px; margin-top: 14px; }
+.home-eco { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; flex: 1 1 520px; min-width: 0; }
+.home-eco div { display: flex; align-items: baseline; gap: 6px; }
+.home-eco dt { font-size: 12.5px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.home-eco dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.home-eco code { font: 11px var(--mono); color: var(--faint); }
+.home-try-status { margin: 10px 0 0; font-size: 13px; color: var(--muted); min-height: 0; }
+.home-try-status:empty { display: none; }
+.home-try-result { margin-top: 16px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--sunk); scroll-margin-top: 80px; }
+.home-try-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 14px 16px; margin-bottom: 18px; border: 1px solid rgba(124, 156, 255, .35); border-radius: 10px; background: rgba(124, 156, 255, .07); }
+.home-try-next p { margin: 0; font-size: 14px; color: var(--text-2); max-width: 62ch; }
+.home-try-next .btn { height: 36px; }
+
+.home-unscored { font-size: 12px; color: var(--faint); white-space: nowrap; }
+.home-source { margin-top: 12px; font-size: 12.5px; line-height: 1.55; color: var(--faint); max-width: 90ch; }
+.home-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: auto; font-size: 14px; }
+
 /* Tour */
 .home-tour { margin-top: 56px; }
 .home-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); }
@@ -833,6 +868,7 @@ body:has(.home) { overflow-x: clip; }
 .home-places h3 { font-size: 16px; font-weight: 600; color: #fff; }
 .home-places p { font-size: 14px; line-height: 1.55; color: var(--muted); }
 .home-places > div > a { margin-top: auto; font-size: 14px; }
+.home-places > div > .home-links + a, .home-places > div > a + .home-links { margin-top: 0; }
 .home-code { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); font: 11px/1.85 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .home-code-yaml { white-space: pre; overflow-x: auto; }
 .home-mini { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }

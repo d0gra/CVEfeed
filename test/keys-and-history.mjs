@@ -701,6 +701,21 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   osv.down = false;
 }
 
+/* ---------- the homepage's try-it check: no account ---------- */
+{
+  const empty = await call(null, '/api/dependencies/try', { method: 'POST', body: { manifest: '  ' } });
+  check('try: an empty paste is a 400 that lists the lockfiles it reads', empty.status === 400 && (await empty.json()).manifestTypes?.includes('Cargo.lock'));
+  const junk = await call(null, '/api/dependencies/try', { method: 'POST', body: { manifest: 'hello there' } });
+  check('try: text that is not a lockfile is a 400, not a clean result', junk.status === 400, `got ${junk.status}`);
+  const bot = await call(null, '/api/dependencies/try', { method: 'POST', body: { manifest: LOCK }, headers: { 'User-Agent': 'curl/8.4.0' } });
+  check('try: scripts are sent to sign in instead', bot.status === 403, `got ${bot.status}`);
+  const before = calls.authUser;
+  const anon = await call(null, '/api/dependencies/try', { method: 'POST', body: { manifest: LOCK }, headers: { 'User-Agent': 'Mozilla/5.0' } });
+  check('try: a real lockfile needs no key or session', anon.status !== 401 && anon.status !== 403 && calls.authUser === before, `got ${anon.status}`);
+  const signedPath = await call(null, '/api/dependencies/check', { method: 'POST', body: { manifest: LOCK } });
+  check('the full check still needs a key or session', signedPath.status === 401, `got ${signedPath.status}`);
+}
+
 server.close();
 fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);

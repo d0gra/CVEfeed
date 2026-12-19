@@ -339,6 +339,35 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
   }
 });
 
+/**
+ * The homepage's "paste a lockfile" box: one check without an account.
+ *
+ * Kept apart from /dependencies/check so the signed-in path keeps its key and
+ * history: this one takes a lockfile only, checks at most depsTryMaxPackages,
+ * allows a few a hour per address, saves nothing, and still spends from the
+ * service-wide OSV.dev budget that guards every sweep.
+ */
+const tryLimiter = createLimiter({ windowMs: 3_600_000, max: config.depsTryRateMax, name: 'deps-try' });
+const tryBody = json({ limit: 512 * 1024 });
+
+router.post('/dependencies/try', tryLimiter, tryBody, async (req, res, next) => {
+  if (!config.depsTryRateMax) return res.status(404).json({ error: 'Not available on this host.' });
+  if (isBot(req.get('user-agent'))) return res.status(403).json({ error: 'Sign in to check dependencies from a script.' });
+  try {
+    const text = typeof req.body?.manifest === 'string' ? req.body.manifest : '';
+    if (!text.trim()) return res.status(400).json({ error: 'Paste the text of a lockfile.', manifestTypes: MANIFEST_TYPE_IDS });
+    const parsed = parseManifest(text, { type: req.body.manifestType, max: config.depsTryMaxPackages });
+    if (parsed.error) return res.status(400).json({ error: parsed.error, manifestTypes: MANIFEST_TYPE_IDS });
+    if (!parsed.packages.length) return res.status(400).json({ error: 'No packages with versions were found in that file.', manifestTypes: MANIFEST_TYPE_IDS });
+
+    const sweep = await sweepDependencies({ packages: parsed.packages, onlyExploitable: false, includeClean: false });
+    if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
+    res.json({ manifest: describeManifest(parsed, { max: config.depsTryMaxPackages }), ...sweep, trial: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/pocs/pending', async (req, res, next) => {
   if (!requireModerator(req, res)) return;
   try {

@@ -107,6 +107,10 @@ export const config = {
   // its own budget rather than sharing the general API allowance - but loose
   // enough that a CI job checking its lockfile on every commit fits inside it.
   depsRateMax: clamp(int(process.env.DEPS_RATE_MAX, 60), 0, 10_000),
+  // The homepage's try-it box: no account, so a tight per-IP budget, a
+  // smaller lockfile, and nothing saved. 0 turns it off.
+  depsTryRateMax: clamp(int(process.env.DEPS_TRY_RATE_MAX, 5), 0, 1000),
+  depsTryMaxPackages: clamp(int(process.env.DEPS_TRY_MAX_PACKAGES, 300), 1, 2000),
   // Largest manifest accepted. A package-lock.json for a real project runs to
   // hundreds of kilobytes, and one at the package cap runs past a megabyte -
   // well past the 64kb cap on everything else.

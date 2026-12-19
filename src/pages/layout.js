@@ -140,7 +140,7 @@ export function shellHeader(current = '') {
   return `<header class="shell-header">
   <div class="shell-bar">
     <a class="brand" href="/">${BRAND_MARK}<span>cvefeed</span></a>
-    <nav class="nav" aria-label="Sections">${links}</nav>
+    <nav class="nav" id="site-nav" aria-label="Sections">${links}</nav>
     <div class="shell-spacer"></div>
     <button type="button" class="search-trigger" data-palette-open aria-label="Search CVEs and packages">${ICON_SEARCH}<span>Search CVEs, packages</span><span class="kbd">⌘K</span></button>
     <a class="shell-link" href="/pricing"${here('/pricing')}>Pricing</a>
@@ -148,6 +148,7 @@ export function shellHeader(current = '') {
     <a class="shell-link" href="${auxHref}"${here(auxHref)}>${escapeHtml(auxLabel)}</a>
     ${dashboardButton(inWorkspace(current))}
     ${ACCOUNT_SLOT}
+    <button type="button" class="nav-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="Open menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   </div>
 </header>`;
 }
