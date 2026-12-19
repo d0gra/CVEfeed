@@ -260,6 +260,7 @@ button.account-chip { background: none; font: inherit; font-size: 13px; cursor: 
 .pill-med { background: var(--med-bg); color: var(--med-text); }
 .pill-low { background: var(--low-bg); color: var(--low-text); }
 .pill-ai { background: var(--ai-bg); color: var(--ai-text); }
+.pill-ent { background: rgba(124, 156, 255, .14); color: var(--link); }
 .pill-quiet { background: var(--raised); color: var(--faint); }
 .pill-muted { background: var(--raised); color: var(--muted); }
 a.pill:hover { color: var(--text); }
@@ -773,6 +774,24 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
 .aff-rel.is-transitive { color: var(--muted); }
 .aff-via { font-weight: 400; color: var(--faint); }
 .aff-fix { font-size: 11px; color: var(--low-text); }
+.aff-dec { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 5px; background: var(--sunk); color: var(--muted); }
+.aff-dec.is-not_affected, .aff-dec.is-fixed { background: var(--low-bg, var(--sunk)); color: var(--low-text); }
+.aff-dec.is-risk_accepted { background: var(--med-bg, var(--sunk)); color: var(--med-text, var(--text)); }
+.aff-dec.is-affected { background: var(--high-bg, var(--sunk)); color: var(--high-text, var(--text)); }
+.aff-dec.is-expired { text-decoration: line-through; }
+.aff-decide { font-size: 11px; padding: 1px 7px; border-radius: 5px; border: 1px solid var(--line-2); background: none; color: var(--faint); cursor: pointer; }
+.linkish { background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+.aff-decide:hover { color: var(--text); border-color: var(--line); }
+dialog.decide { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line-2); border-radius: 12px; padding: 18px 20px; background: var(--raised); color: var(--text); }
+dialog.decide::backdrop { background: rgba(0, 0, 0, .35); }
+dialog.decide form { display: flex; flex-direction: column; gap: 6px; }
+dialog.decide .lbl { margin-top: 8px; }
+dialog.decide .in { width: 100%; }
+.decide-what { color: var(--muted); margin: 0 0 4px; word-break: break-all; }
+.decide-all { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.decide-msg { min-height: 1.2em; color: var(--muted); margin: 4px 0 0; }
+.decide-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.decide-actions .spacer { flex: 1; }
 .aff-more { font-size: 11.5px; color: var(--faint); cursor: default; }
 .empty-box.is-good { border-color: rgba(92, 200, 168, .35); background: var(--low-bg); }
 
@@ -785,3 +804,14 @@ a.stat:hover { border-color: var(--line-3); color: inherit; }
   .mine-select { max-width: none; flex: 1; }
   .aff-via { display: block; flex-basis: 100%; }
 }
+
+/* Alerts card on /account */
+.acct-alerts { margin-top: 16px; }
+.acct-alerts .ws-note { margin: 6px 0 12px; }
+.alert-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.alert-form .in { min-width: 0; }
+.alert-form #alerts-url { flex: 1 1 280px; }
+.alert-form #alerts-name { flex: 0 1 180px; }
+.alert-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+#alerts-rows td.r { white-space: nowrap; }
+#alerts-rows td.r .btn2 { margin-left: 6px; }

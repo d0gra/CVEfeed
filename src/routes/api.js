@@ -10,8 +10,6 @@ import { validatePocSubmission } from '../lib/validatePoc.js';
 import { verifyCaptcha } from '../lib/captcha.js';
 import {
   approvedPocsForCve,
-  moderatePoc,
-  pendingQueue,
   recentSubmissionCount,
   submitPoc,
 } from '../store/pocStore.js';
@@ -23,7 +21,8 @@ import { MANIFEST_TYPE_IDS, describeManifest, parseManifest } from '../lib/manif
 import { createLimiter } from '../lib/ratelimit.js';
 import { authenticateDeps, depsAuthRequired } from '../lib/depsAuth.js';
 import { inventoryPackages, scanCi, scanLabel, scanRecord, scanSource } from '../lib/scanHistory.js';
-import { consumeQuota, recordScan } from '../lib/supabaseAdmin.js';
+import { consumeQuota, listDecisions, recordScan } from '../lib/supabaseAdmin.js';
+import { applyToCheck, decisionIndex } from '../lib/decisions.js';
 import { keepsInventory } from '../lib/inventorySetting.js';
 
 const router = Router();
@@ -183,20 +182,8 @@ router.post('/cve/:id/pocs', async (req, res, next) => {
   }
 });
 
-/* --- moderation: token-protected --- */
-
-function requireModerator(req, res) {
-  if (!config.pocModerationToken) {
-    res.status(404).json({ error: 'Moderation endpoint disabled. Set POC_MODERATION_TOKEN to enable.' });
-    return false;
-  }
-  const supplied = req.get('x-moderation-token') ?? req.query.token;
-  if (supplied !== config.pocModerationToken) {
-    res.status(401).json({ error: 'Invalid moderation token.' });
-    return false;
-  }
-  return true;
-}
+/* Moderation (pending queue, approve, reject) lives in the admin area at
+   ADMIN_PATH - see routes/admin.js. */
 
 /**
  * A dependency sweep over HTTP, for callers that are not speaking MCP - CI, a
@@ -289,6 +276,22 @@ async function saveScan(req, body, sweep, manifest, coordinates = []) {
   }
 }
 
+/** A check's answer with its owner's decisions applied; unchanged without an owner. */
+async function withDecisions(req, answer, project) {
+  const owner = req.depsPrincipal?.owner;
+  if (!owner || !answer.packages?.length) return answer;
+  try {
+    const rows = await listDecisions(owner);
+    if (!rows.length) return { ...answer, decisions: { open: countFindings(answer), closed: 0 } };
+    return applyToCheck(answer, decisionIndex(rows), project);
+  } catch (error) {
+    // Unreadable decisions leave every finding open: never quieter than the truth.
+    console.error(`[cvefeed] decisions not applied: ${error.message}`);
+    return answer;
+  }
+}
+const countFindings = (answer) => (answer.packages ?? []).reduce((n, p) => n + (p.vulnerabilities?.length ?? 0), 0);
+
 router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req, res, next) => {
   try {
     const body = req.body ?? {};
@@ -333,7 +336,11 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
 
     const answer = { ...(manifest ? { manifest } : {}), ...(rejected.length ? { rejected } : {}), ...sweep };
     const scanId = await saveScan(req, body, answer, manifest, packages);
-    res.json({ ...answer, ...(scanId ? { scanId } : {}) });
+    // The owner's triage decisions, on the answer only (history keeps what
+    // the check found): each finding says how it was decided, and
+    // `decisions.open` is what a CI gate should count.
+    const decided = await withDecisions(req, answer, scanLabel(body, manifest));
+    res.json({ ...decided, ...(scanId ? { scanId } : {}) });
   } catch (error) {
     next(error);
   }
@@ -363,26 +370,6 @@ router.post('/dependencies/try', tryLimiter, tryBody, async (req, res, next) => 
     const sweep = await sweepDependencies({ packages: parsed.packages, onlyExploitable: false, includeClean: false });
     if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
     res.json({ manifest: describeManifest(parsed, { max: config.depsTryMaxPackages }), ...sweep, trial: true });
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.get('/pocs/pending', async (req, res, next) => {
-  if (!requireModerator(req, res)) return;
-  try {
-    res.json({ pending: await pendingQueue() });
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.post('/pocs/:id/:action(approve|reject)', async (req, res, next) => {
-  if (!requireModerator(req, res)) return;
-  try {
-    const result = await moderatePoc(req.params.id, req.params.action);
-    if (!result.ok) return res.status(404).json({ error: 'No such submission.' });
-    res.json({ id: req.params.id, status: result.status });
   } catch (error) {
     next(error);
   }

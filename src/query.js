@@ -59,6 +59,9 @@ function applyFilters(items, query, { mode = 'words' } = {}) {
   const kevSince = kevDays > 0 ? Date.now() - kevDays * 86_400_000 : null;
   const ecosystems = asList(query.ecosystem).map((e) => normalizeEcosystem(e)).filter(Boolean);
   const minEpss = Number.parseFloat(query.minEpss);
+  const minPct = Number.parseFloat(query.minEpssPercentile);
+  const ssvcExploitation = asList(query.ssvcExploitation);
+  const ssvcAutomatable = asList(query.ssvcAutomatable);
 
   return items.filter((item) => {
     if (severities.length && !severities.includes(item.severity)) return false;
@@ -104,6 +107,9 @@ function applyFilters(items, query, { mode = 'words' } = {}) {
     if (kevSince && !(item.kevAdded && Date.parse(item.kevAdded) >= kevSince)) return false;
     if (ecosystems.length && !item.packages?.some((p) => ecosystems.includes(p.ecosystem))) return false;
     if (Number.isFinite(minEpss) && !((item.epss ?? -1) >= minEpss)) return false;
+    if (Number.isFinite(minPct) && !((item.epssPercentile ?? -1) >= minPct)) return false;
+    if (ssvcExploitation.length && !ssvcExploitation.includes(item.ssvc?.exploitation)) return false;
+    if (ssvcAutomatable.length && !ssvcAutomatable.includes(item.ssvc?.automatable)) return false;
 
     if (needle) {
       // The database path matches an exact name before it matches prose, and

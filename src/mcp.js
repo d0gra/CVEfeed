@@ -18,6 +18,7 @@ import { STACK_CATEGORIES, STACK_CATEGORY_IDS } from './stack.js';
 import { approvedPocsForCve } from './store/pocStore.js';
 import { storeCounts } from './store/cveStore.js';
 import { osvStoreStats } from './store/osvStore.js';
+import { getMeta } from './store/metaStore.js';
 import { mongoConfigured, mongoStatus } from './lib/mongo.js';
 import { nearestNames } from './lib/suggest.js';
 import { SEVERITY_ORDER } from './lib/severity.js';
@@ -84,6 +85,15 @@ function compact(item, detail = false) {
   };
 
   if (item.epss != null) out.epssPercent = item.epss;
+  if (item.epssPercentile != null) out.epssPercentile = item.epssPercentile;
+  // CISA's SSVC decision points (Vulnrichment), when CISA has scored it.
+  if (item.ssvc) {
+    out.ssvc = {
+      exploitation: item.ssvc.exploitation,
+      automatable: item.ssvc.automatable,
+      technicalImpact: item.ssvc.technicalImpact,
+    };
+  }
   if (item.exploitation) {
     out.exploitation = {
       maturity: item.exploitation.maturity,
@@ -113,6 +123,18 @@ function compact(item, detail = false) {
     out.cvssVector = item.vector ?? undefined;
     out.cwes = item.cwes?.length ? item.cwes : undefined;
     out.modified = item.modified ?? undefined;
+    out.epssDate = item.epssDate ?? undefined;
+    // The CNA's own record from CVE.org, where it says more than the feed.
+    if (item.cna) {
+      out.cna = {
+        assigner: item.cna.assigner ?? undefined,
+        state: item.cna.state === 'REJECTED' ? 'REJECTED' : undefined,
+        title: item.cna.title && item.cna.title !== item.title ? item.cna.title : undefined,
+        affected: item.cna.affected?.length
+          ? item.cna.affected.slice(0, 6).map((a) => ({ vendor: a.vendor ?? undefined, product: a.product ?? undefined, versions: a.versions?.slice(0, 6) }))
+          : undefined,
+      };
+    }
     out.url = item.url ?? undefined;
     if (item.kev) {
       out.kev = {
@@ -225,6 +247,13 @@ export const TOOLS = [
         },
         minCvss: { type: 'number', minimum: 0, maximum: 10 },
         minEpss: { type: 'number', minimum: 0, maximum: 100, description: 'Minimum EPSS, as a percentage (0-100).' },
+        minEpssPercentile: { type: 'number', minimum: 0, maximum: 100, description: 'Minimum EPSS percentile (0-100): 95 means the top 5% most likely to be exploited.' },
+        ssvcExploitation: {
+          type: 'array',
+          items: { type: 'string', enum: ['none', 'poc', 'active'] },
+          description: "CISA's SSVC Exploitation decision point (from Vulnrichment). 'active' is CISA's own judgement that it is exploited.",
+        },
+        ssvcAutomatable: { type: 'array', items: { type: 'string', enum: ['yes', 'no'] }, description: "CISA's SSVC Automatable decision point." },
         days: { type: 'integer', minimum: 1, maximum: 3650, description: 'Only records published within this many days.' },
         publishedAfter: { type: 'string', description: 'ISO date, e.g. 2024-01-01. Only records published on or after it.' },
         publishedBefore: { type: 'string', description: 'ISO date. Only records published before it.' },
@@ -409,6 +438,9 @@ function toQuery(args = {}, overrides = {}) {
     days: args.days,
     ecosystem: args.ecosystem,
     minEpss: args.minEpss,
+    minEpssPercentile: args.minEpssPercentile,
+    ssvcExploitation: asArray(args.ssvcExploitation).join(','),
+    ssvcAutomatable: asArray(args.ssvcAutomatable).join(','),
     publishedAfter: args.publishedAfter,
     publishedBefore: args.publishedBefore,
     kevAddedAfter: args.kevAddedAfter,
@@ -426,6 +458,24 @@ function toQuery(args = {}, overrides = {}) {
  * Community PoCs for a CVE, shaped for an agent. Best-effort: if the store is
  * unavailable the tool still answers, it just has fewer sources to report.
  */
+/**
+ * How fresh the bulk enrichments are: FIRST's EPSS file and CVE.org (with
+ * CISA's SSVC). Absent without a database, since both only enrich stored
+ * records; then EPSS comes only from GitHub and EUVD's copies.
+ */
+async function enrichmentStatus() {
+  if (!mongoConfigured()) return { epss: 'GitHub and EUVD copies only (no database)', cveOrg: 'not applied (no database)' };
+  try {
+    const [epss, cveorg] = await Promise.all([getMeta('epss'), getMeta('cveorg')]);
+    return {
+      epss: epss ? { source: 'FIRST daily file', scoreDate: epss.scoreDate, recordsScored: epss.matched } : 'not applied yet',
+      cveOrg: cveorg ? { changesThrough: cveorg.cursor, ssvcFrom: 'CISA Vulnrichment', lastRun: cveorg.appliedAt } : 'not applied yet',
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 async function storageStatus() {
   if (!mongoConfigured()) return { mode: 'memory', reason: 'No database configured.' };
   const status = mongoStatus();
@@ -677,6 +727,7 @@ export async function callTool(name, args = {}) {
           error: s.error ?? undefined,
         })),
         withExploitSignal: result.stats.withExploitSignal,
+        enrichment: await enrichmentStatus(),
         aiStackCategories: STACK_CATEGORIES.map(({ id, name, blurb }) => ({ id, name, covers: blurb })),
         // Coverage depends on where the data lives. On the database the corpus
         // accumulates and any published CVE resolves on demand; on the

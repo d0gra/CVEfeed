@@ -21,7 +21,8 @@ import { findFeedRecords } from '../store/cveStore.js';
 import { normalizeSeverity, severityRank } from './severity.js';
 import { readLists } from './scanHistory.js';
 import { MATURITY } from '../exploits.js';
-import { getDepSettings, scanPackages, scansWithPackages } from './supabaseAdmin.js';
+import { getDepSettings, listDecisions, scanPackages, scansWithPackages } from './supabaseAdmin.js';
+import { applyToFeed, closes, decisionIndex } from './decisions.js';
 
 /** Unique packages checked for one account, at most. */
 export const MAX_COORDINATES = 10_000;
@@ -34,6 +35,11 @@ export const resetMyFeedCache = () => {
   cache.clear();
   building.clear();
 };
+/**
+ * Decisions are applied on every read, not cached with the match, so this
+ * only exists for callers that want the next read rebuilt from scratch.
+ */
+export const forgetMyFeed = (owner) => cache.delete(owner);
 
 /** The newest kept list of each project, with its packages. */
 export async function latestLists(owner) {
@@ -234,6 +240,22 @@ async function matched(owner, rows) {
 }
 
 /**
+ * Every row affecting an account, with its decisions applied, unpaged - for
+ * the background refresher and alerts. Always rebuilt (never the 30-minute
+ * cache), so the sweep re-asks OSV.dev for any coordinate whose shared cache
+ * entry has aged out. Null when the account keeps no inventory.
+ */
+export async function matchedForOwner(owner) {
+  const { keepInventory } = await getDepSettings(owner);
+  if (!keepInventory) return null;
+  const rows = await latestLists(owner);
+  if (!rows.length) return { items: [], projects: [], checked: 0, osv: { ok: true } };
+  const [built, decided] = await Promise.all([build(rows), listDecisions(owner)]);
+  if (built.osv.ok) cache.set(owner, { fingerprint: rows.map((r) => r.id).join(','), at: Date.now(), built });
+  return { ...built, items: applyToFeed(built.items, decisionIndex(decided)) };
+}
+
+/**
  * The page of the personal feed a query asks for, in /api/feed's shape, plus
  * `projects` for the project filter.
  *
@@ -250,19 +272,31 @@ export async function myFeed(owner, query = {}) {
     return { keepInventory: true, projects: [], items: [], stats: summarize([]), sources: [], meta: { total: 0, totalUnfiltered: 0, page: 1, pages: 1, limit: 50, mine: true } };
   }
 
-  const built = await matched(owner, rows);
-  // The feed's own filters, by the feed's own code. Source and kind make no
-  // sense here, and are not passed on.
-  const { source, kind, project, rel, ...rest } = query;
-  let items = applyFilters(built.items, rest);
+  const [built, decided] = await Promise.all([matched(owner, rows), listDecisions(owner)]);
+  // Decisions are read fresh each time, so marking a finding takes effect on
+  // the next page load rather than when the 30-minute match expires.
+  const { source, kind, project, rel, decided: _decided, ...rest } = query;
+  let scoped = applyToFeed(built.items, decisionIndex(decided));
+  // A project or relationship filter narrows where each row lands, and
+  // whether a row is closed is then judged only on those places.
   if (project || rel === 'direct' || rel === 'transitive') {
-    items = items
+    scoped = scoped
       .map((item) => {
         const affects = item.affects.filter((a) => (!project || a.project === project) && (!rel || rel === 'all' || a.rel === rel));
-        return affects.length ? { ...item, affects } : null;
+        if (!affects.length) return null;
+        const open = affects.filter((a) => !closes(a.decision)).length;
+        return { ...item, affects, openAffects: open, closed: open === 0 };
       })
       .filter(Boolean);
   }
+  const closedCount = scoped.filter((i) => i.closed).length;
+  // decided=open (default) hides findings closed by a decision everywhere
+  // they land; decided=closed shows only those; decided=all shows both.
+  const view = query.decided === 'all' ? 'all' : ['closed', '1'].includes(query.decided) ? 'closed' : 'open';
+  const visible = view === 'all' ? scoped : scoped.filter((i) => (view === 'closed' ? i.closed : !i.closed));
+  // The feed's own filters, by the feed's own code. Source and kind make no
+  // sense here, and are not passed on.
+  const items = applyFilters(visible, rest);
 
   const sortKey = comparators[query.sort] ? query.sort : 'priority';
   items.sort(comparators[sortKey]);
@@ -278,6 +312,7 @@ export async function myFeed(owner, query = {}) {
       sort: sortKey,
       total: items.length,
       totalUnfiltered: built.items.length,
+      decided: { view, closed: closedCount, open: scoped.length - closedCount },
       page,
       limit,
       pages,
@@ -295,4 +330,4 @@ export async function myFeed(owner, query = {}) {
   };
 }
 
-export default { myFeed, latestLists, resetMyFeedCache, MAX_COORDINATES, CACHE_MS };
+export default { myFeed, matchedForOwner, latestLists, resetMyFeedCache, forgetMyFeed, MAX_COORDINATES, CACHE_MS };

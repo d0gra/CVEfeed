@@ -102,6 +102,7 @@ async function collection() {
     ensureIndex(col, { score: -1 }),
     ensureIndex(col, { epss: -1 }),
     ensureIndex(col, { kevAdded: -1 }, { sparse: true }),
+    ensureIndex(col, { 'ssvc.exploitation': 1 }, { sparse: true }),
     // Facets.
     ensureIndex(col, { severity: 1 }),
     ensureIndex(col, { sourceIds: 1 }),
@@ -163,6 +164,13 @@ const UNION_FIELDS = [
   'relatedCves', 'sourceIds', 'sources',
 ];
 const ENRICH_SET = new Set(['published', 'modified', 'cveId', 'kev', 'epss', 'exploitation', 'stack']);
+/**
+ * EPSS has one authority: FIRST's daily file, written by enrichExisting(). The
+ * copies GitHub and EUVD carry only seed a new record until that file has
+ * reached it, so a stale copy never overwrites a fresh score, and a score
+ * that falls is allowed to fall (merging copies takes the maximum).
+ */
+const SEED_ONLY = new Set(['epss']);
 const PLACEHOLDER_TITLE = /^(CVE|GHSA|EUVD)-/i;
 
 const isUnknown = (value) =>
@@ -198,6 +206,10 @@ export function upsertOp(item, now = new Date(), { enrich = false } = {}) {
     if (isUnknown(value)) continue;
     if (field === 'title' && PLACEHOLDER_TITLE.test(String(value))) {
       $setOnInsert.title = value;
+      continue;
+    }
+    if (SEED_ONLY.has(field)) {
+      $setOnInsert[field] = value;
       continue;
     }
     if (enrich && !ENRICH_SET.has(field)) {
@@ -244,6 +256,54 @@ export async function upsertRecords(items, { enrich = false } = {}) {
   }
 
   return { written, ok: true };
+}
+
+/**
+ * Add facts to records the store already holds, and never create one.
+ *
+ * For the bulk enrichers (FIRST's EPSS file, CVE.org records): each update is
+ * `{ cveId, set }`, and `set` holds dotted or plain field paths. Unlike
+ * upsertRecords this has no upsert, so a CVE the feed does not list stays
+ * absent rather than appearing as a document holding one number.
+ */
+export async function enrichExisting(updates, { chunk = 1000 } = {}) {
+  const col = await collection();
+  if (!col || !updates?.length) return { matched: 0, modified: 0, ok: Boolean(col) };
+  let matched = 0;
+  let modified = 0;
+  for (let i = 0; i < updates.length; i += chunk) {
+    const ops = updates.slice(i, i + chunk)
+      .filter((u) => u?.cveId && u.set && Object.keys(u.set).length)
+      .map((u) => ({ updateOne: { filter: { _id: `cve:${String(u.cveId).toUpperCase()}` }, update: { $set: u.set } } }));
+    if (!ops.length) continue;
+    const result = await col.bulkWrite(ops, { ordered: false });
+    matched += result.matchedCount ?? 0;
+    modified += result.modifiedCount ?? 0;
+  }
+  return { matched, modified, ok: true };
+}
+
+/** Every CVE id the store holds, as a Set. Ids only, so it stays small. */
+export async function knownCveIds() {
+  const col = await collection();
+  const out = new Set();
+  if (!col) return out;
+  const cursor = col.find({ cveId: { $type: 'string' } }, { projection: { _id: 0, cveId: 1 } });
+  for await (const { cveId } of cursor) out.add(String(cveId).toUpperCase());
+  return out;
+}
+
+/** CVE ids the store holds whose `field` is not set yet, newest first. */
+export async function cveIdsWithout(field, { limit = 5000 } = {}) {
+  const col = await collection();
+  if (!col) return [];
+  const cursor = col
+    .find({ cveId: { $type: 'string' }, [field]: { $exists: false } }, { projection: { _id: 0, cveId: 1 } })
+    .sort({ published: -1 })
+    .limit(limit);
+  const out = [];
+  for await (const { cveId } of cursor) out.push(String(cveId).toUpperCase());
+  return out;
 }
 
 /* ---------- reading ---------- */
@@ -410,6 +470,12 @@ export function buildFilter(query = {}, { substring = false, mode } = {}) {
 
   const minEpss = Number.parseFloat(query.minEpss);
   if (Number.isFinite(minEpss)) and.push({ epss: { $gte: minEpss } });
+  const minPct = Number.parseFloat(query.minEpssPercentile);
+  if (Number.isFinite(minPct)) and.push({ epssPercentile: { $gte: minPct } });
+  const ssvcExploitation = asList(query.ssvcExploitation).filter((v) => ['none', 'poc', 'active'].includes(v));
+  if (ssvcExploitation.length) and.push({ 'ssvc.exploitation': { $in: ssvcExploitation } });
+  const ssvcAutomatable = asList(query.ssvcAutomatable).filter((v) => ['yes', 'no'].includes(v));
+  if (ssvcAutomatable.length) and.push({ 'ssvc.automatable': { $in: ssvcAutomatable } });
 
   const term = String(query.q ?? '').trim();
   if (term) {
@@ -537,7 +603,7 @@ const ROW_PROJECTION = {
   // tables, and the vendor line under each ID. Small scalars, so the
   // projection still leaves the heavy fields behind.
   'exploitation.scannable': 1, 'kev.dueDate': 1, 'kev.dateAdded': 1, 'kev.ransomware': 1,
-  epss: 1, vendor: 1, product: 1, vendors: 1, sourceIds: 1,
+  epss: 1, epssPercentile: 1, 'ssvc.exploitation': 1, vendor: 1, product: 1, vendors: 1, sourceIds: 1,
 };
 
 /**
@@ -768,7 +834,7 @@ export async function findRecordsByIds(cveIds) {
       { cveId: { $in: ids.slice(i, i + CHUNK) } },
       {
         projection: {
-          cveId: 1, title: 1, severity: 1, score: 1, epss: 1, exploited: 1,
+          cveId: 1, title: 1, severity: 1, score: 1, epss: 1, epssPercentile: 1, ssvc: 1, exploited: 1,
           published: 1, modified: 1, url: 1, cwes: 1, vector: 1, stack: 1,
         },
       },
@@ -883,7 +949,8 @@ export async function recordsForName(kind, value, { limit = 60 } = {}) {
           published: 1, exploited: 1, 'exploitation.maturity': 1,
           'exploitation.weaponized': 1, 'exploitation.publicExploit': 1,
           'exploitation.publicPoc': 1, 'exploitation.scannable': 1, vendors: 1, products: 1, packages: 1,
-          vendor: 1, product: 1, epss: 1, 'kev.dueDate': 1, 'kev.ransomware': 1, stack: 1,
+          vendor: 1, product: 1, epss: 1, epssPercentile: 1, 'ssvc.exploitation': 1,
+          'kev.dueDate': 1, 'kev.ransomware': 1, stack: 1,
         },
       })
       .sort(SORTS.priority)
@@ -972,6 +1039,9 @@ export const storeCounts = async () => {
 
 export default {
   upsertRecords,
+  enrichExisting,
+  knownCveIds,
+  cveIdsWithout,
   queryRecords,
   aggregateStats,
   findRecordById,

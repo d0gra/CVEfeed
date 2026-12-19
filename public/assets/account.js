@@ -125,6 +125,12 @@
     el('acct-email').textContent = email;
     el('acct-avatar').textContent = (email.charAt(0) || '?').toUpperCase();
     el('acct-tier').textContent = (me.tier || 'free') + ' tier';
+    var enterprise = me.plan === 'enterprise';
+    el('acct-plan').textContent = enterprise ? 'Enterprise' : 'Free plan';
+    el('acct-plan').className = 'pill sm' + (enterprise ? ' pill-ent' : '');
+    el('acct-upgrade').hidden = enterprise;
+    el('acct-admin').hidden = !me.adminUrl;
+    if (me.adminUrl) el('acct-admin').href = me.adminUrl;
     renderBudgets(me.budgets || {});
     var active = (me.keys || []).filter(function (k) { return k.active; }).length;
     el('acct-keys-summary').textContent = active + ' of ' + (me.keyLimit || 3) + ' active';

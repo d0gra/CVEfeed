@@ -91,7 +91,9 @@ All endpoints return JSON. Only the dependency check needs a key.
   Returns \`patchFirst\`, an ordered worklist
 - \`GET /api/feed\` - the merged feed. Query: \`q\`, \`severity\`
   (${SEVERITY_ORDER.join(', ')}), \`source\`, \`kind\` (cve, advisory), \`stack\`,
-  \`exploited=1\`, \`minScore\`, \`days\`, \`sort\` (priority, newest, updated,
+  \`exploited=1\`, \`minScore\`, \`minEpss\`, \`minEpssPercentile\`,
+  \`ssvcExploitation\` (none, poc, active), \`ssvcAutomatable\` (yes, no),
+  \`days\`, \`sort\` (priority, newest, updated,
   score, epss, severity), \`page\`, \`limit\` (max 100)
 - \`GET /api/cve/:id\` - one record, with a direct source lookup as fallback
 - \`GET /api/stats\` - summary counts

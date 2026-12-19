@@ -391,11 +391,41 @@ function timeline(item) {
 
 /* ---------- the side column ---------- */
 
+/** 99.12 -> "99th"; percentiles are shown rounded down, never up. */
+function ordinalPercentile(value) {
+  const n = Math.floor(Number(value));
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+  return `${n}${suffix}`;
+}
+
+/**
+ * CISA's three SSVC decision points, as chips. Exploitation "active" and
+ * Technical Impact "total" are the ones that change a decision, so they
+ * carry the warning colours.
+ */
+function ssvcHtml(ssvc) {
+  if (!ssvc || (!ssvc.exploitation && !ssvc.automatable && !ssvc.technicalImpact)) return null;
+  const tone = { active: 'pill-crit', poc: 'pill-high', none: 'pill-quiet', yes: 'pill-high', no: 'pill-quiet', total: 'pill-crit', partial: 'pill-med' };
+  const chip = (label, value) =>
+    value ? `<span class="pill ${tone[value] ?? 'pill-quiet'}" title="${escapeHtml(label)}: ${escapeHtml(value)}">${escapeHtml(label)}: ${escapeHtml(value)}</span>` : '';
+  return `<span class="ssvc">${[
+    chip('Exploitation', ssvc.exploitation),
+    chip('Automatable', ssvc.automatable),
+    chip('Impact', ssvc.technicalImpact),
+  ].join(' ')}</span>`;
+}
+
 function aside(item, id, origin, { canSubmit = false } = {}) {
   const n = daysUntil(item.kev?.dueDate);
   const kv = [
     ['CVSS', item.score != null ? `<span class="mono">${escapeHtml(Number(item.score).toFixed(1))}</span>${item.scoreVersion ? ` v${escapeHtml(item.scoreVersion)}` : ''}` : 'Not yet scored'],
-    ['EPSS', Number.isFinite(item.epss) ? `<span class="mono">${escapeHtml(item.epss)}%</span> in 30 days` : null],
+    ['EPSS', Number.isFinite(item.epss)
+      ? `<span class="mono">${escapeHtml(item.epss)}%</span> in 30 days` +
+        (Number.isFinite(item.epssPercentile) ? ` · <span class="mono">${escapeHtml(ordinalPercentile(item.epssPercentile))}</span> percentile` : '') +
+        (item.epssDate ? `<span class="muted small"> · FIRST, ${escapeHtml(shortDate(item.epssDate))}</span>` : '')
+      : null],
+    ['CISA SSVC', ssvcHtml(item.ssvc)],
     ['Known exploited', item.exploited ? `Yes${item.kev?.dateAdded ? ` · ${escapeHtml(shortDate(item.kev.dateAdded))}` : ''}` : 'Not in CISA KEV'],
     ['Ransomware', item.kev ? (item.kev.ransomware ? 'Known use' : 'None known') : null],
     ['Deadline', item.kev?.dueDate ? `${escapeHtml(shortDate(item.kev.dueDate))}${n === 0 ? ' · today' : n < 0 ? ' · passed' : ''}` : null],
@@ -405,7 +435,10 @@ function aside(item, id, origin, { canSubmit = false } = {}) {
       const num = String(c).match(/CWE-(\d+)/)?.[1];
       return num ? `<a href="https://cwe.mitre.org/data/definitions/${num}.html" rel="noopener nofollow" target="_blank">${escapeHtml(c)}</a>` : escapeHtml(c);
     }).join(', ') : null],
-    ['Assigner', item.assigner ? escapeHtml(item.assigner) : null],
+    ['Assigner', (item.assigner || item.cna?.assigner) ? escapeHtml(item.assigner || item.cna.assigner) : null],
+    ['CVE.org', item.cna?.state === 'REJECTED'
+      ? '<span class="pill pill-crit">Rejected by the CNA</span>'
+      : item.cna ? `<a href="https://www.cve.org/CVERecord?id=${encodeURIComponent(item.cveId ?? id)}" rel="noopener nofollow" target="_blank">CNA record</a>${item.cna.updated ? `<span class="muted small"> · updated ${escapeHtml(shortDate(item.cna.updated))}</span>` : ''}` : null],
     ['AI stack', item.stack?.categories?.length
       ? item.stack.categories.map((c, i) => `<a href="/ai-stack/${encodeURIComponent(c)}">${escapeHtml(item.stack.categoryNames?.[i] ?? c)}</a>`).join(', ')
       : null],

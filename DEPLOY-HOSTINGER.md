@@ -150,6 +150,30 @@ that exits rather than in the one serving your site.
 Run `npm run refresh:all` once by hand after the first deploy so the site has
 data immediately rather than at the next cron tick.
 
+Three more jobs keep the enrichment and alerts going:
+
+```bash
+41 6 * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:epss >/dev/null 2>&1
+29 * * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:cveorg >/dev/null 2>&1
+7 * * * * cd ~/domains/yourdomain.com/public_html/cvefeed && /usr/bin/npm run refresh:deps >/dev/null 2>&1
+```
+
+- `refresh:epss` applies FIRST's daily EPSS file (published early UTC) to the
+  CVEs already stored. It skips itself when that day's file is already in.
+- `refresh:cveorg` applies CVE.org changes since its last run, with CISA's
+  SSVC decision points, to the CVEs already stored. After the first deploy,
+  run `node scripts/backfill-cveorg.js` by hand until it says none remain.
+- `refresh:deps` refreshes Enterprise accounts' dependency matches and sends
+  their alerts. It needs `ALERT_SECRET_KEY` (`openssl rand -hex 32`) in the
+  env file, and does nothing for Free accounts. A Mongo lock stops two runs
+  overlapping.
+
+The admin area (gateway dashboard, account plans, PoC moderation) is served
+only at `/<ADMIN_PATH>`. Put `ADMIN_PATH=` and the output of
+`openssl rand -hex 24` in the same env file and restart the app; without it
+there is no admin area. Keep the value with your other secrets. An admin
+reaches it from the "Admin dashboard" button on their own `/account` page.
+
 ### 5. Check it actually connected
 
 ```bash

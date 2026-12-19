@@ -47,4 +47,30 @@ export async function getMeta(kind) {
   return { ...rest, savedAt };
 }
 
-export default { putMeta, getMeta };
+/**
+ * A lock across processes, for jobs cron might start twice (Hostinger can run
+ * more than one). Returns a release function, or null if someone else holds
+ * it. Without a database there is only this process, so it always succeeds.
+ */
+export async function acquireLock(name, ttlMs, holder = `${process.pid}:${Date.now()}`) {
+  const col = await collection();
+  if (!col) return async () => {};
+  const now = new Date();
+  try {
+    const result = await col.findOneAndUpdate(
+      { _id: `lock:${name}`, $or: [{ lockedUntil: { $lt: now } }, { lockedUntil: { $exists: false } }] },
+      { $set: { lockedUntil: new Date(now.getTime() + ttlMs), holder } },
+      { upsert: true, returnDocument: 'after' },
+    );
+    if (!result || (result.value ?? result)?.holder !== holder) return null;
+  } catch (error) {
+    // The upsert collides with a live lock's _id: someone else holds it.
+    if (error?.code === 11000) return null;
+    throw error;
+  }
+  return async () => {
+    await col.deleteOne({ _id: `lock:${name}`, holder }).catch(() => {});
+  };
+}
+
+export default { putMeta, getMeta, acquireLock };

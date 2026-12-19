@@ -32,7 +32,18 @@ export function parseTrustProxy(value) {
   return list.length ? list : 1;
 }
 
-export const config = {
+export /** ADMIN_PATH, with or without slashes, if it is long and random enough to use. */
+function adminPathFrom(value) {
+  const path = String(value ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (!path) return '';
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(path)) {
+    console.warn('[cvefeed] ADMIN_PATH ignored: use 24-128 letters, digits, - or _ (e.g. openssl rand -hex 24). The admin area is off.');
+    return '';
+  }
+  return path;
+}
+
+const config = {
   port: int(process.env.PORT, 3000),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   sources: (process.env.SOURCES || 'nvd,kev,github,euvd,cisa')
@@ -178,6 +189,15 @@ export const config = {
   // page: it bypasses RLS entirely. The admin dashboard reads the gateway's
   // views with it; the browser only ever sees the rows it returns.
   supabaseSecretKey: process.env.SUPABASE_SECRET_KEY || '',
+  // Encrypts alert channel URLs and webhook secrets at rest (AES-256-GCM).
+  // 32 bytes, as 64 hex characters or base64. Unset, alerts cannot be set up.
+  alertSecretKey: process.env.ALERT_SECRET_KEY || '',
+  // Where the admin dashboard, moderation and their APIs live: one long
+  // random path segment (`openssl rand -hex 24`). Unset or too short, and
+  // there is no admin area at all. It is not the gate - every admin API still
+  // demands an admin session or the moderation token - but it keeps the area
+  // off the map: nothing links to it, robots.txt does not name it.
+  adminPath: adminPathFrom(process.env.ADMIN_PATH),
   // Where the MCP endpoint actually lives now. Unset, this app still serves
   // /mcp as the real thing and says nothing about a move - which is what a
   // self-hosted copy wants. Set, and /mcp starts pointing callers at the

@@ -26,6 +26,16 @@ import {
   keysCreatedSince,
   keysPerDay,
   listScans,
+  listDecisions,
+  setDecision,
+  clearDecision,
+  decisionHistory,
+  getPlan,
+  listChannels,
+  createChannel,
+  updateChannel,
+  deleteChannel,
+  listDeliveries,
   scanResults,
   setDepSettings,
   supabaseConfigured,
@@ -35,7 +45,10 @@ import {
 import { normalizeKeyLabel, sameLabel } from '../lib/keyLabel.js';
 import { findingsIndex, inventoryIndex, projectName } from '../lib/scanHistory.js';
 import { forgetInventorySetting } from '../lib/inventorySetting.js';
-import { latestLists, myFeed } from '../lib/myFeed.js';
+import { latestLists, myFeed, forgetMyFeed } from '../lib/myFeed.js';
+import { fromRow, toOpenVex, validateDecision } from '../lib/decisions.js';
+import { alertsConfigured, checkChannelUrl, encrypt, newSecret, urlHint } from '../lib/alerts/send.js';
+import { sendTest } from '../lib/alerts/run.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -86,7 +99,11 @@ router.get('/api/session', requireUser, (req, res) => {
 /** Tier, the three budgets with what is left of each, and your keys. */
 router.get('/api/me', requireUser, async (req, res) => {
   try {
-    res.set('Cache-Control', 'no-store').json(await accountSnapshot(req.user));
+    const snapshot = await accountSnapshot(req.user);
+    // The admin area's secret path goes only to an admin's own session; no
+    // page, link or robots rule carries it for anyone else.
+    if (req.user.admin && config.adminPath) snapshot.adminUrl = `/${config.adminPath}`;
+    res.set('Cache-Control', 'no-store').json(snapshot);
   } catch (error) {
     res.status(502).json({ error: `The account could not be read: ${error.message}` });
   }
@@ -316,6 +333,210 @@ router.put('/api/inventory/settings', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').json(done);
   } catch (error) {
     inventoryError(res, error);
+  }
+});
+
+/* ---------- triage decisions ---------- */
+
+/** Decision writes that fail because the migration is not applied say so. */
+function decisionError(res, error) {
+  const missing = error?.code === '42P01' || error?.code === 'PGRST205' || error?.code === 'PGRST202' || /dep_decision/.test(error?.message ?? '');
+  const invalid = error?.code === '23514';
+  res.status(missing ? 503 : invalid ? 400 : 502).json({
+    error: missing
+      ? 'Triage decisions are not available on this host yet.'
+      : invalid
+        ? 'That decision is missing something it needs (a justification, a note or an end date).'
+        : `Your decisions could not be saved or read: ${error.message}`,
+    code: missing ? 'decisions_unavailable' : invalid ? 'decision_invalid' : 'decisions_error',
+  });
+}
+
+/** Every decision on your findings. */
+router.get('/api/decisions', requireUser, async (req, res) => {
+  try {
+    const now = new Date();
+    res.set('Cache-Control', 'no-store').json({ decisions: (await listDecisions(req.user.userId)).map((r) => fromRow(r, now)) });
+  } catch (error) {
+    decisionError(res, error);
+  }
+});
+
+/**
+ * Record a decision: { project?, advisory, ecosystem, package, status,
+ * justification?, note?, expiresAt? }. No project, or "*", means every
+ * project. Sending the same finding again replaces its decision.
+ */
+router.post('/api/decisions', requireUser, async (req, res) => {
+  const checked = validateDecision(req.body);
+  if (!checked.ok) return res.status(400).json({ error: checked.error, code: checked.code });
+  try {
+    const row = await setDecision(req.user.userId, checked.value, req.user.userId);
+    forgetMyFeed(req.user.userId);
+    res.set('Cache-Control', 'no-store').status(201).json({ decision: fromRow(row) });
+  } catch (error) {
+    decisionError(res, error);
+  }
+});
+
+/** Clear a decision: the finding is open again. */
+router.delete('/api/decisions/:id', requireUser, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No decision with that id.' });
+  try {
+    const cleared = await clearDecision(req.user.userId, req.params.id, req.user.userId);
+    if (!cleared) return res.status(404).json({ error: 'No decision with that id.' });
+    forgetMyFeed(req.user.userId);
+    res.set('Cache-Control', 'no-store').json({ cleared: true });
+  } catch (error) {
+    decisionError(res, error);
+  }
+});
+
+/** Who decided what about one advisory, and when: ?advisory=CVE-... */
+router.get('/api/decisions/history', requireUser, async (req, res) => {
+  const advisory = typeof req.query.advisory === 'string' ? req.query.advisory.trim() : '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{2,80}$/.test(advisory)) return res.status(400).json({ error: 'Pass ?advisory= with an advisory id.' });
+  try {
+    res.set('Cache-Control', 'no-store').json({ advisory: advisory.toUpperCase(), events: await decisionHistory(req.user.userId, advisory) });
+  } catch (error) {
+    decisionError(res, error);
+  }
+});
+
+/** Your decisions as an OpenVEX 0.2.0 document, for scanners that read VEX. */
+router.get('/api/decisions/export', requireUser, async (req, res) => {
+  try {
+    const now = new Date();
+    const decisions = (await listDecisions(req.user.userId)).map((r) => fromRow(r, now));
+    const origin = config.siteUrl || `${req.protocol}://${req.get('host')}`;
+    const doc = toOpenVex(decisions, { now, id: `${origin}/vex/${req.user.userId}/${now.getTime()}`, author: `${origin} account` });
+    res
+      .set('Cache-Control', 'no-store')
+      .set('Content-Disposition', 'attachment; filename="cvefeed.openvex.json"')
+      .type('application/json')
+      .send(JSON.stringify(doc, null, 2));
+  } catch (error) {
+    decisionError(res, error);
+  }
+});
+
+/* ---------- alerts (Enterprise) ---------- */
+
+const MAX_CHANNELS = 10;
+const CHANNEL_KINDS = ['webhook', 'slack', 'teams'];
+const MIN_SEVERITIES = ['critical', 'high', 'medium', 'low', 'none'];
+
+function alertError(res, error) {
+  const missing = error?.code === '42P01' || error?.code === 'PGRST205' || /alert_|account_plans/.test(error?.message ?? '');
+  res.status(missing ? 503 : 502).json({
+    error: missing ? 'Alerts are not available on this host yet.' : `Your alert settings could not be saved or read: ${error.message}`,
+    code: missing ? 'alerts_unavailable' : 'alerts_error',
+  });
+}
+
+/** Alerts are an Enterprise feature; this says why not, for every write. */
+async function requireEnterprise(req, res, next) {
+  try {
+    if ((await getPlan(req.user.userId)) !== 'enterprise') {
+      return res.status(402).json({ error: 'Alerts and the hourly dependency refresh are part of Enterprise.', code: 'enterprise_required', upgrade: '/pricing' });
+    }
+    if (!alertsConfigured()) return res.status(503).json({ error: 'Alerts are not configured on this host.', code: 'alerts_unconfigured' });
+    return next();
+  } catch (error) {
+    return alertError(res, error);
+  }
+}
+
+/** Your plan, channels and recent deliveries, for the account page. */
+router.get('/api/alerts', requireUser, async (req, res) => {
+  try {
+    const owner = req.user.userId;
+    const [plan, channels, deliveries] = await Promise.all([getPlan(owner), listChannels(owner), listDeliveries(owner)]);
+    res.set('Cache-Control', 'no-store').json({ plan, configured: alertsConfigured(), channels, deliveries });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/**
+ * Add a channel: { kind: webhook|slack|teams, name, url, minSeverity?,
+ * onlyExploited? }. A webhook gets a signing secret, returned once, here.
+ */
+router.post('/api/alerts/channels', requireUser, requireEnterprise, async (req, res) => {
+  const b = req.body ?? {};
+  const kind = CHANNEL_KINDS.includes(b.kind) ? b.kind : null;
+  const name = typeof b.name === 'string' ? b.name.trim().slice(0, 80) : '';
+  if (!kind) return res.status(400).json({ error: 'kind must be webhook, slack or teams.', code: 'channel_invalid' });
+  if (!name) return res.status(400).json({ error: 'Give the channel a name.', code: 'channel_invalid' });
+  const url = typeof b.url === 'string' ? b.url.trim() : '';
+  const allowed = checkChannelUrl(kind, url);
+  if (!allowed.ok) return res.status(400).json({ error: allowed.error, code: 'channel_url_invalid' });
+  const minSeverity = MIN_SEVERITIES.includes(b.minSeverity) ? b.minSeverity : 'high';
+  try {
+    if ((await listChannels(req.user.userId)).length >= MAX_CHANNELS) {
+      return res.status(409).json({ error: `At most ${MAX_CHANNELS} channels per account.`, code: 'channel_limit' });
+    }
+    const secret = kind === 'webhook' ? newSecret() : null;
+    const row = await createChannel(req.user.userId, {
+      kind,
+      name,
+      url_enc: encrypt(url),
+      url_hint: urlHint(url),
+      secret_enc: secret ? encrypt(secret) : null,
+      min_severity: minSeverity,
+      only_exploited: b.onlyExploited === true,
+    });
+    const { url_enc: _u, secret_enc: _s, owner: _o, ...shown } = row ?? {};
+    res.set('Cache-Control', 'no-store').status(201).json({ channel: shown, ...(secret ? { secret } : {}) });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** Change a channel: { enabled?, name?, minSeverity?, onlyExploited? }. */
+router.patch('/api/alerts/channels/:id', requireUser, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
+  const b = req.body ?? {};
+  const patch = {
+    ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled, ...(b.enabled ? { failures: 0 } : {}) } : {}),
+    ...(typeof b.name === 'string' && b.name.trim() ? { name: b.name.trim().slice(0, 80) } : {}),
+    ...(MIN_SEVERITIES.includes(b.minSeverity) ? { min_severity: b.minSeverity } : {}),
+    ...(typeof b.onlyExploited === 'boolean' ? { only_exploited: b.onlyExploited } : {}),
+  };
+  if (!Object.keys(patch).length) return res.status(400).json({ error: 'Nothing to change.' });
+  try {
+    // Switching a channel back on is an Enterprise action like adding one.
+    if (patch.enabled === true && (await getPlan(req.user.userId)) !== 'enterprise') {
+      return res.status(402).json({ error: 'Alerts are part of Enterprise.', code: 'enterprise_required', upgrade: '/pricing' });
+    }
+    const row = await updateChannel(req.user.userId, req.params.id, patch);
+    if (!row) return res.status(404).json({ error: 'No channel with that id.' });
+    res.set('Cache-Control', 'no-store').json({ channel: row });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** Remove a channel. Allowed on any plan, so a lapsed account can clean up. */
+router.delete('/api/alerts/channels/:id', requireUser, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
+  try {
+    if (!(await deleteChannel(req.user.userId, req.params.id))) return res.status(404).json({ error: 'No channel with that id.' });
+    res.set('Cache-Control', 'no-store').json({ deleted: true });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** Send one sample finding to a channel, now. */
+router.post('/api/alerts/channels/:id/test', requireUser, requireEnterprise, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
+  try {
+    const result = await sendTest(req.user.userId, req.params.id);
+    if (!result) return res.status(404).json({ error: 'No channel with that id.' });
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    alertError(res, error);
   }
 });
 

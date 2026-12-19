@@ -205,10 +205,11 @@ export function createApp() {
   // its own limiter as a backstop should the secret ever leak.
   app.use('/internal', internal);
 
-  // The gateway dashboard and its API. Mounted before the page limiter so a
-  // dashboard that fires several reads at once is not throttled as though it
-  // were a crawler; it carries the API limiter instead.
-  app.use('/admin', admin);
+  // The admin area - gateway dashboard, plans, moderation and their APIs - at
+  // the unguessable ADMIN_PATH, and nowhere at all when that is unset. Mounted
+  // before the page limiter so a dashboard that fires several reads at once is
+  // not throttled as though it were a crawler; it carries the API limiter.
+  if (config.adminPath) app.use(`/${config.adminPath}`, admin);
 
   // The signed-in account: quota, and keys you mint for yourself.
   app.use('/account', account);

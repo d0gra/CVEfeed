@@ -158,10 +158,54 @@
         <div class="seg" id="mine-rel" role="group" aria-label="Direct or transitive">
           <button type="button" data-rel="" aria-pressed="true">All</button><button type="button" data-rel="direct" aria-pressed="false">Direct</button><button type="button" data-rel="transitive" aria-pressed="false">Transitive</button>
         </div>
+        <div class="seg" id="mine-decided" role="group" aria-label="Triage decisions">
+          <button type="button" data-decided="" aria-pressed="true">Open</button><button type="button" data-decided="closed" aria-pressed="false">Decided <span id="mine-decided-n"></span></button><button type="button" data-decided="all" aria-pressed="false">All</button>
+        </div>
         <span class="spacer"></span>
         <span class="mine-asof" id="mine-asof"></span>
+        <button type="button" class="mine-link linkish" id="mine-vex" title="Your decisions as an OpenVEX document, for scanners that read VEX">Export VEX</button>
         <a class="mine-link" href="/scans/inventory">Inventory →</a>
       </div>
+
+      <!-- A triage decision on one finding. -->
+      <dialog class="decide" id="decide" aria-labelledby="decide-title">
+        <form method="dialog" id="decide-form">
+          <h2 class="sec-title" id="decide-title">Decide</h2>
+          <p class="decide-what mono small" id="decide-what"></p>
+          <label class="lbl" for="decide-status">Status</label>
+          <select class="in" id="decide-status" name="status">
+            <option value="not_affected">Not affected</option>
+            <option value="risk_accepted">Risk accepted</option>
+            <option value="under_investigation">Under investigation</option>
+            <option value="affected">Affected, fixing</option>
+            <option value="fixed">Fixed</option>
+          </select>
+          <div id="decide-just-wrap">
+            <label class="lbl" for="decide-just">Why it does not affect you</label>
+            <select class="in" id="decide-just" name="justification">
+              <option value="vulnerable_code_not_in_execute_path">Vulnerable code is never run</option>
+              <option value="vulnerable_code_not_present">Vulnerable code is not in our build</option>
+              <option value="component_not_present">Component is not actually present</option>
+              <option value="vulnerable_code_cannot_be_controlled_by_adversary">Attacker cannot reach or control it</option>
+              <option value="inline_mitigations_already_exist">Mitigated by our own controls</option>
+            </select>
+          </div>
+          <div id="decide-exp-wrap" hidden>
+            <label class="lbl" for="decide-exp">Review again by</label>
+            <input class="in" type="date" id="decide-exp" name="expiresAt">
+          </div>
+          <label class="lbl" for="decide-note">Note <span class="muted" id="decide-note-req"></span></label>
+          <textarea class="in" id="decide-note" name="note" rows="3" maxlength="2000" placeholder="What you checked, or why this is acceptable"></textarea>
+          <label class="decide-all"><input type="checkbox" id="decide-all"> Apply to every project</label>
+          <p class="decide-msg small" id="decide-msg" role="status"></p>
+          <div class="decide-actions">
+            <button type="button" class="btn sm ghost" id="decide-clear" hidden>Reopen</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn sm ghost" value="cancel" id="decide-cancel">Cancel</button>
+            <button type="submit" class="btn sm" id="decide-save">Save decision</button>
+          </div>
+        </form>
+      </dialog>
 
       <!-- My dependencies, when there is nothing to match against yet. -->
       <div class="mine-gate" id="mine-gate" hidden>

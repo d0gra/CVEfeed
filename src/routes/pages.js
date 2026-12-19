@@ -25,7 +25,7 @@ import { docsPaths, renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, moderatePage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage, pricingPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage, pricingPage } from '../pages/index.js';
 
 const router = Router();
 
@@ -557,16 +557,6 @@ router.get('/oauth/consent', (req, res) => {
     );
 });
 
-router.get('/moderate', (req, res) => {
-  const origin = originFor(req);
-  // Unlisted admin page; the API enforces the token on every action.
-  res
-    .status(200)
-    .type('html')
-    .set('Cache-Control', 'no-store')
-    .set('X-Robots-Tag', 'noindex')
-    .send(moderatePage({ canonical: `${origin}/moderate`, assetVersion, enabled: Boolean(config.pocModerationToken) }));
-});
 
 router.get('/robots.txt', (req, res) => {
   const origin = originFor(req);
@@ -605,11 +595,9 @@ router.get('/robots.txt', (req, res) => {
         '# Filtered views are the same records in a different order, and the',
         '# query space is unbounded. The canonical pages above carry the content.',
         'Disallow: /*?',
-        'Disallow: /moderate',
         'Disallow: /oauth/',
         'Disallow: /signin',
         'Disallow: /scans',
-        'Disallow: /admin/',
         'Disallow: /api/',
         '',
         `Sitemap: ${origin}/sitemap.xml`,

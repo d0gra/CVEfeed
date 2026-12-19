@@ -6,8 +6,8 @@
  * which tool was failing while they did it?". That is a page, not a SQL
  * prompt.
  *
- * Unlisted and noindex, like /moderate, and it holds no data of its own: every
- * number arrives from /admin/api/*, which demands a Supabase access token for
+ * Served only at the secret ADMIN_PATH, noindex, and it holds no data of its own: every
+ * number arrives from <ADMIN_PATH>/api/*, which demands a Supabase access token for
  * an account carrying role=admin in app_metadata. Loading this page while
  * signed out shows an email box and nothing else.
  *
@@ -16,14 +16,14 @@
  * whatever an MCP client chose to call itself. Everything is written with
  * textContent.
  */
-import { layout } from './layout.js';
+import { escapeHtml, layout } from './layout.js';
 import { sessionHead } from './signin.js';
 
-export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishableKey }) {
+export function adminMcpPage({ canonical, base, assetVersion, supabaseUrl, publishableKey }) {
   const configured = Boolean(supabaseUrl && publishableKey);
 
   const body = `<article class="doc wide">
-    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Gateway</span></nav>
+    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Admin</span> <span>/</span> <a href="${escapeHtml(base)}/moderate">Moderate PoCs</a></nav>
     <h1>MCP gateway</h1>
 
     ${
@@ -64,7 +64,11 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
             <h2>Accounts</h2>
             <p class="ad-note">Anyone can sign up with Google or GitHub. New accounts start at 60 calls an hour
                and 10 dependency checks; raise one when you recognise it. Tiers set quota only &mdash;
-               access to this page comes from <code>app_metadata.role</code>, which is not settable here.</p>
+               access to this page comes from <code>app_metadata.role</code>, which is not settable here.
+               <strong>Plan</strong> moves an account between Free and Enterprise: Enterprise turns on alerts and the
+               hourly dependency refresh, and lifts a new account to the raised tier. Every change is recorded.</p>
+            <p><input class="in" id="ad-user-filter" type="search" placeholder="Find an account by email" aria-label="Find an account by email" autocomplete="off">
+               <span class="ad-note" id="ad-user-count"></span></p>
             <div class="ad-table" id="ad-users"></div>
           </section>
 
@@ -93,6 +97,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
     configured
       ? `${sessionHead(supabaseUrl, assetVersion)}
   <script>
+    var BASE = ${JSON.stringify(base)};
   (function () {
     var session = window.CvefeedSession;
 
@@ -107,7 +112,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       var init = options || {};
       init.headers = Object.assign({ Authorization: 'Bearer ' + token() }, init.headers || {});
       if (init.body) init.headers['Content-Type'] = 'application/json';
-      return fetch('/admin/api' + path, init).then(function (response) {
+      return fetch(BASE + '/api' + path, init).then(function (response) {
         if (response.status === 401) { forget(); showSignin('That session is not an admin, or has expired.'); return null; }
         return response.json().catch(function () { return {}; }).then(function (payload) {
           if (!response.ok) { say(payload.error || 'That request failed.'); return null; }
@@ -184,7 +189,17 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       host.appendChild(tbl);
     }
 
+    var lastGateway = null;
+    function filterUsers(users) {
+      var q = (el('ad-user-filter').value || '').trim().toLowerCase();
+      var list = (users || []).filter(function (u) { return !q || String(u.email || u.user_id).toLowerCase().indexOf(q) !== -1; });
+      var ent = (users || []).filter(function (u) { return u.plan === 'enterprise'; }).length;
+      el('ad-user-count').textContent = list.length + ' of ' + (users || []).length + ' accounts · ' + ent + ' on Enterprise';
+      return list;
+    }
+
     function renderGateway(data) {
+      lastGateway = data;
       var o = data.overview || {};
       tiles('ad-tiles', [
         ['calls', num(o.calls)],
@@ -226,6 +241,24 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       table('ad-users', [
         ['account', function (r) { return r.email || r.user_id; }],
         ['tier', function (r) { return r.tier; }],
+        ['plan', function (r, td) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'poc-btn small';
+          var next = r.plan === 'enterprise' ? 'free' : 'enterprise';
+          button.textContent = (r.plan || 'free') + ' \u2192 ' + next;
+          button.title = next === 'enterprise' ? 'Turn on alerts and the hourly dependency refresh for this account.' : 'Back to Free: alerts stop.';
+          button.addEventListener('click', function () {
+            if (!window.confirm('Move ' + (r.email || r.user_id) + ' to ' + next + '?')) return;
+            button.disabled = true;
+            api('/users/' + encodeURIComponent(r.user_id) + '/plan', {
+              method: 'PUT',
+              body: JSON.stringify({ plan: next })
+            }).then(function (result) { if (result) load(); else button.disabled = false; });
+          });
+          td.appendChild(button);
+          return undefined;
+        }],
         ['calls/hour', function (r) { return num(r.rate_per_hour); }],
         ['deps/hour', function (r) { return num(r.deps_per_hour); }],
         ['calls (7d)', function (r) { return num(r.calls_7d); }],
@@ -254,7 +287,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
           });
           return undefined;
         }]
-      ], data.users, 'Nobody has signed in yet.');
+      ], filterUsers(data.users), (el('ad-user-filter').value ? 'No account matches.' : 'Nobody has signed in yet.'));
 
       table('ad-keys', [
         ['key', function (r) { return r.key_prefix + '...'; }],
@@ -303,7 +336,7 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       });
       if (data.pocs) {
         var pending = data.pocs.pending || 0;
-        if (pending) notes.push(pending + ' community PoC(s) awaiting review at /moderate.');
+        if (pending) notes.push(pending + ' community PoC(s) awaiting review at ' + BASE + '/moderate.');
       }
       el('ad-host-notes').textContent = notes.join('  ');
     }
@@ -320,7 +353,9 @@ export function adminMcpPage({ canonical, assetVersion, supabaseUrl, publishable
       });
     }
 
-    el('ad-github').addEventListener('click', function () { session.signIn('/admin/mcp'); });
+    el('ad-user-filter').addEventListener('input', function () { if (lastGateway) renderGateway(lastGateway); });
+
+    el('ad-github').addEventListener('click', function () { session.signIn('/account'); });
     el('ad-issue').addEventListener('click', function () {
       el('ad-issue').disabled = true;
       api('/keys', {

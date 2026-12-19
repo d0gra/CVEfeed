@@ -384,8 +384,8 @@ marketplace — and it is built to be safe to run in public:
   inside `<pre>`, as data.
 - **Reviewed before it appears.** A submission is stored `pending` and is never
   shown publicly until a moderator approves it (`POC_AUTO_APPROVE` exists for a
-  trusted private instance and defaults off). Approve via the token-protected
-  `GET /api/pocs/pending` and `POST /api/pocs/:id/approve`.
+  trusted private instance and defaults off). Approve on the moderation page in
+  the admin area (`<ADMIN_PATH>/moderate`), whose API takes `POC_MODERATION_TOKEN`.
 - **Gated.** A CAPTCHA (Cloudflare Turnstile when configured, a built-in signed
   challenge otherwise), a honeypot field, a per-IP hourly cap, and the global
   rate limiter all stand in front of it.
@@ -411,7 +411,7 @@ client exceeds its window; static assets and `/healthz` are exempt. Defaults
 are generous (`API_RATE_MAX` 120/min, `MCP_RATE_MAX` 60/min, `PAGE_RATE_MAX`
 240/min) and every one is tunable, or set to `0` to disable.
 
-A request to `/api`, `/account` or `/admin` that carries a valid Supabase
+A request to `/api`, `/account` or the admin area that carries a valid Supabase
 access token (`Authorization: Bearer …`) is counted against **the account**, not
 the address: one account keeps one budget wherever it connects from, and two
 accounts behind the same office NAT do not share one. A missing or invalid token
@@ -558,8 +558,15 @@ claude mcp add --transport http cvefeed https://imphhoxdrcgmjnamstbi.supabase.co
   --header "Authorization: Bearer cvf_live_..."
 ```
 
-Keys are issued and revoked at `/admin/mcp`, which also shows calls, latency,
+Keys are issued and revoked in the admin area, which also shows calls, latency,
 cache hit rate and per-tool error rates from the gateway's audit trail.
+
+The admin area - this dashboard, account plans and PoC moderation - lives
+only at `/<ADMIN_PATH>`, a long random path segment you set in the
+environment (`openssl rand -hex 24`). There is no `/admin`; with `ADMIN_PATH`
+unset there is no admin area at all. The path is not the lock: every admin API
+still requires a session whose `app_metadata.role` is `admin` (moderation, the
+moderation token), and an admin finds the link on their own `/account` page.
 
 `POST https://cve.zerocrew.in/mcp` still answers for now, with a `Deprecation`
 header and a `Link` to the address above. Set `MCP_LEGACY_UNTIL` to the date it
@@ -655,7 +662,6 @@ All endpoints return JSON.
 | `GET /api/cve/:id` | One record by CVE, GHSA, EUVD or advisory ID, falling back to a direct source lookup |
 | `GET /api/cve/:id/pocs` | Approved community proofs of concept for a CVE |
 | `POST /api/cve/:id/pocs` | Submit a PoC (text, CAPTCHA-gated, held for review) |
-| `GET /api/pocs/pending`, `POST /api/pocs/:id/{approve,reject}` | Moderation (token-protected) |
 | `POST /api/refresh` | Force a refetch (requires `REFRESH_TOKEN`) |
 | `GET /healthz` | Liveness, cache age, and the TTL/grace thresholds that give that age its meaning |
 | `POST /mcp` | Model Context Protocol endpoint ([see above](#mcp)) |

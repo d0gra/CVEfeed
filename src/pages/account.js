@@ -56,11 +56,13 @@ function overviewBody() {
           <span class="acct-avatar" id="acct-avatar" aria-hidden="true"></span>
           <div>
             <div class="acct-email" id="acct-email"></div>
-            <div class="acct-meta">Signed in · <span class="pill sm" id="acct-tier"></span></div>
+            <div class="acct-meta">Signed in · <span class="pill sm" id="acct-plan"></span> <span class="pill sm" id="acct-tier"></span></div>
           </div>
         </div>
         <div class="acct-actions">
           <a class="btn2 sm" href="/account/keys">Manage API keys</a>
+          <a class="btn2 sm" href="/pricing" id="acct-upgrade" hidden>Get Enterprise</a>
+          <a class="btn2 sm" href="#" id="acct-admin" rel="nofollow" hidden>Admin dashboard</a>
           <button type="button" class="btn2 sm" id="acct-signout">Sign out</button>
         </div>
       </section>
@@ -91,6 +93,51 @@ function overviewBody() {
         <span>VS Code, Cursor, Claude, Codex →</span>
       </a>
     </div>
+
+    <section class="card card-pad acct-alerts" id="alerts" aria-labelledby="alerts-title">
+      <div class="acct-card-head">
+        <h2 class="lbl" id="alerts-title">Alerts</h2>
+        <span class="acct-hint" id="alerts-plan"></span>
+      </div>
+      <p class="ws-note" id="alerts-intro">Hear about new findings in your dependencies in Slack, Microsoft Teams or a signed webhook:
+        a new advisory that matches a package, a finding that turns up in CISA KEV or gets a public exploit,
+        an EPSS jump, CISA's SSVC calling it active, or an accepted risk about to end. Checked every hour.</p>
+      <div class="empty-box" id="alerts-upsell" hidden>
+        <strong>Alerts are part of Enterprise</strong>
+        <p>Enterprise accounts get these alerts and an hourly refresh of every dependency they keep. <a href="/pricing">See pricing →</a></p>
+      </div>
+      <div id="alerts-body" hidden>
+        <div class="tablewrap scroll"><table class="t ws-table" id="alerts-table">
+          <thead><tr><th>Channel</th><th>Where</th><th>Sends</th><th>Last delivery</th><th></th></tr></thead>
+          <tbody id="alerts-rows"></tbody>
+        </table></div>
+        <p class="ws-note" id="alerts-none" hidden>No channels yet.</p>
+        <form class="alert-form" id="alerts-form" novalidate>
+          <select class="in" id="alerts-kind" aria-label="Channel type">
+            <option value="slack">Slack</option>
+            <option value="teams">Microsoft Teams</option>
+            <option value="webhook">Webhook</option>
+          </select>
+          <input class="in" id="alerts-name" maxlength="80" placeholder="Name, e.g. #security" aria-label="Name" required>
+          <input class="in" id="alerts-url" type="url" placeholder="https://hooks.slack.com/services/…" aria-label="Webhook URL" required autocomplete="off">
+          <select class="in" id="alerts-sev" aria-label="Lowest severity to send">
+            <option value="critical">Critical only</option>
+            <option value="high" selected>High and above</option>
+            <option value="medium">Medium and above</option>
+            <option value="none">Everything</option>
+          </select>
+          <label class="alert-check"><input type="checkbox" id="alerts-exploited"> Only exploitable</label>
+          <button type="submit" class="btn sm" id="alerts-add">Add channel</button>
+        </form>
+        <p class="key-msg" id="alerts-msg" role="status" aria-live="polite"></p>
+        <div class="key-reveal" id="alerts-secret" hidden>
+          <strong>Copy this signing secret now; it is not shown again.</strong>
+          <code id="alerts-secret-value"></code>
+          <p class="ws-note">Each request carries <code>X-CVEfeed-Signature: t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, where v1 is
+            HMAC-SHA256 of <code>&lt;t&gt;.&lt;raw body&gt;</code> with this secret. Reject requests whose t is more than 5 minutes old.</p>
+        </div>
+      </div>
+    </section>
   </div>`;
 }
 
@@ -189,7 +236,8 @@ export function accountPage({ origin, view = 'account', assetVersion, supabaseUr
   </div>
   </div>
   ${sessionHead(supabaseUrl, assetVersion)}
-  <script src="/assets/account.js?v=${escapeHtml(assetVersion)}" defer></script>`;
+  <script src="/assets/account.js?v=${escapeHtml(assetVersion)}" defer></script>
+  ${view === 'keys' ? '' : `<script src="/assets/alerts.js?v=${escapeHtml(assetVersion)}" defer></script>`}`;
 
   return layout({
     title: v.doc,

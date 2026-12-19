@@ -15,11 +15,16 @@
  *   node scripts/refresh.js                refresh the feed
  *   node scripts/refresh.js --exploits     refresh the exploit signals too
  *   node scripts/refresh.js --require-db   exit early, cheaply, without a database
+ *   node scripts/refresh.js --epss         apply FIRST's daily EPSS file, then stop
+ *                                          (add --force to re-apply the same day's file)
+ *   node scripts/refresh.js --cveorg       apply CVE.org changes (and CISA SSVC) since the
+ *                                          last run, then stop
  */
 import { refreshFeed } from '../src/aggregate.js';
 import { refreshExploitIndex } from '../src/exploits.js';
 import { closeMongo, mongoConfigured } from '../src/lib/mongo.js';
 import { anonymousNotes } from '../src/lib/credentials.js';
+import { enrichCveOrg, enrichEpss } from '../src/enrich.js';
 
 const started = Date.now();
 const peakMb = () => (process.memoryUsage().rss / 1024 / 1024).toFixed(0);
@@ -33,6 +38,41 @@ const peakMb = () => (process.memoryUsage().rss / 1024 / 1024).toFixed(0);
 if (process.argv.includes('--require-db') && !mongoConfigured()) {
   console.log('refresh skipped: --require-db, but no MONGODB_URI - check the env file cron points at');
   process.exit(2);
+}
+
+// The enrichers write onto records the store holds, so they need it; and they
+// run on their own schedule (EPSS once a day), not with every feed refresh.
+const enrichers = {
+  '--epss': async () => {
+    const result = await enrichEpss({ force: process.argv.includes('--force') });
+    return result.skipped
+      ? `epss skipped: scores for ${result.scoreDate} ${result.reason}`
+      : `epss ${result.scoreDate}: ${result.scored} scored, ${result.matched} held here, ${result.modified} changed`;
+  },
+  '--cveorg': async () => {
+    const r = await enrichCveOrg();
+    return `cveorg: ${r.changes} changed on the List, ${r.relevant} held here, ${r.fetched} applied (${r.withSsvc} with SSVC), ${r.failed} failed` +
+      (r.capped ? ', capped - the next run continues' : '');
+  },
+};
+const asked = Object.keys(enrichers).filter((flag) => process.argv.includes(flag));
+if (asked.length) {
+  if (!mongoConfigured()) {
+    console.log(`${asked.join(' ')} skipped: no MONGODB_URI, nothing to enrich`);
+    process.exit(2);
+  }
+  let code = 0;
+  for (const flag of asked) {
+    try {
+      const line = await enrichers[flag]();
+      console.log(`${line} in ${Date.now() - started}ms, peak ${peakMb()}MB`);
+    } catch (error) {
+      console.error(`${flag.slice(2)} failed:`, error.message);
+      code = 1;
+    }
+  }
+  await closeMongo().catch(() => {});
+  process.exit(code);
 }
 
 try {

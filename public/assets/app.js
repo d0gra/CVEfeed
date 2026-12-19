@@ -85,6 +85,9 @@ const dom = {
   mineBar: el('mine-bar'),
   mineProject: el('mine-project'),
   mineRel: el('mine-rel'),
+  mineDecided: el('mine-decided'),
+  mineDecidedN: el('mine-decided-n'),
+  decide: el('decide'),
   mineAsof: el('mine-asof'),
   mineGate: el('mine-gate'),
   mineGateTitle: el('mine-gate-title'),
@@ -114,6 +117,8 @@ const state = {
   mine: false,
   project: '',
   rel: '',
+  // Triage view: '' open findings, 'closed' decided ones, 'all' both.
+  decided: '',
 };
 
 let lastPayload = null;
@@ -211,6 +216,7 @@ function readUrl() {
   state.mine = p.get('mine') === '1';
   state.project = state.mine ? (p.get('project') ?? '') : '';
   state.rel = state.mine && ['direct', 'transitive'].includes(p.get('rel')) ? p.get('rel') : '';
+  state.decided = state.mine && ['closed', 'all'].includes(p.get('decided')) ? p.get('decided') : '';
   const days = p.get('days');
   state.days = days === null ? defaultDays() : Number.parseInt(days, 10) || 0;
   state.exploited = p.get('exploited') === '1';
@@ -234,6 +240,7 @@ function params({ forApi = false } = {}) {
   if (state.mine && !forApi) p.set('mine', '1');
   if (state.mine && state.project) p.set('project', state.project);
   if (state.mine && state.rel) p.set('rel', state.rel);
+  if (state.mine && state.decided) p.set('decided', state.decided);
   if (state.q) p.set('q', state.q);
   if (state.match) p.set('match', state.match);
   if (forApi || state.sort !== DEFAULTS.sort) p.set('sort', state.sort);
@@ -366,6 +373,14 @@ async function loadDeadlines() {
 
 const idOf = (item) => item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
 
+const DECISION_LABEL = {
+  not_affected: 'Not affected',
+  risk_accepted: 'Risk accepted',
+  under_investigation: 'Investigating',
+  affected: 'Affected',
+  fixed: 'Fixed',
+};
+
 /** Where an advisory lands in your projects: project, package@version, and how it gets there. */
 function affectsHtml(item) {
   const list = item.affects ?? [];
@@ -377,9 +392,14 @@ function affectsHtml(item) {
         ? `<span class="aff-rel is-transitive" title="${escapeHtml(a.via?.length ? `Pulled in by ${a.via.join(' › ')}` : 'Pulled in by another package')}">Transitive${a.via?.length ? ` <span class="aff-via">via ${escapeHtml(a.via.join(' › '))}</span>` : ''}</span>`
         : '';
     const fix = a.fixedBy ? `<span class="aff-fix">Fix: ${escapeHtml(a.fixedBy)}</span>` : '';
+    const d = a.decision;
+    const chip = d
+      ? `<span class="aff-dec is-${escapeHtml(d.status)}${d.expired ? ' is-expired' : ''}" title="${escapeHtml(d.expiresAt ? `${d.expired ? 'Expired' : 'Until'} ${shortDate(d.expiresAt)}` : '')}">${escapeHtml(DECISION_LABEL[d.status] ?? d.status)}${d.expired ? ' · expired' : ''}${d.allProjects ? ' · all projects' : ''}</span>`
+      : '';
+    const decide = `<button type="button" class="aff-decide" data-decide="${escapeHtml(JSON.stringify({ advisory: idOf(item), project: a.project, ecosystem: a.ecosystem, package: a.package, version: a.version, decision: d ?? null }))}">${d ? 'Change' : 'Decide'}</button>`;
     return `<div class="aff">
       <a class="aff-proj" href="/scans/${encodeURIComponent(a.scanId)}" title="${escapeHtml(a.project)}">${escapeHtml(a.project)}</a>
-      <span class="aff-pkg mono">${escapeHtml(a.package)}@${escapeHtml(a.version)}</span>${how}${fix}
+      <span class="aff-pkg mono">${escapeHtml(a.package)}@${escapeHtml(a.version)}</span>${how}${fix}${chip}${decide}
     </div>`;
   });
   const more = list.length > 2
@@ -683,6 +703,9 @@ function renderMineBar(payload) {
     projects.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('');
   dom.mineProject.value = projects.some((p) => p.name === keep) ? keep : '';
   dom.mineRel.querySelectorAll('[data-rel]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.rel === state.rel)));
+  dom.mineDecided.querySelectorAll('[data-decided]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.decided === (state.decided ?? ''))));
+  const closed = payload.meta?.decided?.closed ?? 0;
+  dom.mineDecidedN.textContent = closed ? `(${fmt(closed)})` : '';
   const asOf = payload.meta?.asOf;
   dom.mineAsof.textContent = asOf ? `Matched ${relativeTime(asOf)} against ${fmt(payload.meta.checked ?? 0)} packages` : '';
 }
@@ -697,6 +720,7 @@ async function loadMine(controller) {
   const p = params({ forApi: true });
   if (state.project) p.set('project', state.project);
   if (state.rel) p.set('rel', state.rel);
+  if (state.decided) p.set('decided', state.decided);
   const response = await fetch(`/account/api/feed/mine?${p}`, { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } });
   if (response.status === 401) {
     showMine(GATES.out);
@@ -728,6 +752,7 @@ dom.scope.addEventListener('click', (event) => {
   state.mine = mine;
   state.project = '';
   state.rel = '';
+  state.decided = '';
   state.days = defaultDays();
   selected.clear();
   dom.exportBtn.textContent = 'Export CSV';
@@ -744,6 +769,122 @@ dom.mineRel.addEventListener('click', (event) => {
   if (!button) return;
   state.rel = button.dataset.rel;
   apply();
+});
+
+dom.mineDecided.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-decided]');
+  if (!button) return;
+  state.decided = button.dataset.decided;
+  apply();
+});
+
+/* ---------- triage decisions ---------- */
+
+const decideEl = (id) => document.getElementById(id);
+let deciding = null;
+
+function syncDecideForm() {
+  const status = decideEl('decide-status').value;
+  decideEl('decide-just-wrap').hidden = status !== 'not_affected';
+  decideEl('decide-exp-wrap').hidden = status !== 'risk_accepted';
+  decideEl('decide-note-req').textContent = status === 'risk_accepted' ? '(required)' : '(optional)';
+}
+
+function openDecide(target) {
+  deciding = target;
+  const d = target.decision;
+  const in90 = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+  decideEl('decide-what').textContent = `${target.advisory} · ${target.package}@${target.version} · ${target.project}`;
+  decideEl('decide-status').value = d?.status ?? 'not_affected';
+  decideEl('decide-just').value = d?.justification ?? 'vulnerable_code_not_in_execute_path';
+  decideEl('decide-exp').value = d?.expiresAt && !d.expired ? d.expiresAt.slice(0, 10) : in90;
+  decideEl('decide-exp').min = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  decideEl('decide-exp').max = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+  decideEl('decide-note').value = '';
+  decideEl('decide-all').checked = Boolean(d?.allProjects);
+  decideEl('decide-clear').hidden = !d?.id;
+  decideEl('decide-msg').textContent = '';
+  syncDecideForm();
+  dom.decide.showModal();
+}
+
+async function decisionRequest(url, init) {
+  const response = await fetch(url, {
+    ...init,
+    headers: { Authorization: `Bearer ${sessionToken()}`, 'Content-Type': 'application/json' },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status})`);
+  return body;
+}
+
+dom.feed.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-decide]');
+  if (!button) return;
+  try {
+    openDecide(JSON.parse(button.dataset.decide));
+  } catch {
+    /* a malformed attribute is not worth an error */
+  }
+});
+decideEl('decide-status').addEventListener('change', syncDecideForm);
+document.getElementById('mine-vex')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch('/account/api/decisions/export', { headers: { Authorization: `Bearer ${sessionToken()}` } });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? 'Export failed');
+    const url = URL.createObjectURL(await response.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'cvefeed.openvex.json' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    button.title = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+decideEl('decide-cancel').addEventListener('click', () => dom.decide.close());
+decideEl('decide-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!deciding) return;
+  const status = decideEl('decide-status').value;
+  const note = decideEl('decide-note').value.trim();
+  const body = {
+    project: decideEl('decide-all').checked ? '*' : deciding.project,
+    advisory: deciding.advisory,
+    ecosystem: deciding.ecosystem,
+    package: deciding.package,
+    status,
+    ...(status === 'not_affected' ? { justification: decideEl('decide-just').value } : {}),
+    ...(status === 'risk_accepted' ? { expiresAt: `${decideEl('decide-exp').value}T23:59:59Z` } : {}),
+    ...(note ? { note } : {}),
+  };
+  const msg = decideEl('decide-msg');
+  msg.textContent = 'Saving…';
+  try {
+    // Moving a decision between one project and all of them replaces it.
+    if (deciding.decision?.id && Boolean(deciding.decision.allProjects) !== decideEl('decide-all').checked) {
+      await decisionRequest(`/account/api/decisions/${encodeURIComponent(deciding.decision.id)}`, { method: 'DELETE' });
+    }
+    await decisionRequest('/account/api/decisions', { method: 'POST', body: JSON.stringify(body) });
+    dom.decide.close();
+    load();
+  } catch (error) {
+    msg.textContent = error.message;
+  }
+});
+decideEl('decide-clear').addEventListener('click', async () => {
+  if (!deciding?.decision?.id) return;
+  const msg = decideEl('decide-msg');
+  msg.textContent = 'Reopening…';
+  try {
+    await decisionRequest(`/account/api/decisions/${encodeURIComponent(deciding.decision.id)}`, { method: 'DELETE' });
+    dom.decide.close();
+    load();
+  } catch (error) {
+    msg.textContent = error.message;
+  }
 });
 
 dom.mineGate.addEventListener('click', async (event) => {

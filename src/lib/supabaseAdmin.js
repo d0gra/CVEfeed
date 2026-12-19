@@ -267,10 +267,11 @@ export const keysPerDay = KEYS_PER_DAY;
  */
 export async function accountSnapshot({ userId, email, admin }) {
   const principal = `user:${userId}`;
-  const [tierRows, statusRows, keys] = await Promise.all([
+  const [tierRows, statusRows, keys, plan] = await Promise.all([
     rest('rpc/mcp_user_quota', { method: 'POST', body: { p_user_id: userId, p_email: email } }),
     rest('rpc/mcp_quota_status', { method: 'POST', body: { p_principal: principal } }),
     rest(`mcp_keys_public?owner=eq.${encodeURIComponent(userId)}&order=created_at.desc`).catch(() => []),
+    getPlan(userId).catch(() => 'free'),
   ]);
 
   const tier = (Array.isArray(tierRows) ? tierRows[0] : tierRows) ?? {};
@@ -291,6 +292,8 @@ export async function accountSnapshot({ userId, email, admin }) {
   return {
     email,
     tier: admin ? 'admin' : (tier.tier ?? 'new'),
+    plan,
+    admin: Boolean(admin),
     budgets: { calls: budget('calls'), deps: budget('deps'), web: budget('web') },
     keys: Array.isArray(keys) ? keys : [],
     keyLimit: KEY_LIMIT_PER_USER,
@@ -505,6 +508,231 @@ export async function scanPackages(owner, ids) {
   return Array.isArray(rows) ? rows : [];
 }
 
+/* ---------- triage decisions ---------- */
+
+/** Every decision of an account, newest change first. A missing table reads as none. */
+export async function listDecisions(owner, { limit = 5000 } = {}) {
+  try {
+    const rows = await rest(
+      `dep_decisions?owner=eq.${encodeURIComponent(owner)}&select=id,project,advisory,ecosystem,package,status,justification,note,expires_at,updated_at&order=updated_at.desc&limit=${Math.min(Math.max(limit, 1), 5000)}`,
+    );
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    if (missingTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Record (or replace) a decision and its history entry, in one transaction. */
+export async function setDecision(owner, d, actor = owner) {
+  return first(
+    await rest('rpc/dep_decision_set', {
+      method: 'POST',
+      body: {
+        p_owner: owner,
+        p_project: d.project,
+        p_advisory: d.advisory,
+        p_ecosystem: d.ecosystem,
+        p_package: d.package,
+        p_status: d.status,
+        p_justification: d.justification,
+        p_note: d.note,
+        p_expires_at: d.expiresAt,
+        p_actor: actor,
+      },
+    }),
+  );
+}
+
+/** Clear one decision; false when it is not the owner's or not there. */
+export async function clearDecision(owner, id, actor = owner) {
+  return (await rest('rpc/dep_decision_clear', { method: 'POST', body: { p_owner: owner, p_id: id, p_actor: actor } })) === true;
+}
+
+/** The history of decisions on one advisory (any package, any project). */
+export async function decisionHistory(owner, advisory, { limit = 50 } = {}) {
+  const rows = await rest(
+    `dep_decision_events?owner=eq.${encodeURIComponent(owner)}&advisory=eq.${encodeURIComponent(String(advisory).toUpperCase())}` +
+      `&select=project,ecosystem,package,status,justification,note,expires_at,at&order=at.desc&limit=${Math.min(Math.max(limit, 1), 200)}`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+/* ---------- plans ---------- */
+
+/** 'enterprise' or 'free'. No row, or no table yet, is Free. */
+export async function getPlan(owner) {
+  try {
+    const row = first(await rest(`account_plans?owner=eq.${encodeURIComponent(owner)}&select=plan&limit=1`));
+    return row?.plan === 'enterprise' ? 'enterprise' : 'free';
+  } catch (error) {
+    if (missingTable(error)) return 'free';
+    throw error;
+  }
+}
+
+export const isEnterprise = async (owner) => (await getPlan(owner)) === 'enterprise';
+
+/** Every account on Enterprise. */
+export async function enterpriseOwners() {
+  try {
+    const rows = await rest('account_plans?plan=eq.enterprise&select=owner&limit=10000');
+    return (Array.isArray(rows) ? rows : []).map((r) => r.owner);
+  } catch (error) {
+    if (missingTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Plans by owner, for the admin page. */
+export async function listPlans() {
+  const rows = await rest('account_plans?select=owner,plan&limit=10000').catch(() => []);
+  return Object.fromEntries((Array.isArray(rows) ? rows : []).map((r) => [r.owner, r.plan]));
+}
+
+/**
+ * Admin only: move an account between Free and Enterprise. The database
+ * function does the work in one transaction: the plan, its history entry,
+ * and the account's gateway limits (Enterprise lifts a new account to the
+ * raised tier; Free undoes only a lift the plan made).
+ */
+export async function setPlan(owner, plan, by = null, note = null) {
+  if (!['free', 'enterprise'].includes(plan)) throw new Error('plan must be free or enterprise.');
+  const row = first(await rest('rpc/set_account_plan', { method: 'POST', body: { p_owner: owner, p_plan: plan, p_note: note, p_by: by } }));
+  if (!row) throw new Error('No account with that id.');
+  return row;
+}
+
+/** Plan changes for one account, newest first. */
+export async function planHistory(owner, { limit = 20 } = {}) {
+  const rows = await rest(
+    `account_plan_events?owner=eq.${encodeURIComponent(owner)}&select=plan,previous,note,changed_by,at&order=at.desc&limit=${Math.min(Math.max(limit, 1), 100)}`,
+  ).catch(() => []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+/* ---------- alert channels ---------- */
+
+const CHANNEL_PUBLIC = 'id,kind,name,url_hint,enabled,min_severity,only_exploited,failures,last_ok_at,last_error,created_at,updated_at';
+
+/** An account's channels, without their URLs or secrets. */
+export async function listChannels(owner) {
+  try {
+    const rows = await rest(`alert_channels?owner=eq.${encodeURIComponent(owner)}&select=${CHANNEL_PUBLIC}&order=created_at.asc`);
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    if (missingTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Server-side only: channels with their encrypted URL and secret, for sending. */
+export async function channelsForSending(owner, { id } = {}) {
+  const rows = await rest(
+    `alert_channels?owner=eq.${encodeURIComponent(owner)}${id ? `&id=eq.${encodeURIComponent(id)}` : '&enabled=is.true'}&select=${CHANNEL_PUBLIC},url_enc,secret_enc`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function countChannels(owner) {
+  return (await listChannels(owner)).length;
+}
+
+export async function createChannel(owner, ch) {
+  return first(
+    await rest('alert_channels', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: [{ owner, ...ch }],
+    }),
+  );
+}
+
+/** Update an account's own channel; null when it is not theirs. */
+export async function updateChannel(owner, id, patch) {
+  const rows = await rest(`alert_channels?owner=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(id)}&select=${CHANNEL_PUBLIC}`, {
+    method: 'PATCH',
+    prefer: 'return=representation',
+    body: { ...patch, updated_at: new Date().toISOString() },
+  });
+  return first(rows);
+}
+
+export async function deleteChannel(owner, id) {
+  const rows = await rest(`alert_channels?owner=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(id)}&select=id`, {
+    method: 'DELETE',
+    prefer: 'return=representation',
+  });
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+/** Record how a send went; a channel that keeps failing is switched off. */
+export async function recordDelivery(owner, channel, { ok, status, error, events, attempts, test = false }, { disableAfter = 10 } = {}) {
+  const failures = ok ? 0 : (channel.failures ?? 0) + 1;
+  await Promise.all([
+    rest('alert_deliveries', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: [{ channel_id: channel.id, owner, events, test, ok, http_status: status ?? null, error: error ? String(error).slice(0, 500) : null, attempts }],
+    }),
+    rest(`alert_channels?owner=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(channel.id)}`, {
+      method: 'PATCH',
+      prefer: 'return=minimal',
+      body: ok
+        ? { failures: 0, last_ok_at: new Date().toISOString(), last_error: null }
+        : {
+            failures,
+            last_error: String(error ?? `HTTP ${status}`).slice(0, 500),
+            ...(failures >= disableAfter && !test ? { enabled: false } : {}),
+          },
+    }),
+  ]);
+}
+
+export async function listDeliveries(owner, { limit = 30 } = {}) {
+  try {
+    const rows = await rest(
+      `alert_deliveries?owner=eq.${encodeURIComponent(owner)}&select=channel_id,events,test,ok,http_status,error,attempts,at&order=at.desc&limit=${Math.min(Math.max(limit, 1), 100)}`,
+    );
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    if (missingTable(error)) return [];
+    throw error;
+  }
+}
+
+/* ---------- alert state ---------- */
+
+const seenKey = (r) => [r.project, r.advisory, r.ecosystem, r.package, r.signal].join('\u0000');
+
+/** Signals already reported for an account, as a Set of keys; null if it has none yet. */
+export async function seenSignals(owner) {
+  const out = new Set();
+  let offset = 0;
+  for (;;) {
+    const rows = await rest(
+      `alert_seen?owner=eq.${encodeURIComponent(owner)}&select=project,advisory,ecosystem,package,signal&order=first_seen.asc&limit=1000&offset=${offset}`,
+    );
+    for (const r of rows ?? []) out.add(seenKey(r));
+    if (!rows || rows.length < 1000) break;
+    offset += 1000;
+  }
+  return out;
+}
+
+export { seenKey };
+
+/** Mark signals reported. Duplicates are ignored. */
+export async function markSeen(owner, rows) {
+  for (let i = 0; i < rows.length; i += 500) {
+    await rest('alert_seen?on_conflict=owner,project,advisory,ecosystem,package,signal', {
+      method: 'POST',
+      prefer: 'resolution=ignore-duplicates,return=minimal',
+      body: rows.slice(i, i + 500).map((r) => ({ owner, project: r.project, advisory: r.advisory, ecosystem: r.ecosystem, package: r.package, signal: r.signal })),
+    });
+  }
+}
+
 /** Key names by id, for labelling history rows "ci runner" rather than a uuid. */
 export async function keyLabels(owner) {
   const rows = await rest(`mcp_keys_public?owner=eq.${encodeURIComponent(owner)}&select=id,label`).catch(() => []);
@@ -528,6 +756,21 @@ export default {
   listScans,
   getDepSettings,
   setDepSettings,
+  listDecisions,
+  getPlan,
+  isEnterprise,
+  enterpriseOwners,
+  listPlans,
+  setPlan,
+  planHistory,
+  listChannels,
+  createChannel,
+  updateChannel,
+  deleteChannel,
+  listDeliveries,
+  setDecision,
+  clearDecision,
+  decisionHistory,
   scansWithPackages,
   scanPackages,
   getScan,

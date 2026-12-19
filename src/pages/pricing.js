@@ -23,6 +23,7 @@ const FREE = [
   ['The full feed', 'Every new CVE ranked by exploit evidence, with KEV deadlines, exploit links and EPSS. No account needed to browse.'],
   ['Dependency checks', '10 checks an hour, up to 2,000 packages each, from the browser, the CLI or CI.'],
   ['Your workspace', 'Projects, scan history, a feed of your own dependencies and the opt-in inventory.'],
+  ['Triage decisions', 'Mark findings not affected, fixed or risk accepted, with a reason and an end date, and export them as OpenVEX.'],
   ['MCP server', '60 calls an hour for Claude, Cursor, VS Code and Codex.'],
   ['API keys', 'For CI and headless agents, drawing on your account’s allowance.'],
   ['Community support', 'Through the public issue tracker.'],
@@ -30,6 +31,9 @@ const FREE = [
 
 const ENTERPRISE = [
   ['Everything in Free', ''],
+  ['Alerts in Slack, Teams or a webhook', 'Hear within the hour when a new advisory hits one of your packages, lands in CISA KEV, gets a public exploit, or an accepted risk is about to end.'],
+  ['Hourly dependency refresh', 'Every project you keep is re-matched against OSV.dev each hour, so your feed is current before anyone opens it.'],
+  ['Higher limits from day one', '600 MCP calls and 60 dependency checks an hour, raised further to match your volume.'],
   ['Limits set for your volume', 'MCP calls, dependency checks and API usage sized to your teams and pipelines.'],
   ['Onboarding with the team', 'Help wiring cvefeed into your CI, your agents and your triage process.'],
   ['Direct support', 'A named contact instead of the public tracker.'],

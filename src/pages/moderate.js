@@ -8,9 +8,9 @@
  */
 import { escapeHtml, layout } from './layout.js';
 
-export function moderatePage({ canonical, assetVersion, enabled }) {
+export function moderatePage({ canonical, base, assetVersion, enabled }) {
   const body = `<article class="doc">
-    <nav class="crumbs"><a href="/feed">Feed</a> <span>/</span> <span>Moderate</span></nav>
+    <nav class="crumbs"><a href="${escapeHtml(base)}">Admin</a> <span>/</span> <span>Moderate</span></nav>
     <h1>Review submissions</h1>
 
     ${
@@ -37,14 +37,12 @@ export function moderatePage({ canonical, assetVersion, enabled }) {
     var list = document.getElementById('mod-list');
     if (!tokenEl) return;
 
-    // Prefill from ?token= for convenience, then scrub it from the URL bar.
-    var m = location.search.match(/[?&]token=([^&]+)/);
-    if (m) { tokenEl.value = decodeURIComponent(m[1]); history.replaceState(null, '', location.pathname); }
+    var BASE = ${JSON.stringify(base)};
 
     function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 
     function act(id, action, token) {
-      return fetch('/api/pocs/' + encodeURIComponent(id) + '/' + action, {
+      return fetch(BASE + '/api/pocs/' + encodeURIComponent(id) + '/' + action, {
         method: 'POST', headers: { 'x-moderation-token': token },
       }).then(function (r) { return r.ok; });
     }
@@ -80,7 +78,7 @@ export function moderatePage({ canonical, assetVersion, enabled }) {
       var token = tokenEl.value.trim();
       if (!token) { status.textContent = 'Enter the moderation token.'; return; }
       status.textContent = 'Loading…';
-      fetch('/api/pocs/pending', { headers: { 'x-moderation-token': token } })
+      fetch(BASE + '/api/pocs/pending', { headers: { 'x-moderation-token': token } })
         .then(function (r) {
           if (r.status === 401) { status.textContent = 'Invalid token.'; return null; }
           if (!r.ok) { status.textContent = 'Could not load.'; return null; }
