@@ -25,6 +25,100 @@ const LOGOS = [
   { file: 'filmypopcorn.svg', name: 'Filmy Popcorn', w: 168, h: 18 },
 ];
 
+/* ---------- watch and alert ---------- */
+
+// Integration marks. Slack's is its published four-colour mark; Teams and the
+// webhook get plain drawn badges rather than a copied logo file. They say
+// where an alert can go, nothing more.
+const SLACK_MARK = `<svg viewBox="0 0 54 54" width="20" height="20" aria-hidden="true"><path fill="#36C5F0" d="M19.712.133a5.381 5.381 0 0 0-5.376 5.387 5.381 5.381 0 0 0 5.376 5.386h5.376V5.52A5.381 5.381 0 0 0 19.712.133m0 14.365H5.376A5.381 5.381 0 0 0 0 19.884a5.381 5.381 0 0 0 5.376 5.387h14.336a5.381 5.381 0 0 0 5.376-5.387 5.381 5.381 0 0 0-5.376-5.386"/><path fill="#2EB67D" d="M53.76 19.884a5.381 5.381 0 0 0-5.376-5.386 5.381 5.381 0 0 0-5.376 5.386v5.387h5.376a5.381 5.381 0 0 0 5.376-5.387m-14.336 0V5.52A5.381 5.381 0 0 0 34.048.133a5.381 5.381 0 0 0-5.376 5.387v14.364a5.381 5.381 0 0 0 5.376 5.387 5.381 5.381 0 0 0 5.376-5.387"/><path fill="#ECB22E" d="M34.048 54a5.381 5.381 0 0 0 5.376-5.387 5.381 5.381 0 0 0-5.376-5.386h-5.376v5.386A5.381 5.381 0 0 0 34.048 54m0-14.365h14.336a5.381 5.381 0 0 0 5.376-5.386 5.381 5.381 0 0 0-5.376-5.387H34.048a5.381 5.381 0 0 0-5.376 5.387 5.381 5.381 0 0 0 5.376 5.386"/><path fill="#E01E5A" d="M0 34.249a5.381 5.381 0 0 0 5.376 5.386 5.381 5.381 0 0 0 5.376-5.386v-5.387H5.376A5.381 5.381 0 0 0 0 34.25m14.336-.001v14.364A5.381 5.381 0 0 0 19.712 54a5.381 5.381 0 0 0 5.376-5.387V34.25a5.381 5.381 0 0 0-5.376-5.387 5.381 5.381 0 0 0-5.376 5.387"/></svg>`;
+const TEAMS_MARK = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="18.2" cy="6.2" r="2.6" fill="#7B83EB"/><rect x="13.5" y="9.6" width="9.5" height="8.6" rx="2.6" fill="#7B83EB"/><circle cx="11.6" cy="4.6" r="3.2" fill="#5059C9"/><rect x="1" y="6.4" width="13.6" height="13.6" rx="2.4" fill="#4B53BC"/><path d="M4.4 9.8h6.8v1.9H8.8v6.1H6.8v-6.1H4.4z" fill="#fff"/></svg>`;
+const HOOK_MARK = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1C2130"/><g fill="none" stroke="#9DB4FF" stroke-width="1.8" stroke-linecap="round"><path d="M9.2 8.6a3.1 3.1 0 1 1 4.4 2.8l2.6 4.5"/><path d="M7.9 17.6a3.1 3.1 0 1 1 0-4.6h5.3"/><path d="M16.2 18.6a3.1 3.1 0 1 1 1.8-5.3"/></g></svg>`;
+const GH_SMALL = `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="${BRAND_PATHS.github}"/></svg>`;
+
+/** The packages in the example project; one of them is about to go bad. */
+const WATCHED = [
+  ['react', '18.3.1'],
+  ['express', '4.21.2'],
+  ['next', '14.2.3', true],
+  ['axios', '1.7.9'],
+  ['zod', '3.24.1'],
+];
+
+const WATCH_SECTION = `<section class="home-sec hw hw-top" aria-labelledby="hw-title">
+      <div class="hw-copy">
+        <p class="home-eyebrow">Watch and alert <span class="hw-plan">Enterprise</span></p>
+        <h2 id="hw-title" class="home-h2 hw-h2">Your dependencies, watched every hour. <span>Alerts land where your team already works.</span></h2>
+        <p class="home-body">Scan a project once and cvefeed keeps watching it. When an advisory, a CISA KEV listing or new exploit code lands on a version you actually run, it tells you once, in the channel you choose, with the fix.</p>
+        <ol class="hw-steps">
+          <li><b>Scan once</b><span>From CI, the CLI or a pasted lockfile. With the inventory on we keep package names and versions, never the file.</span></li>
+          <li><b>Re-checked every hour</b><span>Against new advisories, CISA KEV, public exploit code, EPSS and CISA SSVC.</span></li>
+          <li><b>Told once, where you work</b><span>Each change alerts one time. Findings you marked not affected stay quiet.</span></li>
+        </ol>
+        <ul class="hw-dest" aria-label="Where alerts can go">
+          <li>${SLACK_MARK}<span>Slack</span></li>
+          <li>${TEAMS_MARK}<span>Microsoft Teams</span></li>
+          <li>${HOOK_MARK}<span>Signed webhook</span></li>
+        </ul>
+        <div class="hm-actions">
+          <a class="btn home-btn" href="/account/alerts" data-when="in">Set up alerts</a>
+          <a class="btn home-btn" href="/pricing" data-when="out">See Enterprise</a>
+          <a class="home-text-link" href="/feed?mine=1" data-when="in">Open My dependencies →</a>
+          <a class="home-text-link" href="/docs/inventory" data-when="out">How watching works →</a>
+        </div>
+      </div>
+
+      <div class="hw-stage" aria-hidden="true">
+        <div class="hw-watch">
+          <div class="hw-watch-head">
+            <span class="hw-repo">${GH_SMALL}acme/web</span>
+            <span class="hw-live"><span class="hw-live-dot"></span>Watching</span>
+          </div>
+          <div class="hw-watch-sub">package-lock.json · 1,284 packages · checked hourly</div>
+          <ul class="hw-pkgs">
+            ${WATCHED.map(([name, ver, hit]) => `<li${hit ? ' class="hw-hit"' : ''}><span class="hw-pkg">${name}<i>@${ver}</i></span><span class="hw-ok">No known exploit</span>${hit ? '<span class="hw-bad">Public exploit</span>' : ''}</li>`).join('')}
+          </ul>
+          <span class="hw-scan"></span>
+          <div class="hw-watch-foot"><span class="mono">CVE-2025-29927</span> matched <span class="mono">next@14.2.3</span></div>
+        </div>
+
+        <svg class="hw-wires" viewBox="0 0 80 300" preserveAspectRatio="none">
+          <path class="hw-wire" d="M0 150 C 40 150, 40 52, 80 52"/>
+          <path class="hw-wire" d="M0 150 C 40 150, 40 150, 80 150"/>
+          <path class="hw-wire" d="M0 150 C 40 150, 40 248, 80 248"/>
+          <path class="hw-pulse hw-p1" d="M0 150 C 40 150, 40 52, 80 52"/>
+          <path class="hw-pulse hw-p2" d="M0 150 C 40 150, 40 150, 80 150"/>
+          <path class="hw-pulse hw-p3" d="M0 150 C 40 150, 40 248, 80 248"/>
+        </svg>
+
+        <div class="hw-out">
+          <div class="hw-card hw-slack">
+            <div class="hw-card-head">${SLACK_MARK}<b>#security-alerts</b><span>Slack</span></div>
+            <div class="hw-msg">
+              <span class="hw-app">cvefeed <i>APP</i></span>
+              <strong>1 finding needs a look</strong>
+              <p><u>CVE-2025-29927</u> · Public exploit available</p>
+              <p><code>next@14.2.3</code> in <b>acme/web</b> · critical 9.1 · fix: 14.2.25</p>
+            </div>
+          </div>
+          <div class="hw-card hw-teams">
+            <div class="hw-card-head">${TEAMS_MARK}<b>Security · Alerts</b><span>Teams</span></div>
+            <div class="hw-msg">
+              <strong>1 finding needs a look</strong>
+              <p><u>CVE-2025-29927</u> · next@14.2.3 in acme/web</p>
+              <span class="hw-teams-btn">Open My dependencies</span>
+            </div>
+          </div>
+          <div class="hw-card hw-hook">
+            <div class="hw-card-head">${HOOK_MARK}<b>POST acme.dev/hooks</b><span class="hw-200">200 OK</span></div>
+            <pre class="hw-json"><span class="t-dim">X-CVEfeed-Signature: t=1734700000,v1=9f2c…</span>
+{ <span class="t-acc">"type"</span>: "cvefeed.alert",
+  <span class="t-acc">"signals"</span>: ["exploit_published"],
+  <span class="t-acc">"package"</span>: "next", <span class="t-acc">"fixedBy"</span>: "14.2.25" }</pre>
+          </div>
+        </div>
+      </div>
+    </section>`;
+
 /** The four screens of the hero tour. */
 const TOUR = [
   { id: 'workspace', tab: 'Your workspace', sub: 'Every project, ranked by what is exploited' },
@@ -273,7 +367,15 @@ Two to patch first, both with public exploit code:
           <a class="home-gh" href="${CLIENT_REPO}" rel="noopener">${GITHUB_MARK}<span>The CLI and GitHub Action are open source: <strong>d0gra/cvefeed-client</strong></span></a>
         </div>
       </div>
-      <section class="home-try" id="try" aria-labelledby="home-try-title">
+      ${WATCH_SECTION}
+      <div class="home-tour">
+        <div class="home-tabs" role="tablist" aria-label="Product tour">${tabs}</div>
+        ${panels}
+      </div>
+      ${logos}
+    </section>
+
+    <section class="home-sec home-try" id="try" aria-labelledby="home-try-title">
         <form class="home-try-form" id="home-try-form">
           <div class="home-try-head">
             <label id="home-try-title" for="home-try-input"><strong>Check a lockfile now</strong><span>No account needed, and nothing is saved.</span></label>
@@ -292,12 +394,6 @@ Two to patch first, both with public exploit code:
         </form>
         <div class="home-try-result" id="home-try-result" hidden></div>
       </section>
-      <div class="home-tour">
-        <div class="home-tabs" role="tablist" aria-label="Product tour">${tabs}</div>
-        ${panels}
-      </div>
-      ${logos}
-    </section>
 
     ${story}
     ${due}
@@ -377,6 +473,15 @@ Two to patch first, both with public exploit code:
         if (d) { e.preventDefault(); show(tabs[(i + d + tabs.length) % tabs.length], true); }
       });
     });
+  })();
+  // The watch-and-alert animation runs only while it is on screen.
+  (function () {
+    var stage = document.querySelector('.hw-stage');
+    if (!stage || !window.IntersectionObserver) return;
+    stage.classList.add('js-anim');
+    new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { stage.classList.toggle('is-on', e.isIntersecting); });
+    }, { threshold: 0.35 }).observe(stage);
   })();
   </script>`;
 

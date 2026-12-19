@@ -1912,3 +1912,147 @@ kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--line-
 /* With the panel open, the fix and the project count are in the panel. */
 .fx-split.has-panel .fx-table .c-fix, .fx-split.has-panel .fx-table .c-n { display: none; }
 .fx-split.has-panel .ff-finding { min-width: 180px; }
+
+/* ---------- home: watch and alert ---------- */
+
+.hw.hw-top { margin-top: 64px; }
+.hw { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; }
+.hw-plan { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: #DDE5FF; background: rgba(124, 156, 255, .14); border: 1px solid rgba(124, 156, 255, .35); vertical-align: 1px; }
+.hw-steps { list-style: none; margin: 28px 0 0; padding: 0; display: grid; gap: 16px; counter-reset: hw; }
+.hw-steps li { position: relative; padding-left: 40px; counter-increment: hw; }
+.hw-steps li::before {
+  content: counter(hw); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 8px;
+  display: grid; place-items: center; font: 600 12px var(--mono); color: var(--link); background: var(--raised); border: 1px solid var(--line-2);
+}
+.hw-steps b { display: block; font-size: 14px; font-weight: 600; color: var(--text); }
+.hw-steps span { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.hw-dest { list-style: none; margin: 28px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-dest li { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 9px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line-2); font-size: 13px; color: var(--text-2); }
+
+/* The stage: a watched project on the left, wires, and where the alert lands. */
+.hw-stage {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1.08fr); align-items: stretch;
+  padding: 28px; border-radius: 16px; border: 1px solid var(--line);
+  background:
+    radial-gradient(600px 300px at 20% 0%, rgba(124, 156, 255, .08), transparent 60%),
+    radial-gradient(500px 260px at 100% 100%, rgba(255, 93, 93, .05), transparent 60%),
+    var(--sunk);
+  overflow: hidden;
+}
+.hw-stage::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(rgba(255, 255, 255, .05) 1px, transparent 1px); background-size: 18px 18px;
+  mask-image: linear-gradient(180deg, #000, transparent 85%);
+}
+
+.hw-watch {
+  position: relative; align-self: center; z-index: 1; padding: 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 20px 40px rgba(0, 0, 0, .35); overflow: hidden;
+}
+.hw-watch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hw-repo { display: inline-flex; align-items: center; gap: 7px; font: 500 13px var(--mono); color: var(--text); }
+.hw-repo svg { color: var(--muted); }
+.hw-live { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--low-text); }
+.hw-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--low); box-shadow: 0 0 0 3px rgba(92, 200, 168, .18); }
+.hw-watch-sub { margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+.hw-pkgs { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }
+.hw-pkgs li {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 10px;
+  border-radius: 8px; background: var(--raised); border: 1px solid transparent; font-size: 12px;
+}
+.hw-pkg { font: 500 12px var(--mono); color: var(--text-2); white-space: nowrap; }
+.hw-pkg i { font-style: normal; color: var(--faint); }
+.hw-ok { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.hw-bad { display: none; font-size: 11px; font-weight: 600; color: var(--crit-text); white-space: nowrap; }
+/* The finished state, which is also what shows without animation. */
+.hw-pkgs li.hw-hit { background: rgba(255, 93, 93, .08); border-color: rgba(255, 93, 93, .35); }
+.hw-pkgs li.hw-hit .hw-ok { display: none; }
+.hw-pkgs li.hw-hit .hw-bad { display: inline; }
+.hw-watch-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+.hw-watch-foot .mono { color: var(--text-2); font-size: 11px; }
+.hw-scan { position: absolute; left: 0; right: 0; top: 64px; height: 40px; pointer-events: none; opacity: 0; background: linear-gradient(180deg, transparent, rgba(124, 156, 255, .16), transparent); border-bottom: 1px solid rgba(124, 156, 255, .5); }
+
+.hw-wires { width: 100%; height: 100%; overflow: visible; }
+.hw-wire { fill: none; stroke: var(--line-3); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-dasharray: 3 4; }
+.hw-pulse { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linecap: round; opacity: 0; filter: drop-shadow(0 0 4px rgba(124, 156, 255, .9)); }
+
+.hw-out { position: relative; z-index: 1; display: grid; gap: 12px; align-content: center; min-width: 0; }
+.hw-card, .hw-watch { min-width: 0; }
+.hw-h2 span { color: var(--muted); }
+.hw-card { padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 16px 32px rgba(0, 0, 0, .3); }
+.hw-card-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.hw-card-head svg { width: 16px; height: 16px; flex: none; }
+.hw-card-head b { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hw-card-head > span { margin-left: auto; font-size: 11px; color: var(--faint); }
+.hw-msg { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--line-3); font-size: 12px; line-height: 1.5; color: var(--muted); }
+.hw-slack .hw-msg { border-left-color: #E01E5A; }
+.hw-teams .hw-msg { border-left-color: #7B83EB; }
+.hw-msg strong { display: block; color: var(--text); font-size: 12.5px; }
+.hw-msg p { margin: 2px 0 0; }
+.hw-msg u { text-decoration: none; color: var(--link); font-family: var(--mono); font-size: 11.5px; }
+.hw-msg code { font: 11.5px var(--mono); color: var(--text-2); background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+.hw-msg b { color: var(--text-2); font-weight: 600; }
+.hw-app { display: block; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.hw-app i { font-style: normal; font-size: 9px; font-weight: 600; padding: 1px 4px; margin-left: 4px; border-radius: 3px; background: var(--line-2); color: var(--muted); vertical-align: 1px; }
+.hw-teams-btn { display: inline-block; margin-top: 8px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line-3); font-size: 11.5px; color: var(--text-2); }
+.hw-200 { color: var(--low-text) !important; font: 600 11px var(--mono) !important; white-space: nowrap; flex: none; }
+.hw-json { margin: 8px 0 0; padding: 9px 10px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); font: 11px/1.55 var(--mono); color: var(--text-2); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+
+/* The loop: scan, a package goes bad, the alert travels, three places light
+   up, hold, reset. Only once the page script has seen the stage on screen;
+   without it, or with reduced motion, the finished state above stands. */
+@media (prefers-reduced-motion: no-preference) {
+  .hw-stage.js-anim { --hw: 12s; }
+  .hw-stage.js-anim .hw-scan,
+  .hw-stage.js-anim .hw-hit,
+  .hw-stage.js-anim .hw-hit .hw-ok,
+  .hw-stage.js-anim .hw-hit .hw-bad,
+  .hw-stage.js-anim .hw-watch-foot,
+  .hw-stage.js-anim .hw-pulse,
+  .hw-stage.js-anim .hw-card,
+  .hw-stage.js-anim .hw-200,
+  .hw-stage.js-anim .hw-live-dot { animation-duration: var(--hw); animation-iteration-count: infinite; animation-play-state: paused; animation-fill-mode: both; }
+  .hw-stage.js-anim.is-on * { animation-play-state: running !important; }
+
+  .hw-stage.js-anim .hw-scan { animation-name: hw-scan; animation-timing-function: linear; }
+  .hw-stage.js-anim .hw-hit { animation-name: hw-hit; }
+  .hw-stage.js-anim .hw-hit .hw-ok { display: inline; animation-name: hw-ok; }
+  .hw-stage.js-anim .hw-hit .hw-bad { position: absolute; right: 10px; animation-name: hw-bad; }
+  .hw-stage.js-anim .hw-watch-foot { animation-name: hw-foot; }
+  .hw-stage.js-anim .hw-pulse { stroke-dasharray: 18 400; animation-timing-function: cubic-bezier(.5, 0, .3, 1); }
+  .hw-stage.js-anim .hw-p1 { animation-name: hw-p1; }
+  .hw-stage.js-anim .hw-p2 { animation-name: hw-p2; }
+  .hw-stage.js-anim .hw-p3 { animation-name: hw-p3; }
+  .hw-stage.js-anim .hw-slack { animation-name: hw-in1; }
+  .hw-stage.js-anim .hw-teams { animation-name: hw-in2; }
+  .hw-stage.js-anim .hw-hook { animation-name: hw-in3; }
+  .hw-stage.js-anim .hw-200 { animation-name: hw-200; }
+  .hw-stage.js-anim .hw-live-dot { animation: hw-breathe 2s ease-in-out infinite paused; }
+}
+@keyframes hw-scan { 0%, 1% { opacity: 0; transform: translateY(0); } 3% { opacity: 1; } 20% { opacity: 1; transform: translateY(178px); } 22%, 100% { opacity: 0; transform: translateY(178px); } }
+@keyframes hw-hit {
+  0%, 17% { background: var(--raised); border-color: transparent; box-shadow: none; }
+  19% { background: rgba(255, 93, 93, .16); border-color: rgba(255, 93, 93, .6); box-shadow: 0 0 0 4px rgba(255, 93, 93, .12); }
+  24%, 90% { background: rgba(255, 93, 93, .08); border-color: rgba(255, 93, 93, .35); box-shadow: none; }
+  96%, 100% { background: var(--raised); border-color: transparent; }
+}
+@keyframes hw-ok { 0%, 17% { opacity: 1; } 18%, 94% { opacity: 0; } 97%, 100% { opacity: 1; } }
+@keyframes hw-bad { 0%, 17% { opacity: 0; transform: translateX(6px); } 20%, 90% { opacity: 1; transform: none; } 95%, 100% { opacity: 0; } }
+@keyframes hw-foot { 0%, 20% { opacity: 0; } 24%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+@keyframes hw-p1 { 0%, 24% { opacity: 0; stroke-dashoffset: 18; } 25% { opacity: 1; } 33% { opacity: 1; stroke-dashoffset: -150; } 34%, 100% { opacity: 0; stroke-dashoffset: -150; } }
+@keyframes hw-p2 { 0%, 28% { opacity: 0; stroke-dashoffset: 18; } 29% { opacity: 1; } 37% { opacity: 1; stroke-dashoffset: -120; } 38%, 100% { opacity: 0; stroke-dashoffset: -120; } }
+@keyframes hw-p3 { 0%, 32% { opacity: 0; stroke-dashoffset: 18; } 33% { opacity: 1; } 41% { opacity: 1; stroke-dashoffset: -150; } 42%, 100% { opacity: 0; stroke-dashoffset: -150; } }
+@keyframes hw-in1 { 0%, 31% { opacity: .18; transform: translateX(-6px) scale(.98); border-color: var(--line); } 34% { opacity: 1; transform: none; border-color: rgba(224, 30, 90, .55); } 44%, 90% { opacity: 1; transform: none; border-color: var(--line-2); } 96%, 100% { opacity: .18; } }
+@keyframes hw-in2 { 0%, 35% { opacity: .18; transform: translateX(-6px) scale(.98); border-color: var(--line); } 38% { opacity: 1; transform: none; border-color: rgba(123, 131, 235, .6); } 48%, 90% { opacity: 1; transform: none; border-color: var(--line-2); } 96%, 100% { opacity: .18; } }
+@keyframes hw-in3 { 0%, 39% { opacity: .18; transform: translateX(-6px) scale(.98); border-color: var(--line); } 42% { opacity: 1; transform: none; border-color: rgba(124, 156, 255, .6); } 52%, 90% { opacity: 1; transform: none; border-color: var(--line-2); } 96%, 100% { opacity: .18; } }
+@keyframes hw-200 { 0%, 45% { opacity: 0; } 48%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+@keyframes hw-breathe { 0%, 100% { box-shadow: 0 0 0 3px rgba(92, 200, 168, .18); } 50% { box-shadow: 0 0 0 6px rgba(92, 200, 168, .04); } }
+
+@media (max-width: 1100px) {
+  .hw { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+}
+@media (max-width: 720px) {
+  .hw-stage { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; }
+  .hw-wires { display: none; }
+}
+@media (max-width: 720px) { .hw.hw-top { margin-top: 40px; } }
