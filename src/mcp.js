@@ -297,7 +297,7 @@ export const TOOLS = [
     description:
       'Check a project\u2019s dependencies for known vulnerabilities, by exact version, and say ' +
       'which of them anyone could actually exploit. Pass a list of packages, or paste a manifest ' +
-      'or lockfile (package.json, package-lock.json, yarn.lock, requirements.txt, poetry.lock, ' +
+      'or lockfile (package.json, package-lock.json, yarn.lock, pnpm-lock.yaml, requirements.txt, poetry.lock, ' +
       'go.mod, Cargo.lock, Gemfile.lock, composer.lock) and it is parsed for you. Version ranges ' +
       'come from OSV.dev, which the ecosystems publish into, so this matches coordinates rather ' +
       'than words - use it instead of search_cves whenever the question is about installed ' +

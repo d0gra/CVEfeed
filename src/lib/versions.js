@@ -408,4 +408,214 @@ export function planUpgrade(ecosystem, version, advisories) {
   };
 }
 
-export default { compare, isComparable, majorOf, isAffected, fixFor, planUpgrade };
+/* ---------- range specifiers ---------- */
+
+/**
+ * Does a dependency's declared range admit `version`? true | false | null.
+ *
+ * The range is what a parent package asks for (`^6.10.0`, `>=7.1.2,<9`,
+ * `~> 2.0`), in its ecosystem's own grammar: npm's node-semver, Composer's,
+ * PEP 440 (with poetry's ^ and ~), and RubyGems'. Null means the range could
+ * not be read - a git URL, a dist-tag, a workspace link - and is never taken
+ * as either answer. Every grammar is lowered to sets of comparators (OR of
+ * ANDs) and checked with compare(), so ordering stays each ecosystem's own.
+ */
+export function satisfies(ecosystem, version, spec) {
+  const range = String(spec ?? '').trim();
+  if (!isComparable(ecosystem, version)) return null;
+  let sets;
+  try {
+    if (ecosystem === 'npm') sets = npmSets(range);
+    else if (ecosystem === 'Packagist') sets = composerSets(range);
+    else if (ecosystem === 'PyPI') sets = pep440Sets(range);
+    else if (ecosystem === 'RubyGems') sets = gemSets(range);
+    else if (SEMVER_LIKE.has(ecosystem)) sets = npmSets(range);
+    else return null;
+  } catch {
+    return null;
+  }
+  if (!sets) return null;
+  // node-semver: a prerelease only matches a set naming the same release.
+  const pre = ecosystem === 'npm' && /^v?\d+\.\d+\.\d+-/.test(String(version));
+  let unknown = false;
+  for (const set of sets) {
+    if (pre && !set.some(([, v]) => /-/.test(v) && compare(ecosystem, String(v).split('-')[0], String(version).split('-')[0]) === 0)) continue;
+    let ok = true;
+    for (const [op, v] of set) {
+      const c = compare(ecosystem, version, v);
+      if (c === null) {
+        ok = null;
+        break;
+      }
+      const pass = op === '>=' ? c >= 0 : op === '>' ? c > 0 : op === '<=' ? c <= 0 : op === '<' ? c < 0 : op === '!=' ? c !== 0 : c === 0;
+      if (!pass) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok === true) return true;
+    if (ok === null) unknown = true;
+  }
+  return unknown ? null : false;
+}
+
+/** "1.2.x" -> { parts: [1, 2], rest: '' }; wildcards end the parts. */
+function partial(text) {
+  const m = String(text).trim().replace(/^[=v]+/i, '').match(/^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:\.(\d+))?([-+.].*|[a-z].*)?$/i);
+  if (!m) throw new Error('unreadable');
+  const parts = [];
+  for (const p of [m[1], m[2], m[3], m[4]]) {
+    if (p === undefined || /^[xX*]$/.test(p)) break;
+    parts.push(Number(p));
+  }
+  return { parts, rest: m[5] ?? '' };
+}
+const ver = (parts, n = 3) => [...parts, 0, 0, 0, 0].slice(0, Math.max(n, parts.length)).join('.');
+/** The version just past every one that starts with parts[0..i]. */
+const bumpAt = (parts, i) => ver([...parts.slice(0, i), parts[i] + 1]);
+
+/** Bounds for a caret: the leftmost non-zero part may not change (^0.0 and ^0 keep what they name). */
+function caret(parts, rest, upperSuffix) {
+  if (!parts.length) return [['>=', '0.0.0']];
+  const nonZero = parts.findIndex((p) => p !== 0);
+  const i = nonZero === -1 ? parts.length - 1 : nonZero;
+  return [['>=', ver(parts) + rest], ['<', bumpAt(parts, i) + upperSuffix]];
+}
+
+/** Bounds for a tilde: npm/poetry fix the minor when given; Composer fixes all but the last part. */
+function tilde(parts, rest, upperSuffix, composer = false) {
+  if (!parts.length) return [['>=', '0.0.0']];
+  const lower = ['>=', ver(parts) + rest];
+  const i = composer ? Math.max(0, parts.length - 2) : parts.length >= 2 ? 1 : 0;
+  return [lower, ['<', bumpAt(parts, i) + upperSuffix]];
+}
+
+/** A bare or operator comparator with partials and wildcards, as node-semver desugars it. */
+function primitive(op, text, upperSuffix) {
+  const { parts, rest } = partial(text);
+  if (!parts.length) return op === '<' || op === '>' ? [['<', '0.0.0-0']] : [];
+  const full = parts.length >= 3;
+  switch (op) {
+    case '':
+    case '=':
+    case '==':
+      return full ? [['=', ver(parts) + rest]] : [['>=', ver(parts)], ['<', bumpAt(parts, parts.length - 1) + upperSuffix]];
+    case '>':
+      return full ? [['>', ver(parts) + rest]] : [['>=', bumpAt(parts, parts.length - 1)]];
+    case '>=':
+      return [['>=', ver(parts) + (full ? rest : '')]];
+    case '<':
+      return [['<', ver(parts) + (full ? rest : upperSuffix)]];
+    case '<=':
+      return full ? [['<=', ver(parts) + rest]] : [['<', bumpAt(parts, parts.length - 1) + upperSuffix]];
+    case '!=':
+      return [['!=', ver(parts) + rest]];
+    default:
+      throw new Error('operator');
+  }
+}
+
+function npmSets(range) {
+  const r = range.replace(/^npm:(?:@[^/@]+\/)?[^@]+@/, '');
+  if (/^(?:[a-z+]+:|github:|git\b|https?:|file:|link:|workspace:)/i.test(r) || /\//.test(r)) return null;
+  if (r === '' || r === '*' || /^x$/i.test(r)) return [[]];
+  if (!/^[\s\d.xX*^~<>=|v,a-z+-]+$/i.test(r)) return null;
+  // A word that is not part of a version is a dist-tag ("latest", "next").
+  if (/^[a-z]+$/i.test(r)) return null;
+  return r.split('||').map((set) => {
+    const s = set.trim();
+    const hyphen = s.match(/^(\S+)\s+-\s+(\S+)$/);
+    if (hyphen) return [...primitive('>=', hyphen[1], '-0'), ...primitive('<=', hyphen[2], '-0')];
+    if (!s) return [];
+    return s
+      .replace(/(\^|~>?|[<>]=?|=)\s+/g, '$1')
+      .split(/\s+/)
+      .flatMap((tok) => {
+        const m = tok.match(/^(\^|~>?|[<>]=?|=)?(.+)$/);
+        const { parts, rest } = partial(m[2]);
+        if (m[1] === '^') return caret(parts, rest, '-0');
+        if (m[1] === '~' || m[1] === '~>') return tilde(parts, rest, '-0');
+        return primitive(m[1] ?? '', m[2], '-0');
+      });
+  });
+}
+
+function composerSets(range) {
+  const r = range.replace(/@(?:dev|alpha|beta|RC|stable)\b/gi, '').trim();
+  if (/^dev-|\bdev-|^self\.version$/i.test(r)) return null;
+  if (r === '' || r === '*') return [[]];
+  return r.split(/\s*\|\|?\s*/).map((set) => {
+    const s = set.trim();
+    const hyphen = s.match(/^(\S+)\s+-\s+(\S+)$/);
+    if (hyphen) return [...primitive('>=', hyphen[1], ''), ...primitive('<=', hyphen[2], '')];
+    return s
+      .replace(/(\^|~|[<>!]=?|==?)\s+/g, '$1')
+      .split(/\s*,\s*|\s+/)
+      .filter(Boolean)
+      .flatMap((tok) => {
+        const m = tok.match(/^(\^|~|[<>!]=?|==?)?(.+)$/);
+        const { parts, rest } = partial(m[2]);
+        if (m[1] === '^') return caret(parts, rest, '');
+        if (m[1] === '~') return tilde(parts, rest, '', true);
+        return primitive(m[1] ?? '', m[2], '');
+      });
+  });
+}
+
+function pep440Sets(range) {
+  const r = range.split(';')[0].trim();
+  if (r === '' || r === '*') return [[]];
+  if (/[@/]/.test(r)) return null;
+  return r.split('||').map((set) =>
+    set
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .flatMap((tok) => {
+        const m = tok.match(/^(~=|===?|!=|[<>]=?|\^|~)?\s*(.+)$/);
+        const op = m[1] ?? '==';
+        const text = m[2].trim();
+        if (op === '~=') {
+          const { parts } = partial(text);
+          if (parts.length < 2) throw new Error('~= needs two parts');
+          return [['>=', text], ['<', bumpAt(parts, parts.length - 2)]];
+        }
+        // Poetry writes ^ and ~ as npm does, without npm's prerelease floor.
+        if (op === '^') return caret(partial(text).parts, '', '');
+        if (op === '~') return tilde(partial(text).parts, '', '');
+        if ((op === '==' || op === '!=') && /\.\*$/.test(text)) {
+          const { parts } = partial(text);
+          const bounds = [['>=', ver(parts, parts.length)], ['<', bumpAt(parts, parts.length - 1)]];
+          if (op === '==') return bounds;
+          throw new Error('!= with a wildcard is not one set');
+        }
+        if (op === '===') return [['=', text]];
+        return [[op === '==' ? '=' : op, text]];
+      }),
+  );
+}
+
+function gemSets(range) {
+  const r = range.trim();
+  if (r === '' || r === '>= 0') return [[]];
+  return [
+    r
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .flatMap((tok) => {
+        const m = tok.match(/^(~>|[<>!]=?|=)?\s*(.+)$/);
+        const op = m[1] ?? '=';
+        const text = m[2].trim();
+        if (op === '~>') {
+          // ~> 2.2 is >= 2.2, < 3; ~> 2.2.0 is >= 2.2.0, < 2.3.
+          const { parts } = partial(text);
+          if (parts.length < 2) return [['>=', text]];
+          return [['>=', text], ['<', bumpAt(parts, parts.length - 2)]];
+        }
+        return [[op, text]];
+      }),
+  ];
+}
+
+export default { compare, isComparable, majorOf, isAffected, fixFor, planUpgrade, satisfies };

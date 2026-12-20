@@ -75,7 +75,7 @@ export function depsPage({ origin, canonical, assetVersion }) {
       }
       <label class="dep-label" for="dep-input">Your manifest or lockfile</label>
       <textarea id="dep-input" class="dep-input" spellcheck="false" rows="12"
-        placeholder="Paste package-lock.json, yarn.lock, requirements.txt, go.mod, Cargo.lock, Gemfile.lock, composer.lock&hellip;"></textarea>
+        placeholder="Paste package-lock.json, yarn.lock, pnpm-lock.yaml, requirements.txt, go.mod, Cargo.lock, Gemfile.lock, composer.lock&hellip;"></textarea>
 
       <div class="dep-controls">
         <button type="submit" id="dep-submit" class="dep-go">${

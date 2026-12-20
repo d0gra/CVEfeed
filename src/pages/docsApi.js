@@ -318,7 +318,7 @@ export const apiDependencies = ({ origin }) => ({
       html: `${endpoint('POST', '/api/dependencies/check', { auth: 'key' })}
 ${params([
   ['manifest', 'string', '', 'The text of a lockfile or manifest. Up to 4 MB. One of <code>manifest</code> or <code>packages</code> is required.'],
-  ['manifestType', 'string', 'detected', '<code>package-lock.json</code>, <code>yarn.lock</code>, <code>requirements.txt</code>, <code>poetry.lock</code>, <code>Pipfile.lock</code>, <code>go.mod</code>, <code>Cargo.lock</code>, <code>Gemfile.lock</code>, <code>composer.lock</code>, <code>package.json</code>, <code>npm-shrinkwrap.json</code>.'],
+  ['manifestType', 'string', 'detected', '<code>package-lock.json</code>, <code>yarn.lock</code>, <code>pnpm-lock.yaml</code>, <code>requirements.txt</code>, <code>poetry.lock</code>, <code>Pipfile.lock</code>, <code>go.mod</code>, <code>Cargo.lock</code>, <code>Gemfile.lock</code>, <code>composer.lock</code>, <code>package.json</code>, <code>npm-shrinkwrap.json</code>.'],
   ['packages', 'array', '', 'Packages as purls (<code>pkg:npm/lodash@4.17.15</code>), <code>"npm:lodash@4.17.15"</code>, or <code>{ name, ecosystem, version }</code>. Combined with <code>manifest</code> when both are sent.'],
   ['label', 'string', '', 'Project name in the dashboard, such as <code>acme/web/package-lock.json</code>. At most 120 characters.'],
   ['ci', 'object', '', '<code>{ provider, repo, ref, commit, runUrl }</code>, shown beside the run. <code>provider</code> is one of <code>github</code>, <code>gitlab</code>, <code>bitbucket</code>, <code>azure</code>, <code>circleci</code>, <code>jenkins</code>, <code>buildkite</code>, <code>git</code>.'],

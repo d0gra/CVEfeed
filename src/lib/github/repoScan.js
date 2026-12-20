@@ -18,7 +18,7 @@ import { githubRequest, installationToken } from './appAuth.js';
 // Directories whose lockfiles are not the project's own: installed copies,
 // vendored code and test fixtures.
 const SKIP_DIRS = new Set(['node_modules', 'vendor', 'bower_components', 'jspm_packages', 'third_party', 'fixtures', '__fixtures__', 'testdata']);
-const NPM_EXACT = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock']);
+const NPM_EXACT = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']);
 
 const dirOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseOf = (path) => path.slice(path.lastIndexOf('/') + 1);

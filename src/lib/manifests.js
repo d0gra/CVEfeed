@@ -81,6 +81,7 @@ export const MANIFEST_TYPES = {
   'package-lock.json': { ecosystem: 'npm', exact: true },
   'npm-shrinkwrap.json': { ecosystem: 'npm', exact: true },
   'yarn.lock': { ecosystem: 'npm', exact: true },
+  'pnpm-lock.yaml': { ecosystem: 'npm', exact: true },
   'requirements.txt': { ecosystem: 'PyPI', exact: true },
   'poetry.lock': { ecosystem: 'PyPI', exact: true },
   'Pipfile.lock': { ecosystem: 'PyPI', exact: true },
@@ -136,8 +137,23 @@ export function coerceVersion(specifier) {
  * path back to a direct dependency can be told.
  *
  * Entries that already say `direct` (go.mod, package.json) are left alone.
+ *
+ * What a fix needs on top of that, for each transitive entry:
+ *  - `parentEdges`: every entry that pulls it in, nearest first (at most
+ *    MAX_PARENTS), each with the range it asks for when the parser read one
+ *    into the parent's `ranges` (child id -> range specifier);
+ *  - `rootIndexes`: the direct dependencies its chains start from (at most
+ *    MAX_ROOTS), which are what the project can actually change.
+ * And for every entry, `dev`: true when only `devRoots` reach it. A parser
+ * that read the lockfile's own dev flag sets `dev` itself, and that stands.
  */
-export function relate(found, { roots, selves = [] } = {}) {
+export const MAX_PARENTS = 5;
+export const MAX_ROOTS = 3;
+// Roots are found by a walk from each direct dependency; past this many steps
+// a huge graph keeps the roots found so far rather than stalling the check.
+const ROOT_WALK_BUDGET = 2_000_000;
+
+export function relate(found, { roots, selves = [], devRoots } = {}) {
   const byId = new Map();
   found.forEach((entry, i) => {
     if (entry.id !== undefined && !byId.has(entry.id)) byId.set(entry.id, i);
@@ -154,6 +170,7 @@ export function relate(found, { roots, selves = [] } = {}) {
 
   const seen = new Set();
   const queue = [];
+  const order = []; // the order the walk took them: nearest the top first
   for (const i of start) {
     if (seen.has(i)) continue;
     seen.add(i);
@@ -165,8 +182,9 @@ export function relate(found, { roots, selves = [] } = {}) {
     seen.add(i);
     queue.push(i);
   }
-  while (queue.length) {
-    const i = queue.shift();
+  for (let head = 0; head < queue.length; head++) {
+    const i = queue[head];
+    order.push(i);
     for (const c of found[i].children ?? []) {
       const j = byId.get(c);
       if (j === undefined || seen.has(j)) continue;
@@ -182,6 +200,60 @@ export function relate(found, { roots, selves = [] } = {}) {
   found.forEach((entry, i) => {
     if (!seen.has(i) && entry.direct === undefined) entry.direct = null;
   });
+
+  // Every way in to a transitive entry, in walk order, so the first edge is
+  // the one that set parentIndex.
+  for (const i of order) {
+    if (self.has(i)) continue;
+    const ranges = found[i].ranges;
+    for (const c of found[i].children ?? []) {
+      const j = byId.get(c);
+      if (j === undefined || j === i || found[j].direct !== false) continue;
+      const edges = (found[j].parentEdges ??= []);
+      if (edges.length >= MAX_PARENTS || edges.some((e) => e.index === i)) continue;
+      const range = typeof ranges?.[c] === 'string' ? ranges[c].trim() : '';
+      edges.push(range ? { index: i, range } : { index: i });
+    }
+  }
+
+  // Dev-only: reached from dev roots and from nothing else.
+  if (devRoots) {
+    const dev = new Set(devRoots.map((id) => byId.get(id)).filter((i) => i !== undefined));
+    const prod = new Set();
+    const walk = [...start, ...self].filter((i) => !dev.has(i));
+    walk.forEach((i) => prod.add(i));
+    for (let head = 0; head < walk.length; head++) {
+      for (const c of found[walk[head]].children ?? []) {
+        const j = byId.get(c);
+        if (j === undefined || prod.has(j)) continue;
+        prod.add(j);
+        walk.push(j);
+      }
+    }
+    for (const i of order) if (found[i].dev === undefined && !self.has(i)) found[i].dev = !prod.has(i);
+  }
+
+  // The direct dependencies each transitive entry hangs from. Runtime ones
+  // first, so a dev tool does not take a slot a runtime root needs.
+  const directs = order.filter((i) => found[i].direct === true).sort((a, b) => Number(found[a].dev === true) - Number(found[b].dev === true));
+  let budget = ROOT_WALK_BUDGET;
+  for (const r of directs) {
+    const stack = [r];
+    const visited = new Set(stack);
+    while (stack.length && budget > 0) {
+      const i = stack.pop();
+      for (const c of found[i].children ?? []) {
+        budget -= 1;
+        const j = byId.get(c);
+        // A direct dependency is its own root; the walk stops there.
+        if (j === undefined || visited.has(j) || found[j].direct !== false) continue;
+        visited.add(j);
+        const rs = (found[j].rootIndexes ??= []);
+        if (rs.length < MAX_ROOTS) rs.push(r);
+        stack.push(j);
+      }
+    }
+  }
   return found;
 }
 
@@ -236,12 +308,33 @@ function parsePackageLock(text) {
     };
     const childrenOf = (path, entry, blocks) =>
       blocks.flatMap((block) => Object.keys(entry?.[block] ?? {})).map((name) => resolve(path, name)).filter(Boolean);
+    // The range each child is asked for at, keyed by the path it resolves to.
+    const rangesOf = (path, entry) => {
+      const ranges = {};
+      for (const block of NPM_DEP_BLOCKS) {
+        for (const [name, range] of Object.entries(entry?.[block] ?? {})) {
+          const to = resolve(path, name);
+          if (to && typeof range === 'string' && !(to in ranges)) ranges[to] = range;
+        }
+      }
+      return ranges;
+    };
 
     for (const [path, entry] of Object.entries(all)) {
       if (!path || !entry?.version || entry.link) continue;
       // "node_modules/a/node_modules/b" -> "b"; scopes keep their slash.
       const name = entry.name ?? path.split('node_modules/').pop();
-      if (name) found.push({ name, version: entry.version, id: path, children: childrenOf(path, entry, NPM_DEP_BLOCKS) });
+      if (name) {
+        found.push({
+          name,
+          version: entry.version,
+          id: path,
+          children: childrenOf(path, entry, NPM_DEP_BLOCKS),
+          ranges: rangesOf(path, entry),
+          // npm marks what only dev dependencies need; no flag is runtime.
+          dev: entry.dev === true,
+        });
+      }
     }
     // The project's own dependencies, and its workspaces' (paths outside
     // node_modules), are the direct ones.
@@ -256,7 +349,7 @@ function parsePackageLock(text) {
     for (const [name, entry] of Object.entries(deps ?? {})) {
       const id = `${scope}>${name}`;
       if (entry?.version && !/^(?:[a-z+]+:|github:)/i.test(entry.version)) {
-        found.push({ name, version: entry.version, id, scope: id, requires: Object.keys(entry.requires ?? {}) });
+        found.push({ name, version: entry.version, id, scope: id, requires: entry.requires ?? {}, dev: entry.dev === true });
       }
       if (entry?.dependencies) walk(entry.dependencies, id);
     }
@@ -264,20 +357,160 @@ function parsePackageLock(text) {
   walk(json?.dependencies, '');
   const ids = new Set(found.map((f) => f.id));
   for (const entry of found) {
-    entry.children = entry.requires
-      .map((name) => {
-        // Its own nested copy first, then each enclosing scope's.
-        for (let scope = entry.scope; ; scope = scope.slice(0, scope.lastIndexOf('>'))) {
-          if (ids.has(`${scope}>${name}`)) return `${scope}>${name}`;
-          if (!scope) return null;
+    entry.children = [];
+    entry.ranges = {};
+    for (const [name, range] of Object.entries(entry.requires)) {
+      // Its own nested copy first, then each enclosing scope's.
+      let to = null;
+      for (let scope = entry.scope; ; scope = scope.slice(0, scope.lastIndexOf('>'))) {
+        if (ids.has(`${scope}>${name}`)) {
+          to = `${scope}>${name}`;
+          break;
         }
-      })
-      .filter(Boolean);
+        if (!scope) break;
+      }
+      if (!to) continue;
+      entry.children.push(to);
+      if (typeof range === 'string') entry.ranges[to] = range;
+    }
     delete entry.requires;
     delete entry.scope;
   }
 
   return { found: relate(found), skipped: [] };
+}
+
+/**
+ * Just enough YAML for pnpm-lock.yaml: nested block mappings and scalars.
+ * Flow collections (`{integrity: ...}`) stay raw strings and block sequences
+ * are skipped, since nothing read from the lockfile is in either.
+ */
+function readYamlMappings(text) {
+  const root = {};
+  const stack = [{ indent: -1, obj: root }];
+  const unquote = (v) => {
+    const t = v.trim();
+    if (t.startsWith("'") && t.endsWith("'") && t.length > 1) return t.slice(1, -1).replace(/''/g, "'");
+    if (t.startsWith('"') && t.endsWith('"') && t.length > 1) return t.slice(1, -1).replace(/\\"/g, '"');
+    return t;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('- ') || line === '-') continue;
+    const indent = raw.length - raw.trimStart().length;
+    // A quoted key may hold a colon (a tarball URL); an unquoted one ends at
+    // the first ": " or at a trailing ":".
+    const m = line.match(/^('(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[^'"][^]*?):(?:\s+(.*))?$/);
+    if (!m) continue;
+    while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+    const parent = stack[stack.length - 1].obj;
+    const key = unquote(m[1]);
+    const value = (m[2] ?? '').replace(/\s+#.*$/, '');
+    if (value === '') {
+      const child = {};
+      parent[key] = child;
+      stack.push({ indent, obj: child });
+    } else {
+      parent[key] = unquote(value);
+    }
+  }
+  return root;
+}
+
+/**
+ * pnpm-lock.yaml, lockfile v5.x, v6 and v9.
+ *
+ * `importers` (or, in a v5/v6 single project, the top-level dependency
+ * blocks) are what the project asks for. Packages are keyed by name and
+ * version with any peer suffix: `/qs/6.10.0` (v5), `/qs@6.10.0(peer@1)` (v6),
+ * `qs@6.10.0` (v9, whose graph is under `snapshots`). Each package's
+ * dependencies are resolved versions, not ranges, so no ranges are kept.
+ * v5 and v6 flag what only dev dependencies need; v9 does not, so there it is
+ * worked out from which importer block each root sits in.
+ */
+function parsePnpmLock(text) {
+  // pnpm 10 may write a first document for its own tooling; the lockfile
+  // proper is the last one.
+  const docs = text
+    .split(/^---[ \t]*$/m)
+    .map(readYamlMappings)
+    .filter((d) => d && d.lockfileVersion !== undefined);
+  const doc = docs[docs.length - 1] ?? {};
+  const v5 = parseFloat(String(doc.lockfileVersion)) < 6;
+  const found = [];
+  const skipped = [];
+
+  // "qs@6.10.0(peer@1)" -> { name: "qs", ver: "6.10.0(peer@1)" }; v5 "qs/6.10.0_peer@1".
+  const splitKey = (key) => {
+    const k = String(key).replace(/^\//, '');
+    // v5 peers are written with "+" for "/", so the last slash ends the name.
+    if (v5) {
+      const at = k.lastIndexOf('/');
+      return at > 0 ? { name: k.slice(0, at), ver: k.slice(at + 1) } : null;
+    }
+    const base = k.replace(/\(.*$/, '');
+    const at = base.lastIndexOf('@');
+    return at > 0 ? { name: base.slice(0, at), ver: k.slice(at + 1) } : null;
+  };
+  // The version pnpm installed, without the peers it was resolved against.
+  const plain = (ver) => ver.replace(/\(.*$/, '').replace(/_.*$/, '');
+  // A dependency's value names its package: a version, an alias
+  // ("string-width@4.2.3" or "/string-width@4.2.3"), or a link.
+  const idOf = (name, value) => {
+    const v = String(value ?? '').trim();
+    if (!v || /^(?:link|file|workspace):/.test(v)) return null;
+    if (v.startsWith('/')) {
+      const s = splitKey(v);
+      return s ? `${s.name}@${s.ver}` : null;
+    }
+    if (/^@?[^@\d(][^@]*@/.test(v)) {
+      const s = splitKey(v);
+      return s ? `${s.name}@${s.ver}` : null;
+    }
+    return `${name}@${v}`;
+  };
+  const versionOf = (dep) => (dep && typeof dep === 'object' ? dep.version : dep);
+
+  const graph = doc.snapshots && typeof doc.snapshots === 'object' ? doc.snapshots : doc.packages;
+  for (const [key, entry] of Object.entries(graph ?? {})) {
+    const s = splitKey(key);
+    if (!s) continue;
+    const version = plain(s.ver);
+    if (!/^\d/.test(version)) {
+      skipped.push({ name: s.name, reason: 'Installed from a URL or git, not a registry version.' });
+      continue;
+    }
+    const children = [];
+    for (const block of ['dependencies', 'optionalDependencies']) {
+      for (const [name, value] of Object.entries(entry?.[block] ?? {})) {
+        const id = idOf(name, value);
+        if (id) children.push(id);
+      }
+    }
+    found.push({
+      name: s.name,
+      version,
+      id: `${s.name}@${s.ver}`,
+      children,
+      ...(typeof entry?.dev === 'boolean' || entry?.dev === 'true' || entry?.dev === 'false'
+        ? { dev: entry.dev === true || entry.dev === 'true' }
+        : {}),
+    });
+  }
+
+  const importers = doc.importers && typeof doc.importers === 'object' ? doc.importers : { '.': doc };
+  const prodRoots = new Set();
+  const devRoots = new Set();
+  for (const importer of Object.values(importers)) {
+    for (const block of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      for (const [name, dep] of Object.entries(importer?.[block] ?? {})) {
+        const id = idOf(name, versionOf(dep));
+        if (id) (block === 'devDependencies' ? devRoots : prodRoots).add(id);
+      }
+    }
+  }
+  const roots = [...new Set([...prodRoots, ...devRoots])];
+  return { found: relate(found, { roots, devRoots: [...devRoots].filter((id) => !prodRoots.has(id)) }), skipped };
 }
 
 function parsePipfileLock(text) {
@@ -291,7 +524,7 @@ function parsePipfileLock(text) {
         skipped.push({ name, reason: 'No pinned version in the lock entry.' });
         continue;
       }
-      found.push({ name, version: coerced.version });
+      found.push({ name, version: coerced.version, dev: block === 'develop' });
     }
   }
   return { found, skipped };
@@ -305,8 +538,10 @@ function parseComposerLock(text) {
       const coerced = coerceVersion(entry?.version);
       if (!entry?.name || !coerced) continue;
       // php, ext-*, lib-* are the platform, not packages.
-      const children = Object.keys(entry.require ?? {}).filter((n) => n.includes('/')).map(looseName);
-      found.push({ name: entry.name, version: coerced.version, id: looseName(entry.name), children });
+      const wants = Object.entries(entry.require ?? {}).filter(([n]) => n.includes('/'));
+      const children = wants.map(([n]) => looseName(n));
+      const ranges = Object.fromEntries(wants.filter(([, r]) => typeof r === 'string').map(([n, r]) => [looseName(n), r]));
+      found.push({ name: entry.name, version: coerced.version, id: looseName(entry.name), children, ranges, dev: block === 'packages-dev' });
     }
   }
   return { found: relate(found), skipped: [] };
@@ -369,9 +604,15 @@ function parseYarnLock(text) {
   flush();
 
   for (const entry of found) {
-    entry.children = entry.wants
-      .map(([name, range]) => specOwner.get(`${name}@${range}`) ?? specOwner.get(`${name}@npm:${range}`))
-      .filter(Boolean);
+    entry.children = [];
+    entry.ranges = {};
+    for (const [name, range] of entry.wants) {
+      const to = specOwner.get(`${name}@${range}`) ?? specOwner.get(`${name}@npm:${range}`);
+      if (!to) continue;
+      entry.children.push(to);
+      // Berry writes "npm:^4.1.0"; the range is what follows the protocol.
+      if (!(to in entry.ranges)) entry.ranges[to] = range.replace(/^npm:/, '');
+    }
     delete entry.wants;
   }
   return { found: relate(found), skipped: [] };
@@ -502,7 +743,16 @@ function parseTomlLock(text) {
 
   const flush = () => {
     if (current?.name && current.version) {
-      found.push({ name: current.name, version: current.version, source: current.source ?? null, wants: current.wants });
+      found.push({
+        name: current.name,
+        version: current.version,
+        source: current.source ?? null,
+        wants: current.wants,
+        wantRanges: current.wantRanges,
+        // poetry: `category = "dev"` before lock 2.0, `groups = [...]` after.
+        ...(current.category ? { dev: current.category === 'dev' } : {}),
+        ...(current.groups ? { dev: !current.groups.includes('main') } : {}),
+      });
     }
     current = null;
     table = null;
@@ -516,7 +766,7 @@ function parseTomlLock(text) {
     const line = raw.trim();
     if (/^\[\[(?:package|tool\.poetry\.)/.test(line) || line === '[[package]]') {
       flush();
-      current = { wants: [] };
+      current = { wants: [], wantRanges: {} };
       continue;
     }
     if (inDepsArray) {
@@ -538,14 +788,25 @@ function parseTomlLock(text) {
 
     if (table) {
       if (table === 'dependencies') {
-        const dep = line.match(/^"?([A-Za-z0-9._-]+)"?\s*=/);
-        if (dep && !current.wants.includes(dep[1]) && dep[1].toLowerCase() !== 'python') current.wants.push(dep[1]);
+        const dep = line.match(/^"?([A-Za-z0-9._-]+)"?\s*=\s*(.*)$/);
+        if (dep && !current.wants.includes(dep[1]) && dep[1].toLowerCase() !== 'python') {
+          current.wants.push(dep[1]);
+          // `click = ">=7.1.2"` or `click = {version = ">=7.1.2", ...}`; a
+          // list of alternatives by marker has no one range, so none is kept.
+          const range = dep[2].match(/^"([^"]*)"/) ?? dep[2].match(/^\{[^}]*\bversion\s*=\s*"([^"]*)"/);
+          if (range && range[1].trim()) current.wantRanges[looseName(dep[1])] = range[1].trim();
+        }
       }
       continue;
     }
-    const field = line.match(/^(name|version|source)\s*=\s*"([^"]+)"/);
+    const field = line.match(/^(name|version|source|category)\s*=\s*"([^"]+)"/);
     if (field) {
       current[field[1]] = field[2];
+      continue;
+    }
+    const groups = line.match(/^groups\s*=\s*\[([^\]]*)\]/);
+    if (groups) {
+      current.groups = [...groups[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
       continue;
     }
     const deps = line.match(/^dependencies\s*=\s*\[(.*)$/);
@@ -565,14 +826,20 @@ function parseTomlLock(text) {
     byName.get(looseName(f.name)).push(f.id);
   });
   for (const f of found) {
-    f.children = f.wants
-      .map((w) => {
-        const [n, v] = w.split(' ');
-        const ids = byName.get(looseName(n)) ?? [];
-        return v ? ids.find((id) => id === `${looseName(n)} ${v}`) : ids[0];
-      })
-      .filter(Boolean);
+    f.children = [];
+    f.ranges = {};
+    for (const w of f.wants) {
+      const [n, v] = w.split(' ');
+      const ids = byName.get(looseName(n)) ?? [];
+      const to = v ? ids.find((id) => id === `${looseName(n)} ${v}`) : ids[0];
+      if (!to) continue;
+      f.children.push(to);
+      // Cargo.lock names no ranges; poetry.lock does.
+      const range = f.wantRanges[looseName(n)];
+      if (range) f.ranges[to] = range;
+    }
     delete f.wants;
+    delete f.wantRanges;
   }
   // A Cargo package with no source is the workspace's own crate: what it
   // needs is direct. Poetry has no such entry, so the roots are inferred.
@@ -613,12 +880,16 @@ function parseGemfileLock(text) {
     const entry = raw.match(/^ {4}(\S+) \(([^)]+)\)\s*$/);
     if (entry) {
       const coerced = coerceVersion(entry[2]);
-      last = coerced ? { name: entry[1], version: coerced.version, id: entry[1].toLowerCase(), children: [] } : null;
+      last = coerced ? { name: entry[1], version: coerced.version, id: entry[1].toLowerCase(), children: [], ranges: {} } : null;
       if (last) found.push(last);
       continue;
     }
-    const need = raw.match(/^ {6}(\S+)/);
-    if (need && last) last.children.push(need[1].toLowerCase());
+    const need = raw.match(/^ {6}(\S+)(?: \(([^)]+)\))?/);
+    if (need && last) {
+      const id = need[1].toLowerCase();
+      last.children.push(id);
+      if (need[2]) last.ranges[id] = need[2].trim();
+    }
   }
   return { found: relate(found, roots.length ? { roots } : {}), skipped: [] };
 }
@@ -628,6 +899,7 @@ const PARSERS = {
   'package-lock.json': parsePackageLock,
   'npm-shrinkwrap.json': parsePackageLock,
   'yarn.lock': parseYarnLock,
+  'pnpm-lock.yaml': parsePnpmLock,
   'requirements.txt': parseRequirements,
   'poetry.lock': parseTomlLock,
   'Pipfile.lock': parsePipfileLock,
@@ -660,6 +932,8 @@ export function detectManifestType(text) {
     return null;
   }
 
+  // pnpm: YAML opening with its lockfile version (after a `---` in pnpm 10).
+  if (/^(?:---\s*\n)?lockfileVersion:\s*['"]?\d/.test(sample.trimStart())) return 'pnpm-lock.yaml';
   if (/^\s*module\s+\S+/m.test(head) || /^\s*go\s+\d+\.\d+/m.test(head)) return 'go.mod';
   if (/^\s*GEM\s*$/m.test(head) || /^\s*PLATFORMS\s*$/m.test(head)) return 'Gemfile.lock';
   if (/^\[\[package\]\]/m.test(head)) {
@@ -715,6 +989,23 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
 
   const found = parsed.found;
   const kept = new Map(); // key -> index in packages
+  const bare = (v) => String(v).replace(/^v/, '');
+  const ref = (e) => ({ name: e.name, version: bare(e.version) });
+  // What pulls an entry in, and the direct dependencies it hangs from: added
+  // to a package once per name@version, up to the caps.
+  const addUnique = (list, item, cap) => {
+    if (list.length < cap && !list.some((x) => x.name === item.name && x.version === item.version)) list.push(item);
+  };
+  const mergeWays = (pkg, entry) => {
+    for (const edge of entry.parentEdges ?? []) {
+      const p = found[edge.index];
+      if (p?.name && p.version) addUnique((pkg.parents ??= []), { ...ref(p), ...(edge.range ? { range: edge.range.slice(0, 100) } : {}) }, MAX_PARENTS);
+    }
+    for (const i of entry.rootIndexes ?? []) {
+      const r = found[i];
+      if (r?.name && r.version) addUnique((pkg.roots ??= []), ref(r), MAX_ROOTS);
+    }
+  };
   for (const entry of found) {
     const name = String(entry.name ?? '').trim();
     if (!name || !entry.version) continue;
@@ -722,14 +1013,22 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
     const parent = Number.isInteger(entry.parentIndex) ? found[entry.parentIndex] : null;
     if (seen.has(key)) {
       // Installed in several places: direct if the project asks for it
-      // anywhere, otherwise the first place that says what pulled it in.
+      // anywhere, otherwise the first place that says what pulled it in,
+      // with every other way in added; dev only if dev everywhere.
       const pkg = packages[kept.get(key)];
-      if (pkg && entry.direct === true && pkg.direct !== true) {
+      if (!pkg) continue;
+      if (entry.dev !== true) delete pkg.dev;
+      if (entry.direct === true && pkg.direct !== true) {
         pkg.direct = true;
         delete pkg.parent;
-      } else if (pkg && pkg.direct !== true && entry.direct === false && !pkg.parent && parent) {
-        pkg.direct = false;
-        pkg.parent = { name: parent.name, version: String(parent.version).replace(/^v/, '') };
+        delete pkg.parents;
+        delete pkg.roots;
+      } else if (pkg.direct !== true && entry.direct === false) {
+        if (!pkg.parent && parent) {
+          pkg.direct = false;
+          pkg.parent = ref(parent);
+        }
+        if (pkg.direct === false) mergeWays(pkg, entry);
       }
       continue;
     }
@@ -740,14 +1039,17 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
       continue;
     }
     kept.set(key, packages.length);
-    packages.push({
+    const pkg = {
       name,
       ecosystem: eco,
-      version: String(entry.version).replace(/^v/, ''),
+      version: bare(entry.version),
       ...(entry.approximate ? { approximate: true } : {}),
       ...(typeof entry.direct === 'boolean' ? { direct: entry.direct } : {}),
-      ...(entry.direct === false && parent ? { parent: { name: parent.name, version: String(parent.version).replace(/^v/, '') } } : {}),
-    });
+      ...(entry.direct === false && parent ? { parent: ref(parent) } : {}),
+      ...(entry.dev === true ? { dev: true } : {}),
+    };
+    if (entry.direct === false) mergeWays(pkg, entry);
+    packages.push(pkg);
   }
 
   return {

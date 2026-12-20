@@ -324,7 +324,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl, githubApp = 
           <input class="in" id="ob-project" name="project" placeholder="e.g. acme/web-app" maxlength="120" spellcheck="false" autocomplete="off" required></label>
         <button type="submit" class="btn">Continue to the check</button>
       </form>
-      <p class="ob-formats">Reads <code>package-lock.json</code> <code>yarn.lock</code> <code>npm-shrinkwrap.json</code> <code>package.json</code> <code>poetry.lock</code> <code>Pipfile.lock</code> <code>requirements.txt</code> <code>go.mod</code> <code>Cargo.lock</code> <code>Gemfile.lock</code> <code>composer.lock</code></p>
+      <p class="ob-formats">Reads <code>package-lock.json</code> <code>yarn.lock</code> <code>pnpm-lock.yaml</code> <code>npm-shrinkwrap.json</code> <code>package.json</code> <code>poetry.lock</code> <code>Pipfile.lock</code> <code>requirements.txt</code> <code>go.mod</code> <code>Cargo.lock</code> <code>Gemfile.lock</code> <code>composer.lock</code></p>
     </section>
 
     <p class="ob-foot">${githubApp ? 'Checks from CI, the CLI and the browser draw on your account\'s hourly allowance; the GitHub App is limited by how many repositories it scans instead.' : 'Checks draw on your account\'s allowance, whichever way they arrive.'} <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" target="_blank" rel="noopener noreferrer">What the client sends</a></p>

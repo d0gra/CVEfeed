@@ -6,6 +6,7 @@ import { callout, cards, code, facts, steps, table, tabs } from './docs.js';
 const MANIFESTS = [
   ['package-lock.json, npm-shrinkwrap.json', 'npm', 'Exact', 'Yes, including nested <code>node_modules</code>'],
   ['yarn.lock (v1 and Berry)', 'npm', 'Exact', 'Yes'],
+  ['pnpm-lock.yaml (v5, v6, v9)', 'npm', 'Exact', 'Yes, including workspaces'],
   ['package.json', 'npm', 'Approximate', 'All direct'],
   ['requirements.txt', 'PyPI', 'Exact when pinned', 'From pip-compile <code># via</code> comments'],
   ['poetry.lock', 'PyPI', 'Exact', 'Yes'],

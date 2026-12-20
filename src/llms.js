@@ -85,7 +85,7 @@ All endpoints return JSON. Only the dependency check needs a key.
   with GitHub); a missing or revoked key is a 401. Body:
   \`{ packages: [{ name, ecosystem, version }] }\`, or
   \`{ manifest: "<file contents>", manifestType }\` for package.json,
-  package-lock.json, yarn.lock, requirements.txt, poetry.lock, Pipfile.lock,
+  package-lock.json, yarn.lock, pnpm-lock.yaml, requirements.txt, poetry.lock, Pipfile.lock,
   go.mod, Cargo.lock, Gemfile.lock or composer.lock. Add
   \`onlyExploitable: true\` for just the findings with public exploit code.
   Returns \`patchFirst\`, an ordered worklist

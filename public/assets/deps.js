@@ -44,6 +44,7 @@ if (form && input && results) {
       if (/"dependencies"\s*:|"devDependencies"\s*:/.test(head)) return 'package.json';
       return null;
     }
+    if (/^(?:---\s*\n)?lockfileVersion:\s*['"]?\d/.test(text.trimStart())) return 'pnpm-lock.yaml';
     if (/^\s*module\s+\S+/m.test(head) || /^\s*go\s+\d+\.\d+/m.test(head)) return 'go.mod';
     if (/^\s*GEM\s*$/m.test(head)) return 'Gemfile.lock';
     if (/^\[\[package\]\]/m.test(head)) return /python-versions|\[metadata\]/.test(text) ? 'poetry.lock' : 'Cargo.lock';
@@ -111,7 +112,7 @@ if (form && input && results) {
   /** The server's format error names an API field; on the page, say what to do. */
   function friendly(message) {
     if (/^Could not tell which manifest format/.test(message)) {
-      return 'That does not look like a manifest or lockfile we can read. Paste the whole file — package-lock.json, yarn.lock, requirements.txt, poetry.lock, go.mod, Cargo.lock, Gemfile.lock or composer.lock.';
+      return 'That does not look like a manifest or lockfile we can read. Paste the whole file — package-lock.json, yarn.lock, pnpm-lock.yaml, requirements.txt, poetry.lock, go.mod, Cargo.lock, Gemfile.lock or composer.lock.';
     }
     return message;
   }
