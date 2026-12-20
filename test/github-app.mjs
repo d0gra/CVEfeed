@@ -35,7 +35,8 @@ import assert from 'node:assert/strict';
 const OWNER = 'aaaaaaaa-0000-4000-8000-000000000001';
 const OTHER = 'bbbbbbbb-0000-4000-8000-000000000002';
 const BIG = 'cccccccc-0000-4000-8000-000000000003';
-const USERS = { 'token-owner': OWNER, 'token-other': OTHER };
+const IMP = 'dddddddd-0000-4000-8000-000000000004';
+const USERS = { 'token-owner': OWNER, 'token-other': OTHER, 'token-imp': IMP };
 
 const db = { installs: new Map(), repos: new Map(), plans: new Map([[BIG, 'enterprise']]), scans: [], writes: [] };
 const gh = {
@@ -169,12 +170,14 @@ globalThis.fetch = async (input, init = {}) => {
 
 const { verifySignature, planEvent, autoEnable } = await import('../src/lib/github/webhook.js');
 const { appJwt, readPrivateKey, githubAppConfigured } = await import('../src/lib/github/appAuth.js');
-const { findLockfiles, projectLabel, scanRepository, RetryableScanError } = await import('../src/lib/github/repoScan.js');
+const { findLockfiles, projectLabel, scanRepository, RetryableScanError, touchesLockfile } = await import('../src/lib/github/repoScan.js');
 const store = await import('../src/lib/github/store.js');
 const { finishLink, startLink, readCookie, linkCookie } = await import('../src/lib/github/link.js');
-const { applyPlan, linkInstallation, setRepoScanning, rescanRepo, RESCAN_AFTER_MS } = await import('../src/lib/github/sync.js');
+const { applyPlan, importRepos, linkInstallation, setRepoScanning, rescanRepo, RESCAN_AFTER_MS } = await import('../src/lib/github/sync.js');
 const { runJob, outcomeNote } = await import('../src/lib/github/worker.js');
 const { githubResultNote, newProjectPage } = await import('../src/pages/onboard.js');
+const { githubPage } = await import('../src/pages/github.js');
+const { findingsIndex } = await import('../src/lib/scanHistory.js');
 
 let pass = 0;
 let fail = 0;
@@ -684,6 +687,123 @@ await check('/scans/new leads with the app when it is configured, and is unchang
   assert.match(off, /id="tab-github"[^>]*aria-selected="true"/);
 });
 
+/* ---------- pushes, imports and scan progress ---------- */
+
+const pushOf = (over = {}) => ({
+  installation: { id: 303 },
+  repository: { id: 31, full_name: 'imp/r31', private: true, default_branch: 'main' },
+  ref: 'refs/heads/main',
+  after: 'c0ffee0000000000000000000000000000000000',
+  commits: [{ added: [], modified: ['web/package-lock.json'], removed: [] }],
+  ...over,
+});
+
+await check('a push to the default branch plans a rescan; other branches, tags and deletions do not', () => {
+  const [step] = planEvent('push', pushOf());
+  assert.deepEqual(
+    { do: step.do, installationId: step.installationId, repoId: step.repoId, complete: step.complete, paths: step.paths },
+    { do: 'push', installationId: 303, repoId: 31, complete: true, paths: ['web/package-lock.json'] },
+  );
+  assert.deepEqual(planEvent('push', pushOf({ ref: 'refs/heads/feature' })), []);
+  assert.deepEqual(planEvent('push', pushOf({ ref: 'refs/tags/v1' })), []);
+  assert.deepEqual(planEvent('push', pushOf({ deleted: true })), []);
+  const many = planEvent('push', pushOf({ commits: Array.from({ length: 20 }, () => ({ modified: ['a.js'] })) }))[0];
+  assert.equal(many.complete, false, 'GitHub lists at most 20 commits: past that the paths are partial');
+});
+
+await check('only a change to a lockfile or manifest needs a rescan', () => {
+  assert.equal(touchesLockfile(['src/app.js', 'README.md']), false);
+  assert.equal(touchesLockfile(['services/api/poetry.lock']), true);
+  assert.equal(touchesLockfile(['package.json']), true);
+  assert.equal(touchesLockfile([]), false);
+});
+
+await check('import is all or nothing against the plan, and queues each new repository once', async () => {
+  store.resetMemory();
+  db.installs.set(303, { installation_id: 303, owner: IMP, account_login: 'imp', account_type: 'User', repo_selection: 'all', suspended_at: null, linked_at: '2026-12-20T00:00:00Z' });
+  for (const id of [31, 32, 33, 34, 35]) db.repos.set(id, { repo_id: id, installation_id: 303, full_name: `imp/r${id}`, private: true, enabled: false, default_branch: 'main', lockfile_paths: [], last_commit: null, last_scan_at: null, last_error: null });
+  const over = await importRepos(IMP, [31, 32, 33, 34]);
+  assert.equal(over.status, 402);
+  assert.equal(over.code, 'repo_limit');
+  assert.equal([31, 32, 33, 34].filter((id) => db.repos.get(id).enabled).length, 0, 'nothing half-imported');
+  assert.deepEqual(await importRepos(IMP, [31, 32]), { ok: true, queued: [31, 32] });
+  assert.deepEqual(await importRepos(IMP, [31, 33]), { ok: true, queued: [33] }, 'one already monitored is not queued again');
+  assert.equal(await store.pendingJobs(), 3);
+  assert.equal((await importRepos(IMP, [34])).status, 402, 'the plan is full');
+  assert.equal((await importRepos(OWNER, [35])).status, 404, "someone else's repository");
+  assert.equal((await importRepos(IMP, [])).status, 400);
+});
+
+await check('a push rescans a monitored repository only when it changed a lockfile, through its own install', async () => {
+  store.resetMemory();
+  assert.equal((await applyPlan(planEvent('push', pushOf({ commits: [{ modified: ['src/index.js'] }] })))).queued, 0, 'code only');
+  assert.equal((await applyPlan(planEvent('push', pushOf()))).queued, 1);
+  const off = pushOf({ repository: { id: 35, full_name: 'imp/r35', default_branch: 'main' } });
+  assert.equal((await applyPlan(planEvent('push', off))).queued, 0, 'not monitored');
+  assert.equal((await applyPlan(planEvent('push', pushOf({ installation: { id: 101 } })))).queued, 0, 'another install');
+  assert.equal((await applyPlan(planEvent('push', pushOf({ commits: Array.from({ length: 25 }, () => ({ modified: ['a.js'] })) })))).queued, 1, 'a long push is rescanned to be safe');
+  assert.equal(await store.pendingJobs(), 1, 'one job per repository however many pushes');
+});
+
+await check('a job reports its stage while it runs, and the page sees queued, running and retrying', async () => {
+  store.resetMemory();
+  await store.enqueueScan({ repoId: 31, installationId: 303, reason: 'chosen' });
+  let states = await store.jobStates([31, 32]);
+  assert.equal(states.get(31).state, 'queued');
+  assert.ok(!states.has(32));
+  const job = await store.claimJob();
+  await store.setJobProgress(31, { stage: 'checking', file: 'package-lock.json', done: 1, total: 3 });
+  states = await store.jobStates([31]);
+  assert.equal(states.get(31).state, 'running');
+  assert.equal(states.get(31).progress.stage, 'checking');
+  assert.equal(states.get(31).progress.total, 3);
+  await store.failJob(job);
+  states = await store.jobStates([31]);
+  assert.equal(states.get(31).state, 'retrying');
+  assert.ok(states.get(31).retryAt);
+  assert.ok(!states.get(31).progress, 'a retried job starts its progress again');
+  store.resetMemory();
+});
+
+await check('the scanner reports each stage', async () => {
+  const seen = [];
+  const deps = {
+    gh: fakeRepoGh({ tree: [blob('package-lock.json'), blob('api/package-lock.json')], blobs: { 'sha-package-lock.json': LOCK, 'sha-api/package-lock.json': LOCK } }),
+    token: async () => 't',
+    sweep: okSweep,
+    record: async () => 'scan-id',
+    progress: (p) => seen.push(p.stage),
+  };
+  await scanRepository({ repoId: 7, installationId: 101, owner: OWNER }, deps);
+  assert.deepEqual([...new Set(seen)], ['reading', 'found', 'checking']);
+});
+
+await check('stored findings carry EPSS and whether the package is direct, and say what pulls it in', () => {
+  const v = (id, extra = {}) => ({ id, severity: 'high', ...extra });
+  const { findings } = findingsIndex([
+    { id: 'n', result: { packages: [{ package: 'qs', ecosystem: 'npm', version: '6.0.0', direct: false, via: 'express', vulnerabilities: [v('CVE-1', { epssPercent: 42.5 })] }] } },
+    { id: 'o', result: { packages: [{ package: 'qs', ecosystem: 'npm', version: '6.0.0', direct: true, vulnerabilities: [v('CVE-1', { epssPercent: 1 })] }] } },
+    { id: 'p', result: { packages: [{ package: 'ms', ecosystem: 'npm', version: '1.0.0', direct: false, via: 'debug', vulnerabilities: [v('CVE-2')] }] } },
+  ]);
+  const qs = findings.find((f) => f.package === 'qs');
+  assert.equal(qs.epss, 42.5, 'the newest scan wins');
+  assert.equal(qs.direct, true, 'direct anywhere is direct');
+  assert.equal(qs.via, undefined);
+  const ms = findings.find((f) => f.package === 'ms');
+  assert.equal(ms.direct, false);
+  assert.equal(ms.via, 'debug');
+  assert.equal(ms.epss, undefined);
+});
+
+await check('the GitHub page renders its frame and the callback note, from fixed text only', () => {
+  const page = githubPage({ origin: 'https://cvefeed.test', assetVersion: 'v', supabaseUrl: 'https://sb.test', githubResult: { github: 'linked', repos: '37', enabled: '0', limit: '1', choose: '1' }, freeLimit: 1 });
+  for (const id of ['gh2-connect', 'gh2-import', 'gh2-progress', 'gh2-monitor', 'gh2-pick-rows', 'gh2-mon-rows']) assert.ok(page.includes(`id="${id}"`), id);
+  assert.match(page, /Connected, with 37 repositories/);
+  assert.match(page, /\/assets\/github\.js\?v=v/);
+  const evil = githubPage({ origin: 'https://cvefeed.test', assetVersion: 'v', supabaseUrl: 'https://sb.test', githubResult: { github: '<script>', repos: '<b>' } });
+  assert.ok(!evil.includes('<script>alert') && !evil.includes('<b>'));
+});
+
 /* ---------- the routes, end to end ---------- */
 
 const { createApp } = await import('../src/server.js');
@@ -739,7 +859,7 @@ await check('the full flow: install, come back with the cookie, and the install 
   const back = await realFetch(`${base}/github/callback?code=code-owner&installation_id=101&setup_action=install&state=${state2}`, { redirect: 'manual', headers: { Cookie: cookie2 } });
   assert.equal(back.status, 303);
   const where = new URL(back.headers.get('location'), base);
-  assert.equal(where.pathname, '/scans/new');
+  assert.equal(where.pathname, '/scans/github');
   assert.equal(where.searchParams.get('github'), 'linked');
   assert.equal(where.searchParams.get('enabled'), '2');
   assert.match(back.headers.get('set-cookie'), /Max-Age=0/);
@@ -784,6 +904,43 @@ await check('an org approval request and an install made on GitHub land on the r
   assert.match(req.headers.get('location'), /github=requested/);
   const direct = await realFetch(`${base}/github/callback?setup_action=install&installation_id=101`, { redirect: 'manual' });
   assert.match(direct.headers.get('location'), /github=finish&installation=101/);
+});
+
+await check('the import endpoint needs a session, takes ids only, and answers 202 with what it queued', async () => {
+  const post = (body, token = 'token-imp') => realFetch(`${base}/account/api/github/import`, {
+    method: 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await post({ repoIds: [34] }, null)).status, 401);
+  assert.equal((await post({ repoIds: 'all' })).status, 400);
+  assert.equal((await post({ repoIds: ['1;drop'] })).status, 400);
+  assert.equal((await post({ repoIds: [35] }, 'token-other')).status, 404);
+  const full = await post({ repoIds: [34] });
+  assert.equal(full.status, 402);
+  assert.equal((await full.json()).code, 'repo_limit');
+  db.repos.get(33).enabled = false;
+  const ok = await post({ repoIds: [34] });
+  assert.equal(ok.status, 202);
+  assert.deepEqual((await ok.json()).queued, [34]);
+});
+
+await check('the account API shows each monitored repository\'s job, and the watch API says what is watching', async () => {
+  const mine = await (await realFetch(`${base}/account/api/github`, { headers: { Authorization: 'Bearer token-imp' } })).json();
+  const r34 = mine.installations[0].repos.find((r) => r.id === 34);
+  assert.equal(r34.defaultBranch, 'main');
+  assert.ok(r34.job ? ['queued', 'running', 'retrying'].includes(r34.job.state) : r34.lastScanAt || r34.lastError, 'queued, running, or already done');
+  const watch = await realFetch(`${base}/account/api/watch`, { headers: { Authorization: 'Bearer token-imp' } });
+  assert.equal(watch.status, 200);
+  const w = await watch.json();
+  assert.equal(w.plan, 'free');
+  assert.equal(w.hourly.on, false, 'no hourly match off Enterprise');
+  assert.deepEqual(w.push.repos.sort(), ['imp/r31', 'imp/r32', 'imp/r34']);
+  assert.equal((await realFetch(`${base}/account/api/watch`)).status, 401);
+});
+
+await check('/scans/github is served, and the callback lands there', async () => {
+  const page = await realFetch(`${base}/scans/github`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /id="gh2-import"/);
 });
 
 // The worker the callback kicked: GitHub's fake answers 404 for repositories,

@@ -108,7 +108,7 @@ export async function claimJob({ now = Date.now() } = {}) {
 
 /** A job finished: gone, unless more was asked of it while it ran. */
 export async function completeJob(job, { now = Date.now() } = {}) {
-  const rerun = { dirty: false, lockedUntil: null, attempts: 0, runAfter: new Date(now) };
+  const rerun = { dirty: false, lockedUntil: null, attempts: 0, runAfter: new Date(now), progress: null };
   const cols = await collections();
   if (!cols) {
     const held = memory.jobs.get(job._id);
@@ -126,7 +126,7 @@ export async function completeJob(job, { now = Date.now() } = {}) {
  */
 export async function failJob(job, { retry = true, now = Date.now() } = {}) {
   const again = retry && job.attempts < MAX_ATTEMPTS;
-  const later = { lockedUntil: null, runAfter: new Date(now + BACKOFF_MS[Math.min(job.attempts, BACKOFF_MS.length) - 1]) };
+  const later = { lockedUntil: null, progress: null, runAfter: new Date(now + BACKOFF_MS[Math.min(job.attempts, BACKOFF_MS.length) - 1]) };
   const cols = await collections();
   if (!cols) {
     if (again) Object.assign(memory.jobs.get(job._id) ?? {}, later);
@@ -136,6 +136,47 @@ export async function failJob(job, { retry = true, now = Date.now() } = {}) {
   if (again) await cols.jobs.updateOne({ _id: job._id }, { $set: later });
   else await cols.jobs.deleteOne({ _id: job._id });
   return again ? 'retry' : 'dropped';
+}
+
+/**
+ * Where a running scan has got to, for the page that watches it: a stage
+ * (reading, checking, filing), and for checking, how far through. Kept on the
+ * job, so it goes when the job does.
+ */
+export async function setJobProgress(repoId, progress) {
+  const id = `scan:${Number(repoId)}`;
+  const value = { ...progress, at: new Date() };
+  const cols = await collections();
+  if (!cols) {
+    const held = memory.jobs.get(id);
+    if (held) held.progress = value;
+    return;
+  }
+  await cols.jobs.updateOne({ _id: id }, { $set: { progress: value } });
+}
+
+/**
+ * The jobs of these repositories, as the page shows them: queued or running,
+ * with the stage reached, tries used and when a retry is due.
+ * @returns {Promise<Map<number, object>>}
+ */
+export async function jobStates(repoIds, { now = Date.now() } = {}) {
+  const ids = repoIds.map((r) => `scan:${Number(r)}`);
+  const cols = await collections();
+  const jobs = cols ? await cols.jobs.find({ _id: { $in: ids } }).toArray() : ids.map((i) => memory.jobs.get(i)).filter(Boolean);
+  const out = new Map();
+  for (const j of jobs) {
+    const running = Boolean(j.lockedUntil && new Date(j.lockedUntil).getTime() > now);
+    out.set(Number(j.repoId), {
+      state: running ? 'running' : j.attempts > 0 ? 'retrying' : 'queued',
+      reason: j.reason,
+      attempts: j.attempts,
+      queuedAt: new Date(j.createdAt).toISOString(),
+      ...(running && j.progress ? { progress: { ...j.progress, at: new Date(j.progress.at).toISOString() } } : {}),
+      ...(!running && j.attempts > 0 ? { retryAt: new Date(j.runAfter).toISOString() } : {}),
+    });
+  }
+  return out;
 }
 
 /** Drop every waiting job of an install: it was uninstalled. */
@@ -207,6 +248,8 @@ export async function takeLinkState(key, { now = Date.now() } = {}) {
 }
 
 export default {
+  setJobProgress,
+  jobStates,
   enqueueScan,
   claimJob,
   completeJob,

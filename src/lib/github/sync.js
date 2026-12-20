@@ -26,6 +26,7 @@ import {
 import { forgetInstallationToken, githubRequest, installationToken } from './appAuth.js';
 import { autoEnable } from './webhook.js';
 import { dropJobsFor, enqueueScan } from './store.js';
+import { touchesLockfile } from './repoScan.js';
 
 /** How many repositories this owner's installs may scan. */
 export async function repoLimit(owner) {
@@ -74,6 +75,14 @@ export async function applyPlan(steps) {
     } else if (step.do === 'suspend') {
       await setInstallationSuspended(step.installationId, step.at);
       if (step.at) forgetInstallationToken(step.installationId);
+    } else if (step.do === 'push') {
+      // Only a repository being scanned, under the install the push came
+      // through, and only when the push could have changed a lockfile.
+      if (step.complete && !touchesLockfile(step.paths)) continue;
+      const repo = await getRepo(step.repoId);
+      if (!repo?.enabled || Number(repo.installation_id) !== Number(step.installationId) || repo.installation?.suspended_at) continue;
+      await enqueueScan({ repoId: repo.repo_id, installationId: repo.installation_id, reason: 'push' });
+      queued++;
     }
   }
   return { queued };
@@ -193,6 +202,36 @@ export async function setRepoScanning(owner, repoId, enabled) {
   return { ok: true, queued: true };
 }
 
+/**
+ * The import screen: switch scanning on for several repositories at once,
+ * and queue a first scan of each. All of them or none: a selection past the
+ * plan's limit is refused whole, so nothing is half-imported.
+ *
+ * @returns {Promise<{ ok: true, queued: number[] } | { ok: false, status: number, code: string, error: string }>}
+ */
+export async function importRepos(owner, repoIds) {
+  const ids = [...new Set((repoIds ?? []).map(Number).filter(Number.isSafeInteger))];
+  if (!ids.length) return { ok: false, status: 400, code: 'no_repos', error: 'Choose at least one repository.' };
+  if (ids.length > 500) return { ok: false, status: 400, code: 'too_many', error: 'Choose at most 500 repositories at a time.' };
+  const repos = await Promise.all(ids.map((id) => ownedRepo(owner, id)));
+  if (repos.some((r) => !r)) return { ok: false, status: 404, code: 'repo_unknown', error: 'One of those repositories is not in your installs. Reload and try again.' };
+  if (repos.some((r) => r.installation?.suspended_at)) return { ok: false, status: 409, code: 'install_suspended', error: 'One of those installs is suspended on GitHub.' };
+  const fresh = repos.filter((r) => !r.enabled);
+  const limit = await repoLimit(owner);
+  const room = limit - (await enabledCount(owner));
+  if (fresh.length > room) {
+    return {
+      ok: false,
+      status: 402,
+      code: 'repo_limit',
+      error: `Your plan scans up to ${limit} ${limit === 1 ? 'repository' : 'repositories'}${room > 0 ? `; ${room} more fit` : ', and none are left'}. Choose fewer, or move to Enterprise.`,
+    };
+  }
+  if (fresh.length) await setReposEnabled(fresh.map((r) => r.repo_id), true);
+  for (const r of fresh) await enqueueScan({ repoId: r.repo_id, installationId: r.installation_id, reason: 'chosen' });
+  return { ok: true, queued: fresh.map((r) => r.repo_id) };
+}
+
 // A repository is not rescanned on request more often than this.
 export const RESCAN_AFTER_MS = 2 * 60_000;
 
@@ -207,4 +246,4 @@ export async function rescanRepo(owner, repoId, { now = Date.now() } = {}) {
   return { ok: true, queued: true };
 }
 
-export default { applyPlan, linkInstallation, listInstallRepos, repoLimit, setRepoScanning, rescanRepo, RESCAN_AFTER_MS };
+export default { importRepos, applyPlan, linkInstallation, listInstallRepos, repoLimit, setRepoScanning, rescanRepo, RESCAN_AFTER_MS };

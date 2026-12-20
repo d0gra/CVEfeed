@@ -21,6 +21,7 @@ import { mcpServerCard } from '../serverCard.js';
 import { signinPage } from '../pages/signin.js';
 import { accountPage } from '../pages/account.js';
 import { newProjectPage } from '../pages/onboard.js';
+import { githubPage } from '../pages/github.js';
 import { inventoryPage } from '../pages/inventory.js';
 import { docsPaths, renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
@@ -79,6 +80,22 @@ router.get('/scans/new', (req, res, next) => {
       githubApp: githubAppConfigured(),
       freeLimit: config.githubFreeRepoLimit,
       // What the GitHub App's callback said, to show once on arrival.
+      githubResult: typeof req.query.github === 'string' ? req.query : null,
+    }),
+  );
+});
+
+// The GitHub App's repositories: connect, import, first scans, monitored.
+// Before /scans/:id, which would read "github" as a scan id.
+router.get('/scans/github', (req, res, next) => {
+  if (!supabaseConfigured() || !githubAppConfigured()) return next();
+  privatePage(
+    res,
+    githubPage({
+      origin: originFor(req),
+      assetVersion,
+      supabaseUrl: config.supabaseUrl,
+      freeLimit: config.githubFreeRepoLimit,
       githubResult: typeof req.query.github === 'string' ? req.query : null,
     }),
   );

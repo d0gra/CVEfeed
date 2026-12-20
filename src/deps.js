@@ -355,6 +355,10 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       ecosystem: String(p?.ecosystem ?? '').trim(),
       version: String(p?.version ?? '').trim().replace(/^v/, ''),
       approximate: p?.approximate === true,
+      // Whether the project lists it itself, and what pulls it in if not:
+      // carried to the result so a fix queue can say "direct" or "via X".
+      ...(typeof p?.direct === 'boolean' ? { direct: p.direct } : {}),
+      ...(p?.direct === false && typeof p?.parent?.name === 'string' ? { via: p.parent.name.slice(0, 214) } : {}),
     }))
     .filter((p) => p.name && p.ecosystem && p.version)
     .slice(0, config.depsMaxPackages);
@@ -515,6 +519,8 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       ...(pkg.approximate
         ? { versionApproximate: true, versionNote: 'Coerced from a range specifier; give the installed version for an exact answer.' }
         : {}),
+      ...(typeof pkg.direct === 'boolean' ? { direct: pkg.direct } : {}),
+      ...(pkg.via ? { via: pkg.via } : {}),
       upgradeTo: plan.upgradeTo,
       ...(plan.majorBump ? { majorBump: true } : {}),
       ...(plan.unfixed.length ? { unfixed: plan.unfixed } : {}),

@@ -42,6 +42,7 @@ const installOf = (inst) =>
  *   { do: 'remove_repos', installationId, repoIds }
  *   { do: 'delete_install', installationId }
  *   { do: 'suspend', installationId, at }   (at null: unsuspended)
+ *   { do: 'push', installationId, repoId, commit, paths, complete }
  * An event we do not act on returns [].
  */
 export function planEvent(event, payload) {
@@ -69,6 +70,19 @@ export function planEvent(event, payload) {
       ...(added.length ? [{ do: 'add_repos', installationId: id, repos: added }] : []),
       ...(removed.length ? [{ do: 'remove_repos', installationId: id, repoIds: removed }] : []),
     ];
+  }
+
+  // A push to the default branch: the lockfiles may have changed. Branch
+  // pushes, tags and deleted branches are not what the repository runs.
+  if (event === 'push') {
+    const repo = repoOf(payload.repository);
+    const branch = payload.repository?.default_branch;
+    if (!repo || !branch || payload.deleted || payload.ref !== `refs/heads/${branch}`) return [];
+    const commits = Array.isArray(payload.commits) ? payload.commits : null;
+    // GitHub lists at most 20 commits in a push; past that the paths are partial.
+    const complete = Boolean(commits && commits.length < 20);
+    const paths = complete ? [...new Set(commits.flatMap((c) => [...(c.added ?? []), ...(c.modified ?? []), ...(c.removed ?? [])]))] : [];
+    return [{ do: 'push', installationId: id, repoId: repo.id, commit: String(payload.after ?? '').slice(0, 40), paths, complete }];
   }
 
   return [];

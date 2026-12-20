@@ -313,7 +313,7 @@ const STALE_DAYS = 14;
 const VIEWS = ['overview', 'findings', 'projects', 'scans'];
 const VIEW_HEAD = {
   overview: ['Overview', 'What is exposed across every lockfile you check, and how it is moving.'],
-  findings: ['Findings', 'Every advisory in your latest scans, worst first. Decide on one at a time, or tick several and decide on them together.'],
+  findings: ['Findings', 'The upgrades that close the most risk, first. Findings that need a decision wait in the triage inbox.'],
   projects: ['Projects', 'Each lockfile you check, with what is open in it now.'],
   scans: ['Scans', 'Every check on your account, from the browser, the CLI, CI and the API, newest first.'],
 };
@@ -338,14 +338,14 @@ function decisionChip(d) {
 }
 
 /* The status of a finding in triage: its decision, or none yet. */
-const TRI_LABEL = { new: 'Needs triage', expired: 'Review due', under_investigation: 'Investigating', affected: 'Affected', not_affected: 'Not affected', risk_accepted: 'Risk accepted', fixed: 'Marked fixed', mixed: 'Mixed' };
+const TRI_LABEL = { new: 'Needs triage', expired: 'Review due', under_investigation: 'Investigating', affected: 'Will fix', not_affected: 'Not affected', risk_accepted: 'Risk accepted', fixed: 'Marked fixed', mixed: 'Mixed' };
 const TRI_ORDER = ['new', 'expired', 'under_investigation', 'affected', 'not_affected', 'risk_accepted', 'fixed'];
 /** The choices in the panel and the row menu, in keyboard order. */
 const OPTIONS = [
-  ['under_investigation', 'Investigating', 'Stays open, labelled', '1'],
-  ['affected', 'Affected', 'Stays open until the upgrade', '2'],
-  ['not_affected', 'Not affected', 'Leaves the list, needs a reason', '3'],
-  ['risk_accepted', 'Accept risk', 'Hidden until a review date', '4'],
+  ['affected', 'Will fix', 'Stays in the fix queue until the upgrade lands', '1'],
+  ['not_affected', 'Not affected', 'Leaves the list, needs a reason', '2'],
+  ['risk_accepted', 'Accept the risk', 'Hidden until a review date', '3'],
+  ['under_investigation', 'Investigating', 'Stays open, labelled', '4'],
   ['fixed', 'Fixed', 'Leaves now; the next scan confirms', '5'],
   ['new', 'Needs triage', 'Clears the decision', '6'],
 ];
@@ -392,7 +392,86 @@ function exploitOf(f) {
   return 'none';
 }
 const isExploitable = (f) => exploitOf(f) !== 'none';
-const findingRisk = (f) => (3 - X_ORDER.indexOf(exploitOf(f))) * 1000 + (4 - SEV_ORDER.indexOf(sevOf(f))) * 100 + (f.cvss ?? 0);
+const findingRisk = (f) => (3 - X_ORDER.indexOf(exploitOf(f))) * 1000 + (4 - SEV_ORDER.indexOf(sevOf(f))) * 100 + (f.cvss ?? 0) + Math.min(f.epss ?? 0, 99) / 100;
+
+/** A word for a shell, quoted unless it is plainly safe: package names come from lockfiles. */
+const shellWord = (s) => (/^[\w@./:+=^~-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
+
+/**
+ * The command that moves one package to a version, in its ecosystem's own
+ * tool. A transitive npm package is updated in place rather than installed,
+ * which would make it a direct dependency.
+ */
+function fixCommand(eco, pkg, to, { direct } = {}) {
+  switch (eco) {
+    case 'npm':
+      return direct === false ? `npm update ${shellWord(pkg)}` : `npm install ${shellWord(`${pkg}@${to}`)}`;
+    case 'PyPI':
+      return `pip install ${shellWord(`${pkg}==${to}`)}`;
+    case 'Go':
+      return `go get ${shellWord(`${pkg}@${String(to).startsWith('v') ? to : `v${to}`}`)}`;
+    case 'crates.io':
+      return `cargo update -p ${shellWord(pkg)} --precise ${shellWord(to)}`;
+    case 'RubyGems':
+      return `bundle update ${shellWord(pkg)}`;
+    case 'NuGet':
+      return `dotnet add package ${shellWord(pkg)} --version ${shellWord(to)}`;
+    case 'Packagist':
+      return `composer require ${shellWord(`${pkg}:^${to}`)}`;
+    default:
+      return `# ${eco ? `${eco}: ` : ''}upgrade ${pkg} to ${to}`;
+  }
+}
+
+/** Several upgrades as one paste: one install per tool where the tool takes many. */
+function fixCommands(ups) {
+  const npm = ups.filter((u) => u.eco === 'npm' && u.direct !== false);
+  const pip = ups.filter((u) => u.eco === 'PyPI');
+  const lines = [];
+  if (npm.length) lines.push(`npm install ${npm.map((u) => shellWord(`${u.pkg}@${u.to}`)).join(' ')}`);
+  if (pip.length) lines.push(`pip install ${pip.map((u) => shellWord(`${u.pkg}==${u.to}`)).join(' ')}`);
+  for (const u of ups) if (!npm.includes(u) && !pip.includes(u)) lines.push(fixCommand(u.eco, u.pkg, u.to, u));
+  return lines.join('\n');
+}
+
+/** Why a finding, or a package's findings, rank where they do: the signals, worst first. */
+function reasonsOf(fs) {
+  const out = [];
+  const xs = fs.map(exploitOf);
+  if (fs.some((f) => f.knownExploited)) out.push(['In CISA KEV', 'crit']);
+  else if (xs.includes('wild')) out.push(['Exploited in the wild', 'crit']);
+  if (xs.includes('code')) out.push(['Public exploit', 'high']);
+  else if (xs.includes('poc')) out.push(['Proof of concept', 'med']);
+  const epss = Math.max(-1, ...fs.map((f) => (Number.isFinite(f.epss) ? f.epss : -1)));
+  if (epss >= 0) out.push([`EPSS ${epss >= 10 ? Math.round(epss) : epss < 0.1 ? '<0.1' : epss.toFixed(1)}%`, epss >= 10 ? 'high' : 'quiet', 'Chance of exploitation in the next 30 days (FIRST EPSS)']);
+  if (fs.some((f) => f.direct === true)) out.push(['Direct dependency', 'quiet']);
+  else {
+    const via = fs.find((f) => f.via)?.via;
+    if (via) out.push([`Via ${via}`, 'quiet', 'A transitive dependency: this package pulls it in']);
+    else if (fs.some((f) => f.direct === false)) out.push(['Transitive', 'quiet']);
+  }
+  return out;
+}
+function reasonChips(list) {
+  const box = el('span', 'fq-why');
+  for (const [text, tone, title] of list) {
+    const chip = el('span', `fq-sig is-${tone}`, text);
+    if (title) chip.title = title;
+    box.append(chip);
+  }
+  return box;
+}
+
+/** Copy to the clipboard, and say so on the button for a moment. */
+async function copyFrom(button, text, label = button.textContent) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy failed';
+  }
+  setTimeout(() => (button.textContent = label), 1600);
+}
 
 function duration(ms) {
   const h = ms / 3_600_000;
@@ -781,6 +860,27 @@ async function overview() {
   let decisionFor = decisionLookup(dec.ok ? dec.payload.decisions : []);
   let A = analyse(scans, index, decisionFor);
 
+  // What watches the projects between scans; drawn once it arrives.
+  let W = null;
+  const wantMonitoring = location.hash === '#monitoring';
+  api('/watch').then((r) => {
+    if (!r.ok) return;
+    W = r.payload;
+    if (state.view === 'findings' || state.view === 'projects') render();
+  });
+
+  /** How a project is checked without anyone opening it: hourly, on push, on every CI run. */
+  function watchOf(p) {
+    if (!W) return [];
+    const ways = [];
+    const name = p.name.toLowerCase();
+    if (W.hourly?.on && (W.hourly.projects ?? []).includes(p.name)) ways.push('hourly');
+    if ((W.push?.repos ?? []).some((r) => name.startsWith(`${r.toLowerCase()}/`))) ways.push('on push');
+    if (p.latest.source === 'action' && !isStale(p)) ways.push('every CI run');
+    return ways;
+  }
+  const watchText = (ways) => (ways.length ? `${ways[0][0].toUpperCase()}${ways[0].slice(1)}${ways.slice(1).map((w) => ` + ${w}`).join('')}` : 'Not watched');
+
   /** After a decision is saved or cleared: read them again and redraw. */
   async function refreshDecisions() {
     const r = await api('/decisions');
@@ -800,7 +900,8 @@ async function overview() {
     view: VIEWS.includes(requested) ? requested : params.get('project') ? 'scans' : 'overview',
     period: ['7', '90'].includes(params.get('period')) ? Number(params.get('period')) : 30,
     // findings
-    fstatus: { fixed: 'resolved', resolved: 'resolved', decided: 'decided', all: 'all' }[params.get('status')] ?? 'action',
+    // A link to one finding (f=) opens the inbox it is decided in; else the fix queue.
+    fstatus: { fix: 'fix', action: 'action', triage: 'action', fixed: 'resolved', resolved: 'resolved', decided: 'decided', all: 'all' }[params.get('status')] ?? (params.get('f') ? 'action' : 'fix'),
     ftri: set('tri'),
     fgroup: params.get('group') === 'package' ? 'package' : '',
     fsort: ['age', 'projects'].includes(params.get('fsort')) ? params.get('fsort') : 'priority',
@@ -813,7 +914,7 @@ async function overview() {
     fpage: Math.max(Number.parseInt(params.get('fpage'), 10) || 1, 1),
     // projects
     pq: params.get('pq') ?? '',
-    pstatus: ['exposed', 'clean', 'stale'].includes(params.get('pstatus')) ? params.get('pstatus') : 'all',
+    pstatus: ['exposed', 'clean', 'stale', 'watched', 'unwatched'].includes(params.get('pstatus')) ? params.get('pstatus') : 'all',
     // scans
     q: params.get('q') ?? '',
     range: ['1', '7', '30'].includes(params.get('range')) ? params.get('range') : 'all',
@@ -838,7 +939,7 @@ async function overview() {
     };
     if (state.view === 'overview') put('period', String(state.period), '30');
     if (state.view === 'findings') {
-      put('status', state.fstatus, 'action');
+      put('status', state.fstatus, 'fix');
       put('tri', [...state.ftri].join(','));
       put('group', state.fgroup);
       put('fsort', state.fsort, 'priority');
@@ -1246,12 +1347,174 @@ async function overview() {
     focusRow(visible[next]);
   }
 
+  /* ---------- the fix queue: open findings as upgrades ---------- */
+
+  /** The open findings as upgrades, one per package: fixable first, then the most risk closed. */
+  function queueGroups(rows = findingRows()) {
+    return packageGroups(rows).sort((a, b) => Number(Boolean(b.target)) - Number(Boolean(a.target)) || b.risk - a.risk || b.rows.length - a.rows.length);
+  }
+  const upgradeOf = (g) => ({ eco: g.f.ecosystem, pkg: g.f.package, to: g.target, direct: g.rows.some((r) => r.f.direct === true) ? true : g.rows.some((r) => r.f.direct === false) ? false : undefined });
+
+  /** Open the inbox on this finding. */
+  function decide(key) {
+    Object.assign(state, { fstatus: 'action', focus: key, fpage: 1, ftri: new Set() });
+    picked.clear();
+    panelDraft = null;
+    history.pushState(null, '', url());
+    render();
+    document.querySelector(`.fx-row[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function queueRow(g, rank) {
+    const tr = el('tr', 'fq-row');
+    const up = el('td', 'fq-up');
+    const line = el('div', 'fq-up-line');
+    line.append(el('span', 'mono fq-pkg', g.f.package));
+    const from = g.versions.slice(0, 2).join(', ') + (g.versions.length > 2 ? ` +${g.versions.length - 2}` : '');
+    if (from) line.append(el('span', 'mono faint', from));
+    if (g.target) line.append(el('span', 'faint', '→'), el('span', 'mono ff-fix', g.target));
+    up.append(line);
+    const ids = g.rows.map((r) => r.f.id);
+    up.append(el('div', 'cell-note mono', `${g.f.ecosystem ?? ''} · ${ids.slice(0, 2).join(', ')}${ids.length > 2 ? ` +${ids.length - 2}` : ''}`));
+
+    const fixes = el('td', 'c-fixes');
+    const box = el('span', 'fq-fixes');
+    for (const s of SEV_ORDER) {
+      const n = g.rows.filter((r) => sevOf(r.f) === s).length;
+      if (n) box.append(el('span', `pill sm pill-${SEV_TONE[s]}`, `${n} ${SEV_LABEL[s].toLowerCase()}`));
+    }
+    fixes.append(box);
+    if (g.target && g.unfixed) fixes.append(el('div', 'cell-note', `${g.unfixed} not fixed by it`));
+
+    const why = el('td', 'fq-why-cell');
+    const reasons = reasonsOf(g.rows.map((r) => r.f));
+    if (!g.target) reasons.push(['No fixed version yet', 'med']);
+    why.append(reasons.length ? reasonChips(reasons) : el('span', 'faint', SEV_LABEL[g.worst]));
+
+    const where = el('td', 'c-where');
+    where.append(el('span', null, g.projects.length === 1 ? g.projects[0].split('/').slice(-2).join('/') : plural(g.projects.length, 'project')));
+    where.title = g.projects.join('\n');
+
+    const act = el('td', 'r c-act');
+    const acts = el('div', 'fq-acts');
+    if (g.target) {
+      const copy = el('button', 'btn2 sm', 'Copy fix');
+      copy.type = 'button';
+      const cmd = fixCommand(g.f.ecosystem, g.f.package, g.target, upgradeOf(g));
+      copy.title = cmd;
+      copy.addEventListener('click', (event) => {
+        event.stopPropagation();
+        copyFrom(copy, cmd, 'Copy fix');
+      });
+      acts.append(copy);
+    }
+    const dec = el('button', g.target ? 'link-btn' : 'btn2 sm', 'Decide');
+    dec.type = 'button';
+    dec.title = 'Open it in the triage inbox';
+    dec.addEventListener('click', (event) => {
+      event.stopPropagation();
+      decide(g.rows[0].f.key);
+    });
+    acts.append(dec);
+    act.append(acts);
+
+    tr.append(el('td', 'r mono faint c-rank', String(rank)), up, fixes, why, where, act);
+    tr.addEventListener('click', (event) => {
+      if (event.target.closest('a, button, input')) return;
+      decide(g.rows[0].f.key);
+    });
+    return tr;
+  }
+
+  function renderQueue() {
+    const rows = findingRows();
+    const groups = queueGroups(rows);
+    const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE));
+    state.fpage = Math.min(state.fpage, pages);
+    const start = (state.fpage - 1) * PAGE_SIZE;
+    const page = groups.slice(start, start + PAGE_SIZE);
+    chipBar(
+      $('ff-showing'),
+      groups.length ? `${start + 1}–${start + page.length} of ${plural(groups.length, 'upgrade')}, the most risk closed first` : 'Nothing to show',
+      [
+        ...(state.fq ? [[`“${state.fq}”`, () => (state.fq = '')]] : []),
+        ...[...state.fsev].map((v) => [SEV_LABEL[v], () => state.fsev.delete(v)]),
+        ...[...state.fx].map((v) => [X_LABEL[v], () => state.fx.delete(v)]),
+        ...[...state.feco].map((v) => [v, () => state.feco.delete(v)]),
+        ...[...state.fproj].map((v) => [v, () => state.fproj.delete(v)]),
+      ],
+      () => {
+        state.fpage = 1;
+        render();
+      },
+    );
+    $('fq-rows').replaceChildren(...page.map((g, i) => queueRow(g, start + i + 1)));
+    const card = $('fq-rows').closest('.fx-card');
+    card.hidden = groups.length === 0;
+    $('fq-none').hidden = groups.length > 0;
+    $('fq-none-text').textContent = A.open.length ? 'No upgrades match these filters.' : 'Nothing is open. Every finding is fixed or decided, or every project came back clean.';
+
+    const top = groups.filter((g) => g.target).slice(0, 3);
+    const closes = top.reduce((n, g) => n + g.rows.length - g.unfixed, 0);
+    $('fq-foot-text').textContent = top.length
+      ? `${top.length === 1 ? 'The top upgrade closes' : `The top ${top.length} upgrades close`} ${closes} of ${plural(rows.length, 'open finding')}${rows.length ? ` (${Math.round((closes / rows.length) * 100)}%)` : ''}.`
+      : 'No upgrade closes these yet: decide on them in the triage inbox.';
+    const copyTop = $('fq-copy-top');
+    copyTop.hidden = !top.length;
+    copyTop.textContent = top.length === 1 ? 'Copy the top fix' : `Copy the top ${top.length} as one command`;
+    copyTop.onclick = () => copyFrom(copyTop, fixCommands(top.map(upgradeOf)));
+    pager($('fq-pager'), state.fpage, pages, (p) => {
+      state.fpage = p;
+      render();
+      $('view-findings').scrollIntoView({ block: 'start' });
+    });
+  }
+
+  /** The numbers over every tab, and what watches these projects. */
+  function renderFindingsHead() {
+    const open = groupOpen(A.open);
+    const wild = open.filter((g) => exploitOf(g.f) === 'wild').length;
+    const fixable = open.filter((g) => fixFor(g.f, g.versions)).length;
+    const ups = packageGroups(open).filter((g) => g.target).length;
+    const undecided = open.filter((g) => ['new', 'expired'].includes(rowStatus(g.items))).length;
+    const week = A.fixed.filter((f) => f.at >= Date.now() - 7 * DAY).length;
+    $('ff-kpis').replaceChildren(
+      stat('Exploited in the wild', wild, wild ? 'open, fix these first' : 'none open', wild ? 'crit' : 'low', wild ? () => go('findings', { fstatus: 'fix', fx: new Set(['wild']), fsev: new Set(), fpage: 1 }) : null),
+      stat('Fix available', fixable, ups ? `${plural(ups, 'upgrade')} close${ups === 1 ? 's' : ''} them` : 'no upgrade yet', fixable ? 'high' : '', fixable ? () => go('findings', { fstatus: 'fix', fx: new Set(), fsev: new Set(), fpage: 1 }) : null),
+      stat('Needs a decision', undecided, 'not looked at yet', undecided ? 'med' : 'low', undecided ? () => go('findings', { fstatus: 'action', ftri: new Set(['new']), fpage: 1 }) : null),
+      stat('Resolved this week', week, `${plural(A.fixed.length, 'fix', 'fixes')} in all`, week ? 'low' : '', week ? () => go('findings', { fstatus: 'resolved', fpage: 1 }) : null),
+    );
+
+    const box = $('ff-watch');
+    if (!W || !A.projects.length) {
+      box.hidden = true;
+      return;
+    }
+    const n = A.projects.length;
+    const watched = A.projects.filter((p) => watchOf(p).length).length;
+    const parts = [];
+    const hourly = A.projects.filter((p) => watchOf(p).includes('hourly')).length;
+    const push = A.projects.filter((p) => watchOf(p).includes('on push')).length;
+    const ci = A.projects.filter((p) => watchOf(p).includes('every CI run')).length;
+    if (hourly) parts.push(`${hourly === n ? 'all' : hourly} matched against new advisories every hour${W.hourly.lastAt ? `, last ${ago(W.hourly.lastAt).toLowerCase()}` : ''}`);
+    if (push) parts.push(`${plural(push, 'GitHub lockfile')} rescanned on push`);
+    if (ci) parts.push(`${plural(ci, 'project')} checked on every CI run`);
+    box.classList.toggle('is-on', watched > 0);
+    box.classList.toggle('is-part', watched > 0 && watched < n);
+    $('ff-watch-text').textContent = watched
+      ? `Watching ${watched === n ? `all ${plural(n, 'project')}` : `${watched} of ${plural(n, 'project')}`} automatically: ${parts.join('; ')}.`
+      : `Nothing checks these ${plural(n, 'project')} between scans: new advisories show up only when you scan again.`;
+    box.hidden = false;
+  }
+
   function renderFindings() {
     const resolved = state.fstatus === 'resolved';
+    const queue = state.fstatus === 'fix';
+    renderFindingsHead();
+    $('ff-n-fix').textContent = String(packageGroups(groupOpen(A.open)).length);
     $('ff-n-action').textContent = String(groupOpen(A.open).length);
     $('ff-n-decided').textContent = String(groupOpen(A.decided).length);
     $('ff-n-resolved').textContent = String(A.fixed.length);
-    $('ff-n-all').textContent = String(groupOpen([...A.open, ...A.decided]).length);
     for (const b of $('ff-status').querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.status === state.fstatus));
 
     const pool = poolFor();
@@ -1277,6 +1540,19 @@ async function overview() {
     $('ff-sort').disabled = resolved;
     const on = state.fsev.size + state.fx.size + state.feco.size + state.fproj.size + state.ftri.size + Boolean(state.fq);
     $('ff-reset').hidden = !on;
+
+    $('ff-queue').hidden = !queue;
+    $('ff-split').hidden = queue;
+    $('ff-tri').closest('details').hidden = resolved || queue;
+    $('ff-group').closest('label').hidden = queue;
+    $('ff-sort').closest('label').hidden = queue;
+    if (queue) {
+      picked.clear();
+      visible = [];
+      document.body.classList.remove('fx-drawer-open');
+      renderQueue();
+      return [];
+    }
 
     const rows = findingRows();
     if (!resolved) {
@@ -1384,7 +1660,8 @@ async function overview() {
     const status = rows.length === 1 ? rows[0].status : 'under_investigation';
     return {
       for: id,
-      status: ['new', 'mixed', 'expired'].includes(status) ? (one?.status ?? 'under_investigation') : status,
+      // Undecided: "Will fix" when an upgrade exists, else "Investigating".
+      status: ['new', 'mixed', 'expired'].includes(status) ? (one?.status ?? (rows.length === 1 && fixFor(rows[0].f, rows[0].versions) ? 'affected' : 'under_investigation')) : status,
       just: one?.justification ?? 'vulnerable_code_not_in_execute_path',
       note: one?.note ?? '',
       exp: one?.expiresAt && !one.expired ? one.expiresAt.slice(0, 10) : day(90),
@@ -1471,6 +1748,26 @@ async function overview() {
     );
     if (f.fixedIn?.length > 1) facts.lastChild.previousSibling.title = `Fixed in ${f.fixedIn.join(', ')}`;
 
+    const why = el('section', 'fx-p-sec');
+    const reasons = reasonsOf([f]);
+    if (!fv) reasons.push(['No fixed version yet', 'med']);
+    if (reasons.length) why.append(el('div', 'lbl', 'Why it ranks here'), reasonChips(reasons));
+
+    let fixBox = null;
+    if (fv) {
+      fixBox = el('section', 'fx-p-sec fx-fixbox');
+      const cmd = fixCommand(f.ecosystem, f.package, fv, { direct: f.direct });
+      const top = el('div', 'fx-fixbox-top');
+      top.append(el('div', 'lbl', 'The fix'));
+      const copy = el('button', 'btn2 sm', 'Copy fix');
+      copy.type = 'button';
+      copy.addEventListener('click', () => copyFrom(copy, cmd, 'Copy fix'));
+      top.append(copy);
+      fixBox.append(top, el('pre', 'fx-p-code mono', cmd));
+      if (f.direct === false) fixBox.append(el('p', 'fx-p-help', `${f.via ? `${f.via} pulls it in` : 'It is a transitive dependency'}. If the update leaves it below ${fv}, upgrade ${f.via ?? 'the package that needs it'} or pin it with an override.`));
+      else fixBox.append(el('p', 'fx-p-help', 'The next scan moves it to Resolved by itself.'));
+    }
+
     const projects = [...new Set(row.items.map((i) => i.project))];
     const form = decisionForm([row], {
       scopeLabels: projects.length === 1 ? [`Only ${projects[0]}`, 'Every project, and new ones'] : [`These ${projects.length} projects only`, 'Every project, and new ones'],
@@ -1518,7 +1815,7 @@ async function overview() {
       if (list.isConnected) paint(events);
     });
 
-    return [head, title, pills, facts, form, where, hist];
+    return [head, title, pills, facts, ...(why.childElementCount ? [why] : []), ...(fixBox ? [fixBox] : []), form, where, hist];
   }
 
   function manyPanel(rows) {
@@ -1885,6 +2182,8 @@ async function overview() {
         if (state.pstatus === 'exposed') return p.open.length > 0;
         if (state.pstatus === 'clean') return p.open.length === 0;
         if (state.pstatus === 'stale') return isStale(p);
+        if (state.pstatus === 'watched') return watchOf(p).length > 0;
+        if (state.pstatus === 'unwatched') return watchOf(p).length === 0;
         return true;
       })
       .sort((a, b) => projectRisk(b) - projectRisk(a) || Date.parse(b.latest.created_at) - Date.parse(a.latest.created_at));
@@ -1944,6 +2243,13 @@ async function overview() {
         if (isStale(p)) pills.append(el('span', 'pill sm pill-quiet', 'Stale'));
         status.append(pills);
 
+        const ways = watchOf(p);
+        const watch = el('td', 'c-watch');
+        if (W) {
+          watch.append(el('span', `gh2-dot ${ways.length ? 'is-ok' : 'is-quiet'}`), el('span', ways.length ? null : 'faint', watchText(ways)));
+          watch.title = ways.length ? 'Checked without anyone opening it' : 'Checked only when it is scanned again';
+        } else watch.append(el('span', 'faint', '—'));
+
         const trend = el('td', 'scans-trend c-trend');
         trend.append(sparkline(p.runs.slice(-16).map((s) => ({ value: s.vulnerable ?? 0, risk: riskOf(s) }))));
 
@@ -1973,6 +2279,7 @@ async function overview() {
         tr.append(
           name,
           status,
+          watch,
           countCell(p.sev.critical, 'crit'),
           countCell(p.sev.high, 'high'),
           countCell(p.sev.medium, 'med', 'c-ml'),
@@ -1988,7 +2295,53 @@ async function overview() {
         return tr;
       }),
     );
+    renderMonitoring();
+    if (wantMonitoring && W && !renderProjects.scrolled) {
+      renderProjects.scrolled = true;
+      $('monitoring').scrollIntoView({ block: 'start' });
+    }
     return list;
+  }
+
+  /** What checks the projects between scans, each with where to change it. */
+  function renderMonitoring() {
+    const box = $('pp-mon-rows');
+    const panel = $('monitoring');
+    panel.hidden = !W;
+    if (!W) return;
+    const plan = $('pp-mon-plan');
+    plan.textContent = W.plan === 'enterprise' ? 'Enterprise' : 'Free plan';
+    plan.className = `pill sm ${W.plan === 'enterprise' ? 'pill-ai' : 'pill-quiet'}`;
+    const row = (on, title, text, href, linkText) => {
+      const r = el('div', 'pp-mon-row');
+      const dot = el('span', `gh2-dot ${on === true ? 'is-ok' : on === 'warn' ? 'is-warn' : 'is-quiet'}`);
+      const body = el('div', 'pp-mon-body');
+      body.append(el('strong', null, title), el('span', null, text));
+      r.append(dot, body);
+      if (href) {
+        const a = el('a', 'btn2 sm', linkText);
+        a.href = href;
+        r.append(a);
+      }
+      return r;
+    };
+    const h = W.hourly ?? {};
+    const rows = [];
+    if (h.on) {
+      const covered = A.projects.filter((p) => watchOf(p).includes('hourly')).length;
+      const when = h.lastAt ? `Last run ${ago(h.lastAt).toLowerCase()}${h.nextAt ? `, next in about ${Math.max(1, Math.round((Date.parse(h.nextAt) - Date.now()) / 60000))} min` : ', and none since: the hourly job may have stopped'}.` : 'Waiting for its first run.';
+      rows.push(row(h.lastAt && !h.nextAt ? 'warn' : true, 'Match new advisories every hour', `${plural(covered, 'project')} with a kept package list. ${when}`, '/scans/inventory', 'Inventory'));
+    } else if (h.enterprise) rows.push(row(false, 'Match new advisories every hour', 'Off: it needs the dependency inventory, the package list each check keeps.', '/scans/inventory', 'Turn on'));
+    else rows.push(row(false, 'Match new advisories every hour', 'On Enterprise, every project is matched against newly published advisories hourly, without a rescan.', '/pricing', 'See Enterprise'));
+    if (W.push?.configured) {
+      const n = W.push.repos.length;
+      rows.push(row(n > 0 && !W.push.suspended ? true : n ? 'warn' : false, 'Rescan GitHub repositories on push', n ? `${plural(n, 'repository', 'repositories')}: a push that changes a lockfile on the default branch is scanned again.${W.push.suspended ? ' An install is suspended on GitHub.' : ''}` : 'No repositories imported yet.', '/scans/github', n ? 'Repositories' : 'Import'));
+    }
+    const ci = A.projects.filter((p) => watchOf(p).includes('every CI run')).length;
+    rows.push(row(ci > 0, 'Check on every CI run', ci ? `${plural(ci, 'project')} reported from CI in the last ${STALE_DAYS} days.` : 'No project reports from CI. Add one step to your pipeline to check every build.', '/scans/new#github', ci ? 'Set up more' : 'Set up'));
+    const ch = W.alerts?.channels ?? 0;
+    rows.push(row(ch > 0, 'Alert on new exploited or critical findings', ch ? `Sent to ${plural(ch, 'channel')}.` : W.plan === 'enterprise' ? 'No channel yet: add Slack, Teams, email or a webhook.' : 'Alerts to Slack, Teams, email or a webhook come with Enterprise.', '/account/alerts', ch ? 'Channels' : 'Add a channel'));
+    box.replaceChildren(...rows);
   }
 
   const projectsExport = () =>
@@ -2270,7 +2623,7 @@ async function overview() {
       $('ff-q').focus();
       return;
     }
-    if (state.fstatus === 'resolved') return;
+    if (state.fstatus === 'resolved' || state.fstatus === 'fix') return;
     const key = event.key.toLowerCase();
     if (key === 'j' || key === 'k') {
       event.preventDefault();

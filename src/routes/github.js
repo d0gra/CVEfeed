@@ -6,7 +6,7 @@
  *                          checked on exactly what was sent.
  *   GET  /github/callback  where GitHub sends the browser after an install or
  *                          an authorisation. Links the install (see
- *                          lib/github/link.js) and lands on /scans/new.
+ *                          lib/github/link.js) and lands on /scans/github.
  *
  * Both are off, as 404, until the app is configured.
  */
@@ -69,7 +69,7 @@ router.post('/webhook', webhookBody, async (req, res) => {
 const callbackLimiter = createLimiter({ windowMs: 600_000, max: 30, name: 'github-callback' });
 
 const ID = /^\d{1,20}$/;
-const landing = (params) => `/scans/new?${new URLSearchParams(params).toString()}#app`;
+const landing = (params) => `/scans/github?${new URLSearchParams(params).toString()}`;
 
 router.get('/callback', callbackLimiter, async (req, res) => {
   if (!githubAppConfigured() || !supabaseConfigured()) return res.status(404).type('text').send('Not found');

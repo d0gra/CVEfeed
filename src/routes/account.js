@@ -14,7 +14,9 @@ import { Router, json } from 'express';
 import config from '../config.js';
 import { githubAppConfigured } from '../lib/github/appAuth.js';
 import { linkCookie, startLink } from '../lib/github/link.js';
-import { repoLimit, rescanRepo, setRepoScanning } from '../lib/github/sync.js';
+import { importRepos, repoLimit, rescanRepo, setRepoScanning } from '../lib/github/sync.js';
+import { jobStates } from '../lib/github/store.js';
+import { getMeta } from '../store/metaStore.js';
 import { kick as kickGithubWorker } from '../lib/github/worker.js';
 import { createLimiter } from '../lib/ratelimit.js';
 import { accountKey } from '../lib/accountKey.js';
@@ -38,6 +40,7 @@ import {
   getPlan,
   installationsFor,
   reposOfInstallations,
+  scansWithPackages,
   listChannels,
   createChannel,
   updateChannel,
@@ -578,6 +581,9 @@ router.get('/api/github', requireUser, async (req, res) => {
       repoLimit(owner),
       appScans(owner).catch(() => []),
     ]);
+    // Queued and running scans, with the stage each has reached. A queue that
+    // cannot be read leaves the rows as they are rather than failing the page.
+    const jobs = await jobStates(repos.filter((r) => r.enabled).map((r) => r.repo_id)).catch(() => new Map());
     // Each repository's projects: the newest scan of every lockfile still in history.
     const projectsOf = (fullName) => {
       const prefix = `${fullName}/`.toLowerCase();
@@ -610,7 +616,9 @@ router.get('/api/github', requireUser, async (req, res) => {
             lockfiles: r.lockfile_paths ?? [],
             lastScanAt: r.last_scan_at,
             lastError: r.last_error,
+            defaultBranch: r.default_branch ?? null,
             projects: projectsOf(r.full_name),
+            ...(jobs.has(Number(r.repo_id)) ? { job: jobs.get(Number(r.repo_id)) } : {}),
           })),
       })),
     });
@@ -635,6 +643,22 @@ router.post('/api/github/repos/:id', requireUser, async (req, res) => {
     res.json({ ok: true, queued: Boolean(done.queued) });
   } catch (error) {
     res.status(502).json({ error: `The repository could not be changed: ${error.message}` });
+  }
+});
+
+/** The import screen: start scanning several repositories at once. */
+router.post('/api/github/import', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!githubAppConfigured()) return res.status(404).json({ error: 'The GitHub App is not configured on this host.' });
+  const ids = req.body?.repoIds;
+  if (!Array.isArray(ids) || !ids.every((id) => REPO_ID.test(String(id)))) return res.status(400).json({ error: 'repoIds must be a list of repository ids.' });
+  try {
+    const done = await importRepos(req.user.userId, ids.map(Number));
+    if (!done.ok) return res.status(done.status).json({ error: done.error, code: done.code });
+    if (done.queued.length) kickGithubWorker();
+    res.status(202).json({ ok: true, queued: done.queued });
+  } catch (error) {
+    res.status(502).json({ error: `The repositories could not be imported: ${error.message}` });
   }
 });
 
@@ -669,6 +693,53 @@ router.post('/api/github/connect', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').set('Set-Cookie', linkCookie(nonce, { secure })).json({ url });
   } catch (error) {
     res.status(502).json({ error: `Could not start linking: ${error.message}` });
+  }
+});
+
+/**
+ * What keeps watching this account's projects without anyone opening them:
+ * the hourly advisory match (Enterprise, with the inventory kept), rescans on
+ * push for GitHub repositories, and alert channels. Every field says what is
+ * true now, so the pages never claim watching that is not happening.
+ */
+router.get('/api/watch', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const owner = req.user.userId;
+  try {
+    const [plan, settings, channels, last, installs] = await Promise.all([
+      getPlan(owner),
+      getDepSettings(owner).catch(() => ({ keepInventory: false })),
+      listChannels(owner).catch(() => []),
+      getMeta(`refresh-deps:${owner}`).catch(() => null),
+      githubAppConfigured() ? installationsFor(owner).catch(() => []) : [],
+    ]);
+    const repos = installs.length ? await reposOfInstallations(installs.map((i) => i.installation_id)).catch(() => []) : [];
+    const enterprise = plan === 'enterprise';
+    // The hourly match covers only projects with a kept package list.
+    const listed = enterprise && settings.keepInventory ? await scansWithPackages(owner, { limit: 100 }).catch(() => []) : [];
+    const lastAt = last?.at ?? null;
+    // Cron runs it hourly; a last run more than two hours old means it is not running.
+    const fresh = lastAt && Date.now() - Date.parse(lastAt) < 2 * 3600_000;
+    res.json({
+      plan: enterprise ? 'enterprise' : 'free',
+      hourly: {
+        on: enterprise && Boolean(settings.keepInventory),
+        enterprise,
+        inventory: Boolean(settings.keepInventory),
+        projects: [...new Set(listed.map((r) => r.label || r.manifest_format || 'Pasted manifest'))],
+        lastAt,
+        nextAt: fresh ? new Date(Date.parse(lastAt) + 3600_000).toISOString() : null,
+        ...(last?.skipped ? { skipped: last.skipped } : {}),
+      },
+      push: {
+        configured: githubAppConfigured(),
+        repos: repos.filter((r) => r.enabled).map((r) => r.full_name),
+        suspended: installs.some((i) => i.suspended_at),
+      },
+      alerts: { channels: channels.filter((c) => c.enabled).length },
+    });
+  } catch (error) {
+    res.status(502).json({ error: `Monitoring could not be read: ${error.message}` });
   }
 });
 

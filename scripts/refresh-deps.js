@@ -17,7 +17,7 @@
  *   node scripts/refresh-deps.js
  *   node scripts/refresh-deps.js --owner <uuid>    one account (must be Enterprise)
  */
-import { acquireLock } from '../src/store/metaStore.js';
+import { acquireLock, putMeta } from '../src/store/metaStore.js';
 import { closeMongo } from '../src/lib/mongo.js';
 import { enterpriseOwners, supabaseConfigured } from '../src/lib/supabaseAdmin.js';
 import { runForOwner } from '../src/lib/alerts/run.js';
@@ -53,6 +53,8 @@ try {
   for (const owner of owners) {
     try {
       const r = await runForOwner(owner);
+      // When each account was last checked, for the "watching" line on its pages.
+      await putMeta(`refresh-deps:${owner}`, { at: new Date().toISOString(), ...(r.skipped ? { skipped: r.skipped } : { events: r.events }) });
       if (r.skipped) {
         console.log(`  skip  ${owner}: ${r.skipped}`);
         continue;
@@ -65,6 +67,7 @@ try {
       console.error(`  FAIL  ${owner}: ${error.message}`);
     }
   }
+  await putMeta('refresh-deps', { at: new Date().toISOString(), accounts: owners.length });
   console.log(`refresh-deps: ${owners.length} accounts, ${events} findings to report, ${sent} deliveries, in ${Date.now() - started}ms`);
 } catch (error) {
   code = 1;

@@ -115,6 +115,7 @@ export function scanRecord(result, { manifest, onlyExploitable = false, ci = nul
         severity: v.severity,
         cvss: v.cvss,
         knownExploited: v.knownExploited,
+        ...(Number.isFinite(v.epssPercent) ? { epssPercent: v.epssPercent } : {}),
         ...(v.exploitation ? { exploitation: { maturity: v.exploitation.maturity, evidence: v.exploitation.evidence } } : {}),
         fixedIn: v.fixedIn,
       })),
@@ -188,6 +189,15 @@ export function findingsIndex(rows) {
         f.summary ??= text(v.summary, 240);
         f.fixedIn ??= Array.isArray(v.fixedIn) && v.fixedIn.length ? v.fixedIn.slice(0, 5).map(String) : undefined;
         if (v.knownExploited) f.knownExploited = true;
+        f.epss ??= Number.isFinite(v.epssPercent) ? v.epssPercent : undefined;
+        // Direct if any project lists it itself; else what pulls it in.
+        if (pkg.direct === true) {
+          f.direct = true;
+          delete f.via;
+        } else if (pkg.direct === false && f.direct !== true) {
+          f.direct = false;
+          f.via ??= typeof pkg.via === 'string' ? pkg.via.slice(0, 120) : undefined;
+        }
         const maturity = v.exploitation?.maturity;
         if (MATURITIES.has(maturity) && !f.maturity) f.maturity = maturity;
         if (!seen.has(i)) seen.set(i, String(pkg.version ?? ''));

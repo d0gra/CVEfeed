@@ -10,7 +10,7 @@
  */
 import { getRepo, updateRepo } from '../supabaseAdmin.js';
 import { scanRepository, RetryableScanError } from './repoScan.js';
-import { claimJob, completeJob, failJob } from './store.js';
+import { claimJob, completeJob, failJob, setJobProgress } from './store.js';
 import { githubAppConfigured } from './appAuth.js';
 
 const short = (message) => String(message ?? 'unknown error').replace(/\s+/g, ' ').slice(0, 300);
@@ -35,7 +35,7 @@ export function outcomeNote(done) {
  * One job. Returns what happened: 'scanned', 'skipped', 'retry' or 'dropped'.
  * `scan` is injectable for tests.
  */
-export async function runJob(job, { scan = scanRepository, load = getRepo, update = updateRepo } = {}) {
+export async function runJob(job, { scan = scanRepository, load = getRepo, update = updateRepo, progress = setJobProgress } = {}) {
   let repo;
   try {
     repo = await load(job.repoId);
@@ -52,7 +52,7 @@ export async function runJob(job, { scan = scanRepository, load = getRepo, updat
   }
 
   try {
-    const done = await scan({ repoId: repo.repo_id, installationId: repo.installation_id, owner });
+    const done = await scan({ repoId: repo.repo_id, installationId: repo.installation_id, owner }, { progress: (p) => progress(repo.repo_id, p) });
     await update(repo.repo_id, {
       full_name: done.fullName,
       default_branch: done.branch,

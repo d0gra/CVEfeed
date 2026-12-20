@@ -273,7 +273,8 @@ ${jsonLd.map(jsonLdScript).join('\n')}
 </head>
 <body>
 ${content}
-<script src="/assets/shell.js${v}" defer></script>
+<script src="/assets/shell.js${v}" defer></script>${body.includes('id="ws-watch"') ? `
+<script src="/assets/watch.js${v}" defer></script>` : ''}
 ${clarityTag()}
 </body>
 </html>`;

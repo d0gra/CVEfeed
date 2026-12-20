@@ -193,7 +193,7 @@ function appPanel({ githubResult, freeLimit }) {
   return `<section class="ob-panel card" id="ob-app" role="tabpanel" aria-labelledby="tab-app">
       <div class="ob-panel-head">
         <div><h2 class="ob-panel-title">Connect GitHub repositories</h2>
-        <p class="ob-panel-sub">Install the cvefeed app and choose repositories. It reads their lockfiles itself, so there is no key to store and no workflow to commit, and scans each one straight away. Each lockfile becomes a project, named like <code>acme/web-app/package-lock.json</code>.</p></div>
+        <p class="ob-panel-sub">Install the cvefeed app and import repositories. It reads their lockfiles itself, so there is no key to store and no workflow to commit. Each lockfile becomes a project, named like <code>acme/web-app/package-lock.json</code>.</p></div>
       </div>
       ${banner}
       <ol class="ob-steps">
@@ -201,8 +201,8 @@ function appPanel({ githubResult, freeLimit }) {
             <p class="ob-actions"><button type="button" class="btn sm" data-gh-connect>${I.github}Install on GitHub</button>
             <span class="ob-hint">Free accounts scan up to ${freeLimit} ${freeLimit === 1 ? 'repository' : 'repositories'}; <a href="/pricing">Enterprise</a> scans all of them.</span></p>
             <p class="ob-msg" data-gh-msg role="status" hidden></p>`)}
-        ${step(2, 'Choose what to scan', `<p class="ob-p">Every repository you gave the app is listed. Switch one on and it is scanned straight away, then again whenever you ask.</p><div class="gh-list" data-gh-list><p class="ob-hint">Nothing connected yet.</p></div>`)}
-        ${step(3, 'Read the findings', `<div class="ob-wait is-idle" data-gh-wait><span class="ob-pulse" aria-hidden="true"></span><span data-gh-wait-text>Findings appear here once a repository is scanned.</span></div>`)}
+        ${step(2, 'Import repositories', `<p class="ob-p">Choose which repositories cvefeed monitors. Each is scanned as you import it, and again whenever a push changes one of its lockfiles.</p>
+            <p class="ob-actions"><a class="btn2 sm" href="/scans/github">Open GitHub repositories →</a></p>`)}
       </ol>
     </section>`;
 }

@@ -69,6 +69,14 @@ export function findLockfiles(entries, { max = config.githubMaxLockfiles, maxByt
   return { files: kept.slice(0, max), skipped };
 }
 
+/**
+ * Does a push that changed these paths need a rescan? Only if it touched a
+ * lockfile or manifest we read: a push of code alone changes no findings.
+ */
+export function touchesLockfile(paths) {
+  return (paths ?? []).some((p) => typeof p === 'string' && Boolean(MANIFEST_TYPES[baseOf(p)]));
+}
+
 /** The project name for one lockfile: owner/repo/path, at most 120 characters. */
 export function projectLabel(fullName, path) {
   const label = `${fullName}/${path}`;
@@ -96,8 +104,11 @@ export async function scanRepository(
     token = installationToken,
     sweep = sweepDependencies,
     record = recordForOwner,
+    progress = () => {},
   } = {},
 ) {
+  // Progress is for the page watching the scan; it never stops the scan.
+  const report = (p) => Promise.resolve().then(() => progress(p)).catch(() => {});
   const auth = await token(installationId);
   const call = (path, opts = {}) =>
     gh(path, { token: auth, ...opts }).catch((error) => {
@@ -107,6 +118,7 @@ export async function scanRepository(
       throw error;
     });
 
+  await report({ stage: 'reading' });
   const repo = await call(`/repositories/${encodeURIComponent(repoId)}`);
   const fullName = repo.full_name;
   const branch = repo.default_branch;
@@ -124,15 +136,18 @@ export async function scanRepository(
   // Too big to list whole: GitHub cuts it short. The root is still worth reading.
   if (tree.truncated) tree = await call(`/repos/${encPath(fullName)}/git/trees/${commit}`);
   const { files, skipped } = findLockfiles(tree.tree);
+  await report({ stage: 'found', lockfiles: files.map((f) => f.path).slice(0, 25), commit: String(commit).slice(0, 12) });
 
   const scans = [];
-  for (const file of files) {
+  for (const [n, file] of files.entries()) {
+    await report({ stage: 'checking', file: file.path, done: n, total: files.length });
     const text = await call(`/repos/${encPath(fullName)}/git/blobs/${file.sha}`, { raw: true });
     const parsed = parseManifest(text, { type: file.type, max: config.depsMaxPackages });
     if (parsed.error || !parsed.packages.length) {
       skipped.push({ path: file.path, reason: parsed.error ? parsed.error.slice(0, 160) : 'no packages with versions' });
       continue;
     }
+    await report({ stage: 'checking', file: file.path, done: n, total: files.length, packages: parsed.packages.length });
     const manifest = describeManifest(parsed, { max: config.depsMaxPackages });
     const result = await sweep({ packages: parsed.packages, onlyExploitable: false, includeClean: false });
     // An advisory source that could not be reached is a failed check, never a clean one.
@@ -163,4 +178,4 @@ async function recordForOwner(owner, { result, manifest, ci, label, coordinates 
   });
 }
 
-export default { findLockfiles, projectLabel, scanRepository, RetryableScanError };
+export default { touchesLockfile, findLockfiles, projectLabel, scanRepository, RetryableScanError };

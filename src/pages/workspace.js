@@ -9,6 +9,7 @@
  */
 import { escapeHtml } from './layout.js';
 import config from '../config.js';
+import { githubAppConfigured } from '../lib/github/appAuth.js';
 
 export const CLIENT_REPO = 'https://github.com/d0gra/cvefeed-client';
 
@@ -25,12 +26,13 @@ export const ICON = {
   keys: icon('<circle cx="5.5" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   ci: icon('<path d="M5 4L1.8 8 5 12M11 4l3.2 4L11 12M9.3 2.8L6.7 13.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
   alerts: icon('<path d="M4 11.5V7.5a4 4 0 0 1 8 0v4l1.2 1.2H2.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.6 14.2a1.6 1.6 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
+  github: icon('<path d="M8 1.5a6.5 6.5 0 0 0-2.06 12.67c.33.06.44-.14.44-.31v-1.1c-1.8.39-2.18-.87-2.18-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.4.04-.4.65.05 1 .67 1 .67.58 1 1.52.71 1.89.54.06-.42.23-.71.41-.87-1.44-.16-2.95-.72-2.95-3.2 0-.71.25-1.29.67-1.74-.07-.16-.29-.82.06-1.72 0 0 .55-.18 1.79.66a6.2 6.2 0 0 1 3.26 0c1.24-.84 1.79-.66 1.79-.66.35.9.13 1.56.06 1.72.42.45.67 1.03.67 1.74 0 2.49-1.52 3.04-2.96 3.2.23.2.44.6.44 1.2v1.79c0 .17.11.37.45.31A6.5 6.5 0 0 0 8 1.5z" fill="currentColor"/>'),
   account: icon('<circle cx="8" cy="5.5" r="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 14c.6-2.6 2.7-4.2 5.2-4.2s4.6 1.6 5.2 4.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   agent: icon('<rect x="2.5" y="4" width="11" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8V4M5.8 8.2h.1M10.2 8.2h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
 };
 
 /**
- * @param {string} active one of overview, findings, projects, scans, inventory, new, account, alerts, keys
+ * @param {string} active one of overview, findings, projects, scans, inventory, github, new, account, alerts, keys
  */
 export function workspaceRail(active) {
   const item = (view, label, href, { scansView = false, count = false } = {}) =>
@@ -43,8 +45,13 @@ export function workspaceRail(active) {
       ${item('projects', 'Projects', '/scans?view=projects', { scansView: true, count: true })}
       ${item('scans', 'Scans', '/scans?view=scans', { scansView: true, count: true })}
       ${item('inventory', 'Inventory', '/scans/inventory')}
+      ${githubAppConfigured() ? item('github', 'GitHub', '/scans/github') : ''}
       ${item('new', 'Add project', '/scans/new')}
     </nav>
+    <a class="ws-watch" id="ws-watch" href="/scans?view=projects#monitoring" hidden>
+      <span class="ws-watch-dot" aria-hidden="true"></span>
+      <span class="ws-watch-text"><strong data-watch-title></strong><span data-watch-sub></span></span>
+    </a>
     <div class="ws-rail-sec">
       <div class="lbl">Account</div>
       <nav class="ws-nav" aria-label="Account">

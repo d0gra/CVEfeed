@@ -87,11 +87,17 @@ function overviewView() {
 function findingsView() {
   const menu = (id, label) => `<details class="fx-menu" data-menu="${id}"><summary class="fx-chip">${label} <span class="fx-val" id="${id}-val"></span><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></summary><div class="fx-pop" id="${id}"></div></details>`;
   return `<section class="ws-view" id="view-findings" aria-label="Findings" hidden>
+      <a class="ff-watch" id="ff-watch" href="/scans?view=projects#monitoring" hidden>
+        <span class="ff-watch-dot" aria-hidden="true"></span>
+        <span class="ff-watch-text" id="ff-watch-text"></span>
+        <span class="ff-watch-link">Monitoring settings →</span>
+      </a>
+      <section class="stats ff-kpis" id="ff-kpis" style="--cols:4" aria-label="Summary"></section>
       <div class="fx-tabs" id="ff-status" role="tablist" aria-label="Which findings">
-        <button type="button" role="tab" data-status="action" title="No decision yet, being investigated, or confirmed and being fixed">Needs action <span class="n" id="ff-n-action"></span></button>
+        <button type="button" role="tab" data-status="fix" title="Open findings as upgrades, the one that closes the most risk first">Fix queue <span class="n" id="ff-n-fix"></span></button>
+        <button type="button" role="tab" data-status="action" title="No decision yet, being investigated, or confirmed and being fixed">Triage inbox <span class="n" id="ff-n-action"></span></button>
         <button type="button" role="tab" data-status="decided" title="Marked not affected, risk accepted or fixed">Decided <span class="n" id="ff-n-decided"></span></button>
         <button type="button" role="tab" data-status="resolved" title="Gone from a project's next complete scan">Resolved <span class="n" id="ff-n-resolved"></span></button>
-        <button type="button" role="tab" data-status="all">All <span class="n" id="ff-n-all"></span></button>
       </div>
       <div class="fx-toolbar">
         <label class="fx-search"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" fill="none" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5"/></svg><input id="ff-q" type="search" placeholder="Filter by package or advisory" autocomplete="off" aria-label="Filter by package or advisory"><kbd>/</kbd></label>
@@ -107,6 +113,17 @@ function findingsView() {
         <button type="button" class="fx-chip" id="ff-vex" title="Your decisions as an OpenVEX document, for scanners that read VEX">Export VEX</button>
       </div>
       <div class="showing fx-showing" id="ff-showing"></div>
+      <div class="fq" id="ff-queue" hidden>
+        <div class="fx-card">
+          <div class="fx-scroll"><table class="t ws-table fq-table">
+            <thead><tr><th class="r c-rank">#</th><th>Upgrade</th><th class="c-fixes">Fixes</th><th>Why it ranks here</th><th class="c-where">Where</th><th class="r c-act"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="fq-rows"></tbody>
+          </table></div>
+          <div class="fq-foot" id="fq-foot"><span id="fq-foot-text"></span><span class="spacer"></span><button type="button" class="btn sm" id="fq-copy-top">Copy the top 3 as one command</button></div>
+        </div>
+        <div class="empty-box ws-none" id="fq-none" hidden><strong id="fq-none-text">Nothing to upgrade.</strong></div>
+        <div class="pager" id="fq-pager"></div>
+      </div>
       <div class="fx-split" id="ff-split">
         <div class="fx-list">
           <div class="fx-card" id="ff-wrap">
@@ -119,7 +136,7 @@ function findingsView() {
             </div>
             <div class="fx-foot" id="ff-foot">
               <span id="ff-foot-text"></span><span class="spacer"></span>
-              <span class="fx-keys"><span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>X</kbd> select</span><span><kbd>1</kbd>–<kbd>6</kbd> status</span><span><kbd>Esc</kbd> close</span></span>
+              <span class="fx-keys"><span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>X</kbd> select</span><span><kbd>1</kbd>–<kbd>4</kbd> decide</span><span><kbd>⌘</kbd> <kbd>↵</kbd> save and next</span><span><kbd>Esc</kbd> close</span></span>
             </div>
           </div>
           <div class="empty-box ws-none" id="ff-none" hidden><strong id="ff-none-text">No findings match these filters.</strong><p><button type="button" class="filter-more" data-reset="ff">Reset filters</button></p></div>
@@ -134,14 +151,14 @@ function findingsView() {
 function projectsView() {
   return `<section class="ws-view" id="view-projects" aria-label="Projects" hidden>
       <div class="ws-toolbar">
-        <div class="seg" id="pp-status" role="group" aria-label="Status"><button type="button" data-status="all">All</button><button type="button" data-status="exposed">Exposed</button><button type="button" data-status="clean">Clean</button><button type="button" data-status="stale">Not scanned in 14 days</button></div>
+        <div class="seg" id="pp-status" role="group" aria-label="Status"><button type="button" data-status="all">All</button><button type="button" data-status="exposed">Exposed</button><button type="button" data-status="clean">Clean</button><button type="button" data-status="stale">Not scanned in 14 days</button><button type="button" data-status="watched">Watched</button><button type="button" data-status="unwatched">Not watched</button></div>
         <input class="in ws-search" id="pp-q" type="search" placeholder="Find a project" autocomplete="off" aria-label="Find a project">
       </div>
       <p class="sec-sub ws-note">A project is the name a check is saved under: the one you give on the dependency check, or the lockfile path from the CLI. Counts are open findings from its scans; a run that could not reach the advisory source changes nothing.</p>
       <div class="tablewrap scroll">
         <table class="t ws-table pp-table">
           <thead><tr>
-            <th>Project</th><th>Status</th>
+            <th>Project</th><th>Status</th><th class="c-watch">Watching</th>
             <th class="r sevh" title="Critical">Crit</th><th class="r sevh" title="High">High</th><th class="r sevh c-ml" title="Medium">Med</th><th class="r sevh c-ml" title="Low">Low</th>
             <th class="r c-x">Exploitable</th><th class="r c-age">Oldest open</th><th class="c-trend">Trend</th><th>Last scan</th><th class="r c-count">Scans</th><th class="r c-act"><span class="sr-only">Actions</span></th>
           </tr></thead>
@@ -149,6 +166,14 @@ function projectsView() {
         </table>
       </div>
       <div class="empty-box ws-none" id="pp-none" hidden><strong>No projects match.</strong></div>
+      <section class="card pp-mon" id="monitoring" aria-labelledby="pp-mon-title">
+        <div class="pp-mon-head">
+          <div><h2 class="sec-title" id="pp-mon-title">Monitoring</h2>
+          <p class="sec-sub">What checks your projects when nobody opens them.</p></div>
+          <span class="pill sm" id="pp-mon-plan"></span>
+        </div>
+        <div class="pp-mon-rows" id="pp-mon-rows"></div>
+      </section>
     </section>`;
 }
 
