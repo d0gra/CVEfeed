@@ -100,6 +100,7 @@ router.get('/callback', callbackLimiter, async (req, res) => {
   if (outcome.installationId) params.installation = String(outcome.installationId);
   for (const k of ['repos', 'enabled', 'queued']) if (Number.isFinite(outcome[k])) params[k] = String(outcome[k]);
   if (Number.isFinite(outcome.limit)) params.limit = String(outcome.limit);
+  if (outcome.choose) params.choose = '1';
   res.redirect(303, landing(params));
 });
 

@@ -428,6 +428,14 @@ export async function scanResults(owner, { limit = 25, before } = {}) {
   return Array.isArray(rows) ? rows : [];
 }
 
+/** The owner's newest scans made by the GitHub App, summaries only, for the repository list. */
+export async function appScans(owner, { limit = 100 } = {}) {
+  const rows = await rest(
+    `dep_scans?owner=eq.${encodeURIComponent(owner)}&source=eq.app&select=id,label,created_at,checked,vulnerable,advisories,with_exploit&order=created_at.desc&limit=${Math.min(Math.max(limit, 1), 100)}`,
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
 /** One scan in full - only if it is the owner's. Someone else's id finds nothing. */
 export async function getScan(owner, id) {
   return first(
@@ -826,11 +834,13 @@ export async function upsertRepos(installationId, repos, { enabledFor = () => tr
   });
   const fresh = repos.filter((r) => !existing.has(Number(r.id)));
   const known = repos.filter((r) => existing.has(Number(r.id)));
-  // PostgREST wants one shape per bulk upsert, so the two go separately.
-  if (known.length) {
-    for (const r of known) {
-      await rest(`github_repos?repo_id=eq.${ghId(r.id)}`, { method: 'PATCH', prefer: 'return=minimal', body: shape(r) });
-    }
+  // One bulk upsert for the rows we have: only the columns sent are merged,
+  // so each keeps its on/off switch and scan state. Bulk bodies need one shape.
+  // Webhook payloads carry no default branch, so rows without one go in a
+  // second batch rather than wiping the branch we know.
+  for (const batch of [known.filter((r) => r.default_branch), known.filter((r) => !r.default_branch)]) {
+    if (!batch.length) continue;
+    await rest('github_repos?on_conflict=repo_id', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: batch.map(shape) });
   }
   const added = fresh.map((r) => ({ ...shape(r), enabled: Boolean(enabledFor(r)) }));
   // Bulk inserts need every object to carry the same keys.
@@ -839,6 +849,17 @@ export async function upsertRepos(installationId, repos, { enabledFor = () => tr
     await rest('github_repos?on_conflict=repo_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=minimal', body: added });
   }
   return { added };
+}
+
+/** Switch scanning on or off for several repositories in one write. */
+export async function setReposEnabled(repoIds, enabled) {
+  const ids = repoIds.map(ghId);
+  if (!ids.length) return;
+  await rest(`github_repos?repo_id=in.(${ids.join(',')})`, {
+    method: 'PATCH',
+    prefer: 'return=minimal',
+    body: { enabled: Boolean(enabled), updated_at: now() },
+  });
 }
 
 export async function deleteRepos(installationId, repoIds) {
@@ -907,6 +928,8 @@ export default {
   scanPackages,
   getScan,
   deleteScans,
+  appScans,
+  setReposEnabled,
   keyLabels,
   gatewaySnapshot,
   listUsers,

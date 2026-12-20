@@ -75,20 +75,16 @@ export function planEvent(event, payload) {
 }
 
 /**
- * Which of a batch of new repositories the app should scan, given how many the
- * owner already has switched on and the plan's limit. Alphabetical, so the
- * choice is the same however GitHub ordered the delivery.
+ * Which of a batch of new repositories the app should start scanning by
+ * itself: all of them when they all fit under the plan's limit, since the
+ * person already chose them on GitHub; none when they do not, so the person
+ * chooses on our page rather than the app choosing for them.
  *
  * @returns {Set<number>} ids to enable
  */
-export function pickEnabled(repos, { enabledCount = 0, limit = Infinity } = {}) {
+export function autoEnable(repos, { enabledCount = 0, limit = Infinity } = {}) {
   const room = Math.max(0, limit - enabledCount);
-  return new Set(
-    [...repos]
-      .sort((a, b) => a.full_name.localeCompare(b.full_name))
-      .slice(0, room)
-      .map((r) => r.id),
-  );
+  return repos.length <= room ? new Set(repos.map((r) => r.id)) : new Set();
 }
 
-export default { verifySignature, planEvent, pickEnabled };
+export default { verifySignature, planEvent, autoEnable };

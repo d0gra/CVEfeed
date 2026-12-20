@@ -1,11 +1,12 @@
 /**
- * Carrying out what GitHub told us, and linking an install to an account.
+ * Carrying out what GitHub told us, linking an install to an account, and
+ * the choices the owner makes on our page.
  *
- * The plan's limit decides which repositories are scanned: a Free account's
- * installs scan the first few, alphabetically, and the rest are kept switched
- * off; an Enterprise account's scan every one. An install nobody has linked
- * yet scans nothing - its repositories are recorded, switched off, until
- * someone proves they can see it.
+ * Which repositories are scanned is the owner's choice. The app starts on its
+ * own only when every repository they gave it fits under the plan's limit
+ * (they already chose them on GitHub); when they do not all fit, none start,
+ * and the page asks which to scan. An install nobody has linked yet scans
+ * nothing.
  */
 import config from '../../config.js';
 import {
@@ -13,16 +14,17 @@ import {
   deleteInstallation,
   deleteRepos,
   getInstallation,
+  getRepo,
   installationsFor,
   isEnterprise,
   reposOfInstallations,
   setInstallationSuspended,
-  updateRepo,
+  setReposEnabled,
   upsertInstallation,
   upsertRepos,
 } from '../supabaseAdmin.js';
 import { forgetInstallationToken, githubRequest, installationToken } from './appAuth.js';
-import { pickEnabled } from './webhook.js';
+import { autoEnable } from './webhook.js';
 import { dropJobsFor, enqueueScan } from './store.js';
 
 /** How many repositories this owner's installs may scan. */
@@ -30,10 +32,15 @@ export async function repoLimit(owner) {
   return (await isEnterprise(owner)) ? Infinity : config.githubFreeRepoLimit;
 }
 
+/** The owner's repositories across every linked install. */
+async function ownerRepos(owner) {
+  const installs = await installationsFor(owner);
+  return { installs, repos: await reposOfInstallations(installs.map((i) => i.installation_id)) };
+}
+
 async function enabledCount(owner, { except } = {}) {
-  const installs = (await installationsFor(owner)).filter((i) => Number(i.installation_id) !== Number(except));
-  const repos = await reposOfInstallations(installs.map((i) => i.installation_id));
-  return repos.filter((r) => r.enabled).length;
+  const { repos } = await ownerRepos(owner);
+  return repos.filter((r) => r.enabled && Number(r.installation_id) !== Number(except)).length;
 }
 
 /**
@@ -48,11 +55,11 @@ export async function applyPlan(steps) {
     } else if (step.do === 'add_repos') {
       const install = await getInstallation(step.installationId);
       const owner = install?.owner ?? null;
-      let picked = new Set();
+      let on = new Set();
       if (owner && !install.suspended_at) {
-        picked = pickEnabled(step.repos, { enabledCount: await enabledCount(owner), limit: await repoLimit(owner) });
+        on = autoEnable(step.repos, { enabledCount: await enabledCount(owner), limit: await repoLimit(owner) });
       }
-      const { added } = await upsertRepos(step.installationId, step.repos, { enabledFor: (r) => picked.has(r.id) });
+      const { added } = await upsertRepos(step.installationId, step.repos, { enabledFor: (r) => on.has(r.id) });
       for (const row of added.filter((r) => r.enabled)) {
         await enqueueScan({ repoId: row.repo_id, installationId: step.installationId, reason: 'added' });
         queued++;
@@ -89,10 +96,11 @@ export async function listInstallRepos(installationId, { gh = githubRequest, tok
 
 /**
  * Link an install the user has been verified to see, bring its repository
- * list up to date, choose which to scan, and queue their first scans.
+ * list up to date, and start the scans that need no choice.
  *
  * @param installation the install as GitHub's /user/installations returned it
- * @returns {Promise<{ status: 'linked' | 'claimed', repos?: number, enabled?: number, limit?: number, queued?: number }>}
+ * @returns {Promise<{ status: 'linked' | 'claimed', repos?: number, enabled?: number, limit?: number, queued?: number, choose?: boolean }>}
+ *   choose: the repositories did not all fit, so the owner picks on the page
  */
 export async function linkInstallation({ owner, installation }, deps = {}) {
   const installationId = Number(installation.id);
@@ -116,26 +124,28 @@ export async function linkInstallation({ owner, installation }, deps = {}) {
 
   const limit = await repoLimit(owner);
   const suspended = Boolean(installation.suspended_at);
+  const knownIds = new Set(known.map((r) => Number(r.repo_id)));
   let enabledIds;
+  let candidates;
   if (firstLink) {
-    // Chosen afresh: nothing was switched on while nobody owned it.
-    enabledIds = suspended ? new Set() : pickEnabled(live, { enabledCount: await enabledCount(owner, { except: installationId }), limit });
+    // Nothing was switched on while nobody owned it: every repository is new to this owner.
+    candidates = live;
+    enabledIds = suspended ? new Set() : autoEnable(live, { enabledCount: await enabledCount(owner, { except: installationId }), limit });
   } else {
-    const wasOn = new Set(known.filter((r) => r.enabled).map((r) => Number(r.repo_id)));
-    const newOnes = live.filter((r) => !known.some((k) => Number(k.repo_id) === r.id));
-    const room = pickEnabled(newOnes, { enabledCount: await enabledCount(owner), limit });
-    enabledIds = new Set([...[...wasOn].filter((id) => liveIds.has(id)), ...room]);
+    const wasOn = known.filter((r) => r.enabled && liveIds.has(Number(r.repo_id))).map((r) => Number(r.repo_id));
+    candidates = live.filter((r) => !knownIds.has(r.id));
+    const fresh = suspended ? new Set() : autoEnable(candidates, { enabledCount: await enabledCount(owner), limit });
+    enabledIds = new Set([...wasOn, ...fresh]);
   }
 
   await upsertRepos(installationId, live, { enabledFor: (r) => enabledIds.has(r.id) });
-  // Rows that were already there keep their switch through the upsert, so a
-  // first link sets them here.
+  // Rows the webhook already wrote keep their switch through the upsert, so a
+  // first link sets them here, in one write each way.
   if (firstLink) {
-    for (const r of known) {
-      if (!liveIds.has(Number(r.repo_id))) continue;
-      const on = enabledIds.has(Number(r.repo_id));
-      if (Boolean(r.enabled) !== on) await updateRepo(r.repo_id, { enabled: on });
-    }
+    const turnOn = known.filter((r) => liveIds.has(Number(r.repo_id)) && !r.enabled && enabledIds.has(Number(r.repo_id))).map((r) => r.repo_id);
+    const turnOff = known.filter((r) => liveIds.has(Number(r.repo_id)) && r.enabled && !enabledIds.has(Number(r.repo_id))).map((r) => r.repo_id);
+    if (turnOn.length) await setReposEnabled(turnOn, true);
+    if (turnOff.length) await setReposEnabled(turnOff, false);
   }
 
   const scannedBefore = new Set(known.filter((r) => r.last_scan_at).map((r) => Number(r.repo_id)));
@@ -145,7 +155,56 @@ export async function linkInstallation({ owner, installation }, deps = {}) {
     await enqueueScan({ repoId: id, installationId, reason: 'install' });
     queued++;
   }
-  return { status: 'linked', repos: live.length, enabled: enabledIds.size, limit, queued };
+  const choose = !suspended && candidates.length > 0 && candidates.some((r) => !enabledIds.has(r.id)) && enabledIds.size === 0;
+  return { status: 'linked', repos: live.length, enabled: enabledIds.size, limit, queued, ...(choose ? { choose: true } : {}) };
 }
 
-export default { applyPlan, linkInstallation, listInstallRepos, repoLimit };
+/** A repository, if it belongs to one of this owner's linked installs. */
+async function ownedRepo(owner, repoId) {
+  const repo = await getRepo(repoId);
+  return repo && repo.installation?.owner === owner ? repo : null;
+}
+
+/**
+ * The owner switches scanning on or off for one repository. On is refused
+ * past the plan's limit; switching on queues a first scan.
+ *
+ * @returns {Promise<{ ok: true, queued?: boolean } | { ok: false, status: number, code: string, error: string }>}
+ */
+export async function setRepoScanning(owner, repoId, enabled) {
+  const repo = await ownedRepo(owner, repoId);
+  if (!repo) return { ok: false, status: 404, code: 'repo_unknown', error: 'That repository is not in your installs.' };
+  if (Boolean(repo.enabled) === Boolean(enabled)) return { ok: true };
+  if (enabled) {
+    if (repo.installation?.suspended_at) return { ok: false, status: 409, code: 'install_suspended', error: 'This install is suspended on GitHub.' };
+    const limit = await repoLimit(owner);
+    if ((await enabledCount(owner)) >= limit) {
+      return {
+        ok: false,
+        status: 402,
+        code: 'repo_limit',
+        error: `Your plan scans up to ${limit} ${limit === 1 ? 'repository' : 'repositories'}. Switch one off first, or move to Enterprise.`,
+      };
+    }
+  }
+  await setReposEnabled([repo.repo_id], Boolean(enabled));
+  if (!enabled) return { ok: true };
+  await enqueueScan({ repoId: repo.repo_id, installationId: repo.installation_id, reason: 'chosen' });
+  return { ok: true, queued: true };
+}
+
+// A repository is not rescanned on request more often than this.
+export const RESCAN_AFTER_MS = 2 * 60_000;
+
+/** The owner asks for a fresh scan of one repository they scan. */
+export async function rescanRepo(owner, repoId, { now = Date.now() } = {}) {
+  const repo = await ownedRepo(owner, repoId);
+  if (!repo) return { ok: false, status: 404, code: 'repo_unknown', error: 'That repository is not in your installs.' };
+  if (!repo.enabled) return { ok: false, status: 409, code: 'repo_off', error: 'Switch scanning on for this repository first.' };
+  const last = Date.parse(repo.last_scan_at ?? '') || 0;
+  if (now - last < RESCAN_AFTER_MS) return { ok: false, status: 429, code: 'too_soon', error: 'It was scanned moments ago. Try again in a couple of minutes.' };
+  await enqueueScan({ repoId: repo.repo_id, installationId: repo.installation_id, reason: 'rescan' });
+  return { ok: true, queued: true };
+}
+
+export default { applyPlan, linkInstallation, listInstallRepos, repoLimit, setRepoScanning, rescanRepo, RESCAN_AFTER_MS };

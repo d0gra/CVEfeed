@@ -37,7 +37,7 @@ const OTHER = 'bbbbbbbb-0000-4000-8000-000000000002';
 const BIG = 'cccccccc-0000-4000-8000-000000000003';
 const USERS = { 'token-owner': OWNER, 'token-other': OTHER };
 
-const db = { installs: new Map(), repos: new Map(), plans: new Map([[BIG, 'enterprise']]) };
+const db = { installs: new Map(), repos: new Map(), plans: new Map([[BIG, 'enterprise']]), scans: [], writes: [] };
 const gh = {
   // installation id -> repositories the install can read
   installRepos: new Map(),
@@ -55,7 +55,7 @@ const test = (val, op, arg) => {
 };
 const matches = (row, params) => {
   for (const [k, v] of params) {
-    if (['select', 'order', 'limit', 'on_conflict'].includes(k)) continue;
+    if (['select', 'order', 'limit', 'on_conflict', 'created_at'].includes(k)) continue;
     if (k === 'or') {
       const parts = v.replace(/^\(|\)$/g, '').split(',');
       if (!parts.some((p) => { const [col, op, ...rest] = p.split('.'); return test(row[col], op, rest.join('.')); })) return false;
@@ -79,6 +79,11 @@ function postgrest(url, init) {
     const owner = url.searchParams.get('owner')?.replace(/^eq\./, '');
     return json(200, db.plans.has(owner) ? [{ plan: db.plans.get(owner) }] : []);
   }
+  if (table === 'dep_scans' && method === 'GET') {
+    const n = Number(url.searchParams.get('limit') ?? 100);
+    return json(200, db.scans.filter((r) => matches(r, params)).slice(0, n));
+  }
+  if (table === 'github_repos' && method !== 'GET') db.writes.push(method);
   const store = table === 'github_installations' ? db.installs : table === 'github_repos' ? db.repos : null;
   if (!store) throw new Error(`fake postgrest: no table ${table}`);
   const key = table === 'github_installations' ? 'installation_id' : 'repo_id';
@@ -162,13 +167,13 @@ globalThis.fetch = async (input, init = {}) => {
   throw new Error(`unexpected fetch: ${url.origin}${url.pathname}`);
 };
 
-const { verifySignature, planEvent, pickEnabled } = await import('../src/lib/github/webhook.js');
+const { verifySignature, planEvent, autoEnable } = await import('../src/lib/github/webhook.js');
 const { appJwt, readPrivateKey, githubAppConfigured } = await import('../src/lib/github/appAuth.js');
 const { findLockfiles, projectLabel, scanRepository, RetryableScanError } = await import('../src/lib/github/repoScan.js');
 const store = await import('../src/lib/github/store.js');
 const { finishLink, startLink, readCookie, linkCookie } = await import('../src/lib/github/link.js');
-const { applyPlan, linkInstallation } = await import('../src/lib/github/sync.js');
-const { runJob } = await import('../src/lib/github/worker.js');
+const { applyPlan, linkInstallation, setRepoScanning, rescanRepo, RESCAN_AFTER_MS } = await import('../src/lib/github/sync.js');
+const { runJob, outcomeNote } = await import('../src/lib/github/worker.js');
 const { githubResultNote, newProjectPage } = await import('../src/pages/onboard.js');
 
 let pass = 0;
@@ -246,12 +251,13 @@ await check('events we do not act on, and deliveries with no installation, plan 
   assert.deepEqual(planEvent('installation', { action: 'created' }), []);
   assert.deepEqual(planEvent('installation', { action: 'renamed', installation: inst() }), []);
 });
-await check('pickEnabled fills the room left under the limit, alphabetically', () => {
+await check('autoEnable takes every repository when all fit, and none when they do not', () => {
   const repos = [repo(3, 'acme/c'), repo(1, 'acme/a'), repo(2, 'acme/b')];
-  assert.deepEqual([...pickEnabled(repos, { limit: 2 })], [1, 2]);
-  assert.deepEqual([...pickEnabled(repos, { enabledCount: 2, limit: 3 })], [1]);
-  assert.deepEqual([...pickEnabled(repos, { enabledCount: 5, limit: 3 })], []);
-  assert.equal(pickEnabled(repos, { limit: Infinity }).size, 3);
+  assert.deepEqual([...autoEnable(repos, { limit: 3 })].sort(), [1, 2, 3]);
+  assert.equal(autoEnable(repos, { limit: 2 }).size, 0, 'the person chooses, not the alphabet');
+  assert.equal(autoEnable(repos, { enabledCount: 1, limit: 3 }).size, 0);
+  assert.equal(autoEnable(repos, { limit: Infinity }).size, 3);
+  assert.equal(autoEnable([], { limit: 0 }).size, 0);
 });
 
 /* ---------- which lockfiles count ---------- */
@@ -441,15 +447,50 @@ await check('an install nobody has linked records its repositories, switched off
   assert.equal(db.installs.get(101).owner, null);
   assert.equal([...db.repos.values()].filter((r) => r.enabled).length, 0);
 });
-await check('linking on Free switches on the first three alphabetically and queues their scans', async () => {
+await check('linking more repositories than the plan scans switches none on and asks the owner to choose', async () => {
+  db.writes.length = 0;
   const out = await linkInstallation({ owner: OWNER, installation: inst() }, ghDeps);
   assert.equal(out.status, 'linked');
   assert.equal(out.repos, 5);
-  assert.equal(out.enabled, 3);
-  assert.equal(out.queued, 3);
-  const on = [...db.repos.values()].filter((r) => r.enabled).map((r) => r.full_name).sort();
-  assert.deepEqual(on, ['acme/a', 'acme/b', 'acme/c']);
+  assert.equal(out.enabled, 0);
+  assert.equal(out.queued, 0);
+  assert.equal(out.choose, true);
+  assert.equal([...db.repos.values()].filter((r) => r.enabled).length, 0);
+  assert.equal(await store.pendingJobs(), 0);
+  assert.ok(db.writes.length <= 3, `five known repositories refreshed in ${db.writes.length} writes, not one each`);
+});
+await check('the owner switches repositories on up to the limit; each is queued once, and off frees room', async () => {
+  for (const id of [1, 2, 3]) {
+    const done = await setRepoScanning(OWNER, id, true);
+    assert.deepEqual(done, { ok: true, queued: true });
+  }
+  const over = await setRepoScanning(OWNER, 4, true);
+  assert.equal(over.ok, false);
+  assert.equal(over.status, 402);
+  assert.equal(over.code, 'repo_limit');
+  assert.equal(db.repos.get(4).enabled, false);
   assert.equal(await store.pendingJobs(), 3);
+  assert.deepEqual(await setRepoScanning(OWNER, 1, true), { ok: true }, 'already on: nothing queued again');
+  assert.deepEqual(await setRepoScanning(OWNER, 3, false), { ok: true });
+  assert.equal((await setRepoScanning(OWNER, 4, true)).ok, true, 'room again after one went off');
+  assert.equal((await setRepoScanning(OTHER, 2, false)).status, 404, "someone else's repository is not found");
+  assert.equal((await setRepoScanning(OWNER, 999, true)).status, 404);
+});
+await check('a rescan needs the repository on, and waits a couple of minutes after the last scan', async () => {
+  store.resetMemory();
+  assert.equal((await rescanRepo(OWNER, 5)).code, 'repo_off');
+  db.repos.get(2).last_scan_at = new Date().toISOString();
+  assert.equal((await rescanRepo(OWNER, 2)).code, 'too_soon');
+  assert.deepEqual(await rescanRepo(OWNER, 2, { now: Date.now() + RESCAN_AFTER_MS + 1000 }), { ok: true, queued: true });
+  assert.equal((await rescanRepo(OTHER, 2)).status, 404);
+  assert.equal(await store.pendingJobs(), 1);
+});
+await check('re-linking keeps the owner\'s choices', async () => {
+  const before = [...db.repos.values()].filter((r) => r.enabled).map((r) => r.repo_id).sort();
+  const out = await linkInstallation({ owner: OWNER, installation: inst() }, ghDeps);
+  assert.equal(out.status, 'linked');
+  assert.deepEqual([...db.repos.values()].filter((r) => r.enabled).map((r) => r.repo_id).sort(), before);
+  assert.ok(!out.choose);
 });
 await check('another account cannot take a linked install', async () => {
   const out = await linkInstallation({ owner: OTHER, installation: inst() }, ghDeps);
@@ -458,6 +499,7 @@ await check('another account cannot take a linked install', async () => {
 });
 await check('repositories added past the limit arrive switched off', async () => {
   store.resetMemory();
+  assert.equal([...db.repos.values()].filter((r) => r.enabled).length, 3, 'the plan is full');
   const { queued } = await applyPlan(planEvent('installation_repositories', { action: 'added', installation: inst(), repositories_added: [repo(9, 'acme/0-first')] }));
   assert.equal(queued, 0);
   assert.equal(db.repos.get(9).enabled, false);
@@ -477,6 +519,23 @@ await check('Enterprise scans every repository', async () => {
   const out = await linkInstallation({ owner: BIG, installation: inst({ id: 303 }) }, ghDeps);
   assert.equal(out.enabled, 4);
   assert.equal(out.limit, Infinity);
+});
+await check('on Free, an install whose repositories all fit is scanned straight away, no choice asked', async () => {
+  store.resetMemory();
+  gh.installRepos.set(404, [repo(41, 'solo/a'), repo(42, 'solo/b')]);
+  const out = await linkInstallation({ owner: OTHER, installation: inst({ id: 404 }) }, ghDeps);
+  assert.equal(out.enabled, 2);
+  assert.equal(out.queued, 2);
+  assert.ok(!out.choose);
+});
+await check('a scan that filed nothing is never shown as scanned', () => {
+  assert.equal(outcomeNote({ lockfiles: ['package-lock.json'], scans: ['id-1'], skipped: [] }), null);
+  assert.equal(outcomeNote({ empty: true, lockfiles: [], scans: [] }), 'The repository is empty.');
+  assert.match(outcomeNote({ lockfiles: [], scans: [] }), /No lockfile found/);
+  assert.match(
+    outcomeNote({ lockfiles: ['web/package.json'], scans: [], skipped: [{ path: 'web/package.json', reason: 'no packages with versions' }] }),
+    /^The lockfile could be checked|^The lockfile could not/,
+  );
 });
 
 /* ---------- scanning a repository ---------- */
@@ -606,8 +665,10 @@ await check('a retryable failure waits; a hopeless one records why', async () =>
 
 await check('the callback note says only fixed text and numbers', () => {
   const note = githubResultNote({ github: 'linked', repos: '5', enabled: '3', limit: '3' });
-  assert.match(note.text, /3 of 5 repositories are being scanned/);
-  assert.match(note.text, /Free accounts scan 3/);
+  assert.match(note.text, /3 repositories are being scanned/);
+  const choose = githubResultNote({ github: 'linked', repos: '37', enabled: '0', limit: '1', choose: '1' });
+  assert.match(choose.text, /37 repositories\. Your plan scans one, so choose it below/);
+  assert.equal(choose.tone, 'info');
   const hostile = githubResultNote({ github: 'linked', repos: '<script>', enabled: '1' });
   assert.ok(!hostile.text.includes('<script>'));
   assert.equal(githubResultNote({ github: 'whatever' }), null);
@@ -686,13 +747,37 @@ await check('the full flow: install, come back with the cookie, and the install 
   assert.ok(cookie, 'first cookie was set');
 });
 await check('the account API lists the linked install and its repositories, to its owner only', async () => {
+  db.scans.push(
+    { id: 's2', owner: OWNER, source: 'app', label: 'acme/a/web/package-lock.json', created_at: '2026-12-20T10:00:00Z', vulnerable: 2, advisories: 3, with_exploit: 1 },
+    { id: 's1', owner: OWNER, source: 'app', label: 'acme/a/web/package-lock.json', created_at: '2026-12-20T09:00:00Z', vulnerable: 5, advisories: 5, with_exploit: 0 },
+    { id: 's3', owner: OWNER, source: 'app', label: 'acme/ab/package-lock.json', created_at: '2026-12-20T09:30:00Z', vulnerable: 0, advisories: 0, with_exploit: 0 },
+    { id: 's9', owner: OTHER, source: 'app', label: 'acme/a/x.lock', created_at: '2026-12-20T09:30:00Z', vulnerable: 9, advisories: 9, with_exploit: 0 },
+  );
   const mine = await (await realFetch(`${base}/account/api/github`, { headers: { Authorization: 'Bearer token-owner' } })).json();
   assert.equal(mine.installations.length, 1);
   assert.deepEqual(mine.installations[0].repos.map((r) => r.name), ['acme/a', 'acme/b']);
   assert.equal(mine.limit, 3);
+  const a = mine.installations[0].repos.find((r) => r.name === 'acme/a');
+  assert.deepEqual(a.projects.map((p) => [p.scanId, p.path, p.vulnerable]), [['s2', 'web/package-lock.json', 2]], 'newest scan per lockfile, this repository only');
   assert.match(mine.installations[0].manageUrl, /organizations\/acme\/settings\/installations\/101$/);
   const theirs = await (await realFetch(`${base}/account/api/github`, { headers: { Authorization: 'Bearer token-other' } })).json();
-  assert.equal(theirs.installations.length, 0);
+  assert.ok(!theirs.installations.some((i) => i.id === 101), 'not shown to another account');
+  assert.ok(!theirs.installations.flatMap((i) => i.repos).some((r) => r.projects.some((p) => p.scanId === 's2')));
+});
+await check('the switch and rescan endpoints need a session and act only on your repositories', async () => {
+  const post = (path, body, token = 'token-owner') => realFetch(`${base}/account/api/github/repos/${path}`, {
+    method: 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}),
+  });
+  assert.equal((await post('2', { enabled: false }, null)).status, 401);
+  assert.equal((await post('2', { enabled: 'yes' })).status, 400);
+  assert.equal((await post('abc', { enabled: true })).status, 400);
+  assert.equal((await post('2', { enabled: true }, 'token-other')).status, 404);
+  const on = await post('2', { enabled: true });
+  assert.equal(on.status, 200);
+  assert.equal(db.repos.get(2).enabled, true);
+  const again = await post('2/scan');
+  assert.ok([202, 429].includes(again.status));
+  assert.equal((await post('2/scan', {}, 'token-other')).status, 404);
 });
 await check('an org approval request and an install made on GitHub land on the right note', async () => {
   const req = await realFetch(`${base}/github/callback?setup_action=request&installation_id=5`, { redirect: 'manual' });

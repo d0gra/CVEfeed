@@ -153,13 +153,19 @@ export function githubResultNote(result, { freeLimit = 3 } = {}) {
   const installation = /^\d{1,20}$/.test(result?.installation ?? '') ? result.installation : null;
   const notes = {
     linked: () => {
-      if (repos === 0) return { tone: 'ok', text: 'Connected. The installation has no repositories yet: choose some on GitHub and they are scanned as they arrive.' };
-      const capped = repos != null && enabled != null && enabled < repos;
+      if (repos === 0) return { tone: 'ok', text: 'Connected. The installation has no repositories yet: add some on GitHub and they appear below.' };
+      const cap = limit ?? freeLimit;
+      if (result?.choose === '1') {
+        return {
+          tone: 'info',
+          text: `Connected, with ${repos ?? 'several'} ${repos === 1 ? 'repository' : 'repositories'}. Your plan scans ${cap === 1 ? 'one' : `up to ${cap}`}, so choose ${cap === 1 ? 'it' : 'them'} below: nothing is scanned until you do.`,
+        };
+      }
       return {
         tone: 'ok',
-        text:
-          `Connected. ${enabled ?? 'Your'} of ${repos ?? 'your'} ${repos === 1 ? 'repository is' : 'repositories are'} being scanned now.` +
-          (capped ? ` Free accounts scan ${limit ?? freeLimit}; the rest are listed below, switched off.` : ''),
+        text: enabled
+          ? `Connected. ${enabled === 1 ? 'Your repository is' : `${enabled} repositories are`} being scanned now; the findings appear below.`
+          : 'Connected. Switch on a repository below to scan it.',
       };
     },
     claimed: () => ({ tone: 'bad', text: 'That installation is already linked to another cvefeed account. To move it, uninstall the app on GitHub, then install it again from here.' }),
@@ -195,8 +201,8 @@ function appPanel({ githubResult, freeLimit }) {
             <p class="ob-actions"><button type="button" class="btn sm" data-gh-connect>${I.github}Install on GitHub</button>
             <span class="ob-hint">Free accounts scan up to ${freeLimit} ${freeLimit === 1 ? 'repository' : 'repositories'}; <a href="/pricing">Enterprise</a> scans all of them.</span></p>
             <p class="ob-msg" data-gh-msg role="status" hidden></p>`)}
-        ${step(2, 'Your repositories', `<div class="gh-list" data-gh-list><p class="ob-hint">Nothing connected yet.</p></div>`)}
-        ${step(3, 'Watch the first scans arrive', `<div class="ob-wait" data-wait><span class="ob-pulse" aria-hidden="true"></span><span data-wait-text>Waiting for the first scan…</span></div>`)}
+        ${step(2, 'Choose what to scan', `<p class="ob-p">Every repository you gave the app is listed. Switch one on and it is scanned straight away, then again whenever you ask.</p><div class="gh-list" data-gh-list><p class="ob-hint">Nothing connected yet.</p></div>`)}
+        ${step(3, 'Read the findings', `<div class="ob-wait is-idle" data-gh-wait><span class="ob-pulse" aria-hidden="true"></span><span data-gh-wait-text>Findings appear here once a repository is scanned.</span></div>`)}
       </ol>
     </section>`;
 }

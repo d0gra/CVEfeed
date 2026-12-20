@@ -14,13 +14,15 @@ import { Router, json } from 'express';
 import config from '../config.js';
 import { githubAppConfigured } from '../lib/github/appAuth.js';
 import { linkCookie, startLink } from '../lib/github/link.js';
-import { repoLimit } from '../lib/github/sync.js';
+import { repoLimit, rescanRepo, setRepoScanning } from '../lib/github/sync.js';
+import { kick as kickGithubWorker } from '../lib/github/worker.js';
 import { createLimiter } from '../lib/ratelimit.js';
 import { accountKey } from '../lib/accountKey.js';
 import {
   accountSnapshot,
   activeKeys,
   deleteScans,
+  appScans,
   getDepSettings,
   getScan,
   issueKey,
@@ -571,8 +573,22 @@ router.get('/api/github', requireUser, async (req, res) => {
   try {
     const owner = req.user.userId;
     const installs = await installationsFor(owner);
-    const repos = await reposOfInstallations(installs.map((i) => i.installation_id));
-    const limit = await repoLimit(owner);
+    const [repos, limit, scans] = await Promise.all([
+      reposOfInstallations(installs.map((i) => i.installation_id)),
+      repoLimit(owner),
+      appScans(owner).catch(() => []),
+    ]);
+    // Each repository's projects: the newest scan of every lockfile still in history.
+    const projectsOf = (fullName) => {
+      const prefix = `${fullName}/`.toLowerCase();
+      const seen = new Map();
+      for (const s of scans) {
+        const label = String(s.label ?? '');
+        if (!label.toLowerCase().startsWith(prefix) || seen.has(label)) continue;
+        seen.set(label, { scanId: s.id, path: label.slice(prefix.length), at: s.created_at, vulnerable: s.vulnerable, advisories: s.advisories, withExploit: s.with_exploit });
+      }
+      return [...seen.values()];
+    };
     res.json({
       configured: true,
       limit: Number.isFinite(limit) ? limit : null,
@@ -594,12 +610,46 @@ router.get('/api/github', requireUser, async (req, res) => {
             lockfiles: r.lockfile_paths ?? [],
             lastScanAt: r.last_scan_at,
             lastError: r.last_error,
+            projects: projectsOf(r.full_name),
           })),
       })),
     });
   } catch (error) {
     const missing = error?.code === '42P01' || error?.code === 'PGRST205';
     res.status(missing ? 503 : 502).json({ error: missing ? 'The GitHub App is not set up on this host yet.' : `Your GitHub installs could not be read: ${error.message}` });
+  }
+});
+
+const REPO_ID = /^\d{1,20}$/;
+
+/** Switch scanning on or off for one of your repositories. On is held to the plan's limit. */
+router.post('/api/github/repos/:id', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!githubAppConfigured()) return res.status(404).json({ error: 'The GitHub App is not configured on this host.' });
+  if (!REPO_ID.test(req.params.id)) return res.status(400).json({ error: 'Unknown repository.' });
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false.' });
+  try {
+    const done = await setRepoScanning(req.user.userId, Number(req.params.id), req.body.enabled);
+    if (!done.ok) return res.status(done.status).json({ error: done.error, code: done.code });
+    if (done.queued) kickGithubWorker();
+    res.json({ ok: true, queued: Boolean(done.queued) });
+  } catch (error) {
+    res.status(502).json({ error: `The repository could not be changed: ${error.message}` });
+  }
+});
+
+/** Scan one of your repositories again now. */
+router.post('/api/github/repos/:id/scan', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!githubAppConfigured()) return res.status(404).json({ error: 'The GitHub App is not configured on this host.' });
+  if (!REPO_ID.test(req.params.id)) return res.status(400).json({ error: 'Unknown repository.' });
+  try {
+    const done = await rescanRepo(req.user.userId, Number(req.params.id));
+    if (!done.ok) return res.status(done.status).json({ error: done.error, code: done.code });
+    kickGithubWorker();
+    res.status(202).json({ ok: true, queued: true });
+  } catch (error) {
+    res.status(502).json({ error: `The scan could not be started: ${error.message}` });
   }
 });
 

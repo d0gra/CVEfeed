@@ -16,6 +16,22 @@ import { githubAppConfigured } from './appAuth.js';
 const short = (message) => String(message ?? 'unknown error').replace(/\s+/g, ' ').slice(0, 300);
 
 /**
+ * What the repository row should say when a scan ran but filed nothing, so
+ * it is never shown as scanned with no scan behind it. Null when it filed one.
+ */
+export function outcomeNote(done) {
+  if (done.empty) return 'The repository is empty.';
+  if (!done.lockfiles.length) return 'No lockfile found on the default branch.';
+  if (done.scans.length) return null;
+  const why = done.skipped?.find((s) => done.lockfiles.includes(s.path));
+  const n = done.lockfiles.length;
+  return short(
+    `${n === 1 ? 'The lockfile' : `None of the ${n} lockfiles`} could be checked` +
+      (why ? `: ${why.path}: ${why.reason}.` : '.'),
+  );
+}
+
+/**
  * One job. Returns what happened: 'scanned', 'skipped', 'retry' or 'dropped'.
  * `scan` is injectable for tests.
  */
@@ -43,11 +59,7 @@ export async function runJob(job, { scan = scanRepository, load = getRepo, updat
       lockfile_paths: done.lockfiles,
       last_commit: done.commit,
       last_scan_at: new Date().toISOString(),
-      last_error: done.empty
-        ? 'The repository is empty.'
-        : !done.lockfiles.length
-          ? 'No lockfile found on the default branch.'
-          : null,
+      last_error: outcomeNote(done),
     });
     await completeJob(job);
     return 'scanned';
@@ -107,4 +119,4 @@ export function startGithubWorker({ everyMs = 60_000 } = {}) {
   kick();
 }
 
-export default { runJob, drain, kick, startGithubWorker };
+export default { runJob, drain, kick, startGithubWorker, outcomeNote };
