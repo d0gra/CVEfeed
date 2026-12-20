@@ -1320,6 +1320,31 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
 .ob-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font: 500 10.5px var(--sans);
   letter-spacing: .02em; color: #C9D6FF; background: rgba(124, 156, 255, .16); border: 1px solid rgba(124, 156, 255, .35); }
 
+.ob-methods.has-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* the GitHub App: what the callback said, and the repositories it reaches */
+.ob-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 16px 0 0; padding: 11px 14px;
+  border-radius: 10px; font-size: 13px; line-height: 1.5; color: var(--text-2); border: 1px solid var(--line-2); background: var(--raised); }
+.ob-banner.is-ok { border-color: rgba(92, 200, 168, .45); background: var(--low-bg); }
+.ob-banner.is-bad { border-color: rgba(255, 107, 107, .45); color: var(--crit-text); }
+.ob-banner.is-info { border-color: rgba(124, 156, 255, .45); background: rgba(124, 156, 255, .06); }
+.ob-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
+.gh-list { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.gh-install { border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+.gh-install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface);
+  border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text); }
+.gh-install-head span { color: var(--faint); font-size: 12px; margin-left: 6px; }
+.gh-install-head a { font-size: 12.5px; white-space: nowrap; }
+.gh-repos { list-style: none; margin: 0; padding: 0; }
+.gh-repo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; font-size: 13px; }
+.gh-repo + .gh-repo { border-top: 1px solid var(--line-soft); }
+.gh-repo-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); font: 12.5px var(--mono); overflow-wrap: anywhere; }
+.gh-tag { font: 500 10.5px var(--sans); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--faint); }
+.gh-state { flex: none; font-size: 12px; color: var(--muted); text-align: right; }
+.gh-state.is-ok { color: var(--low-text); }
+.gh-state.is-bad { color: var(--crit-text); }
+.gh-state.is-off { color: var(--faint); }
+
 .ob-panel { padding: 22px 24px 8px; }
 .ob-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .ob-panel-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
@@ -1391,7 +1416,7 @@ button.hbar:hover { background: var(--raised); color: var(--text); }
   font: 600 11px var(--mono); color: var(--accent); background: rgba(124, 156, 255, .1); border: 1px solid rgba(124, 156, 255, .3); }
 
 @media (max-width: 900px) {
-  .ob-methods, .ob-welcome-grid { grid-template-columns: minmax(0, 1fr); }
+  .ob-methods, .ob-methods.has-4, .ob-welcome-grid { grid-template-columns: minmax(0, 1fr); }
   .ob-panel { padding: 18px 16px 4px; }
   .ob-panel-head { flex-direction: column; }
   .ob-key-form .in, .ob-field .in { width: 100%; }

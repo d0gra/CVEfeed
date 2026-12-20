@@ -733,6 +733,138 @@ export async function markSeen(owner, rows) {
   }
 }
 
+/* ---------- the GitHub App ---------- */
+
+const ghId = (n) => {
+  const v = Number(n);
+  if (!Number.isSafeInteger(v) || v <= 0) throw new Error('Not a GitHub id.');
+  return v;
+};
+const now = () => new Date().toISOString();
+
+/** Record an install, or refresh what GitHub says about it. Never touches the owner. */
+export async function upsertInstallation({ installationId, login, type, selection, suspendedAt = null }) {
+  await rest('github_installations?on_conflict=installation_id', {
+    method: 'POST',
+    prefer: 'resolution=merge-duplicates,return=minimal',
+    body: {
+      installation_id: ghId(installationId),
+      account_login: String(login).slice(0, 100),
+      account_type: ['User', 'Organization', 'Enterprise'].includes(type) ? type : 'User',
+      repo_selection: selection === 'all' ? 'all' : 'selected',
+      suspended_at: suspendedAt,
+      updated_at: now(),
+    },
+  });
+}
+
+/**
+ * Link an install to an account. Only an unlinked install, or one already
+ * linked to this owner, is taken: returns false when someone else has it.
+ */
+export async function claimInstallation(installationId, owner) {
+  const id = ghId(installationId);
+  const rows = await rest(
+    `github_installations?installation_id=eq.${id}&or=(owner.is.null,owner.eq.${encodeURIComponent(owner)})`,
+    { method: 'PATCH', prefer: 'return=representation', body: { owner, linked_at: now(), updated_at: now() } },
+  );
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+export async function getInstallation(installationId) {
+  return first(await rest(`github_installations?installation_id=eq.${ghId(installationId)}&select=*&limit=1`));
+}
+
+export async function deleteInstallation(installationId) {
+  await rest(`github_installations?installation_id=eq.${ghId(installationId)}`, { method: 'DELETE', prefer: 'return=minimal' });
+}
+
+export async function setInstallationSuspended(installationId, suspendedAt) {
+  await rest(`github_installations?installation_id=eq.${ghId(installationId)}`, {
+    method: 'PATCH',
+    prefer: 'return=minimal',
+    body: { suspended_at: suspendedAt, updated_at: now() },
+  });
+}
+
+/** An owner's installs, oldest first. */
+export async function installationsFor(owner) {
+  try {
+    const rows = await rest(`github_installations?owner=eq.${encodeURIComponent(owner)}&select=*&order=created_at.asc`);
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    if (missingTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Repositories of the given installs, by name. */
+export async function reposOfInstallations(installationIds) {
+  const ids = installationIds.map(ghId);
+  if (!ids.length) return [];
+  const rows = await rest(`github_repos?installation_id=in.(${ids.join(',')})&select=*&order=full_name.asc&limit=5000`);
+  return Array.isArray(rows) ? rows : [];
+}
+
+/**
+ * Add repositories to an install, or refresh their names. New rows get the
+ * `enabled` the caller worked out; rows already there keep theirs.
+ */
+export async function upsertRepos(installationId, repos, { enabledFor = () => true } = {}) {
+  const id = ghId(installationId);
+  if (!repos.length) return { added: [] };
+  const existing = new Set(
+    ((await rest(`github_repos?repo_id=in.(${repos.map((r) => ghId(r.id)).join(',')})&select=repo_id`)) ?? []).map((r) => Number(r.repo_id)),
+  );
+  const shape = (r) => ({
+    repo_id: ghId(r.id),
+    installation_id: id,
+    full_name: String(r.full_name).slice(0, 140),
+    private: r.private !== false,
+    ...(r.default_branch ? { default_branch: String(r.default_branch).slice(0, 255) } : {}),
+    updated_at: now(),
+  });
+  const fresh = repos.filter((r) => !existing.has(Number(r.id)));
+  const known = repos.filter((r) => existing.has(Number(r.id)));
+  // PostgREST wants one shape per bulk upsert, so the two go separately.
+  if (known.length) {
+    for (const r of known) {
+      await rest(`github_repos?repo_id=eq.${ghId(r.id)}`, { method: 'PATCH', prefer: 'return=minimal', body: shape(r) });
+    }
+  }
+  const added = fresh.map((r) => ({ ...shape(r), enabled: Boolean(enabledFor(r)) }));
+  // Bulk inserts need every object to carry the same keys.
+  for (const row of added) if (!('default_branch' in row)) row.default_branch = null;
+  if (added.length) {
+    await rest('github_repos?on_conflict=repo_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=minimal', body: added });
+  }
+  return { added };
+}
+
+export async function deleteRepos(installationId, repoIds) {
+  const ids = repoIds.map(ghId);
+  if (!ids.length) return;
+  await rest(`github_repos?installation_id=eq.${ghId(installationId)}&repo_id=in.(${ids.join(',')})`, {
+    method: 'DELETE',
+    prefer: 'return=minimal',
+  });
+}
+
+/** One repository with the install it belongs to: owner, login, suspension. */
+export async function getRepo(repoId) {
+  return first(
+    await rest(
+      `github_repos?repo_id=eq.${ghId(repoId)}&select=*,installation:github_installations(owner,account_login,suspended_at)&limit=1`,
+    ),
+  );
+}
+
+export async function updateRepo(repoId, patch) {
+  const allowed = ['full_name', 'default_branch', 'private', 'enabled', 'lockfile_paths', 'last_commit', 'last_scan_at', 'last_error'];
+  const body = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
+  await rest(`github_repos?repo_id=eq.${ghId(repoId)}`, { method: 'PATCH', prefer: 'return=minimal', body: { ...body, updated_at: now() } });
+}
+
 /** Key names by id, for labelling history rows "ci runner" rather than a uuid. */
 export async function keyLabels(owner) {
   const rows = await rest(`mcp_keys_public?owner=eq.${encodeURIComponent(owner)}&select=id,label`).catch(() => []);

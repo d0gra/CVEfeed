@@ -45,7 +45,7 @@
 
   var methods = all('.ob-method');
   function choose(method, focus) {
-    if (!$('ob-' + method)) method = 'github';
+    if (!$('ob-' + method)) method = methods[0] ? methods[0].getAttribute('data-method') : 'github';
     methods.forEach(function (tab) {
       var on = tab.getAttribute('data-method') === method;
       tab.setAttribute('aria-selected', String(on));
@@ -307,5 +307,92 @@
     else if (!all('[data-wait].is-done, [data-wait].is-idle').length) startWatching();
   });
 
-  choose(location.hash.slice(1) || 'github');
+  /* ---------- the GitHub App ---------- */
+
+  var ghList = document.querySelector('[data-gh-list]');
+  var ghMsg = document.querySelector('[data-gh-msg]');
+  var ghTimer = null;
+  var ghStarted = 0;
+
+  function ghSay(text, bad) {
+    if (!ghMsg) return;
+    ghMsg.textContent = text;
+    ghMsg.classList.toggle('is-bad', Boolean(bad));
+    ghMsg.hidden = !text;
+  }
+
+  all('[data-gh-connect]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var installation = button.getAttribute('data-installation');
+      button.disabled = true;
+      ghSay('');
+      api('/github/connect', { method: 'POST', body: JSON.stringify(installation ? { installationId: installation } : {}) }).then(function (r) {
+        if (r.status === 401) return signedOut(SESSION_ENDED);
+        if (!r.ok || !r.payload.url) {
+          button.disabled = false;
+          ghSay((r.payload && r.payload.error) || 'Could not reach GitHub. Try again.', true);
+          return;
+        }
+        location.href = r.payload.url;
+      }, function () {
+        button.disabled = false;
+        ghSay('Could not reach the server. Try again.', true);
+      });
+    });
+  });
+
+  function ago(iso) {
+    var s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+
+  function repoState(r) {
+    if (!r.enabled) return ['is-off', 'Off: over the plan\'s limit'];
+    if (r.lastError && !r.lastScanAt) return ['is-bad', r.lastError];
+    if (!r.lastScanAt) return ['', 'Waiting for its first scan…'];
+    if (r.lastError) return ['is-off', r.lastError];
+    var n = (r.lockfiles || []).length;
+    return ['is-ok', 'Scanned ' + ago(r.lastScanAt) + ' · ' + n + (n === 1 ? ' lockfile' : ' lockfiles')];
+  }
+
+  function renderGithub(data) {
+    var installs = (data && data.installations) || [];
+    if (!installs.length) { ghList.innerHTML = '<p class="ob-hint">Nothing connected yet.</p>'; return false; }
+    var waiting = false;
+    ghList.innerHTML = installs.map(function (i) {
+      var rows = i.repos.map(function (r) {
+        var st = repoState(r);
+        if (r.enabled && !r.lastScanAt && !r.lastError) waiting = true;
+        return '<li class="gh-repo"><span class="gh-repo-name">' + esc(r.name) + (r.private ? ' <span class="gh-tag">private</span>' : '') +
+          '</span><span class="gh-state ' + st[0] + '">' + esc(st[1]) + '</span></li>';
+      }).join('');
+      return '<div class="gh-install"><div class="gh-install-head"><strong>' + esc(i.account) + '<span>' +
+        (i.suspended ? 'suspended' : i.selection === 'all' ? 'all repositories' : 'selected repositories') + '</span></strong>' +
+        '<a href="' + esc(i.manageUrl) + '" target="_blank" rel="noopener noreferrer">Change repositories on GitHub</a></div>' +
+        (rows ? '<ul class="gh-repos">' + rows + '</ul>' : '<p class="ob-hint" style="padding:10px 14px;margin:0">No repositories chosen yet.</p>') + '</div>';
+    }).join('');
+    return waiting;
+  }
+
+  function loadGithub() {
+    ghTimer = null;
+    if (!ghList || document.documentElement.getAttribute('data-auth') !== 'in') return;
+    if (!ghStarted) ghStarted = Date.now();
+    api('/github').then(function (r) {
+      if (r.status === 401) return signedOut(SESSION_ENDED);
+      if (!r.ok) { ghList.innerHTML = '<p class="ob-hint">' + esc((r.payload && r.payload.error) || 'Your GitHub installs could not be read.') + '</p>'; return; }
+      var waiting = renderGithub(r.payload);
+      // Refreshed while first scans are under way, for ten minutes at most.
+      if (waiting && !document.hidden && Date.now() - ghStarted < 10 * 60 * 1000) ghTimer = setTimeout(loadGithub, 10000);
+    });
+  }
+  if (ghList) {
+    loadGithub();
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && !ghTimer) loadGithub(); });
+  }
+
+  choose(location.hash.slice(1) || (methods[0] && methods[0].getAttribute('data-method')) || 'github');
 })();

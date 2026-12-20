@@ -192,6 +192,22 @@ const config = {
   // Encrypts alert channel URLs and webhook secrets at rest (AES-256-GCM).
   // 32 bytes, as 64 hex characters or base64. Unset, alerts cannot be set up.
   alertSecretKey: process.env.ALERT_SECRET_KEY || '',
+  // The GitHub App that adds repositories without a key or a workflow. All
+  // six values come from the app's settings page on GitHub; with any missing,
+  // the app is off and /scans/new offers the Action and CLI as before. The
+  // private key may be pasted with real newlines, with \n, or base64-encoded.
+  githubAppId: (process.env.GITHUB_APP_ID || '').trim(),
+  githubAppSlug: /^[a-z0-9-]{1,64}$/i.test((process.env.GITHUB_APP_SLUG || '').trim()) ? process.env.GITHUB_APP_SLUG.trim() : '',
+  githubAppPrivateKey: process.env.GITHUB_APP_PRIVATE_KEY || '',
+  githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
+  githubClientId: (process.env.GITHUB_CLIENT_ID || '').trim(),
+  githubClientSecret: process.env.GITHUB_CLIENT_SECRET || '',
+  githubApiUrl: (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, ''),
+  githubWebUrl: (process.env.GITHUB_WEB_URL || 'https://github.com').replace(/\/+$/, ''),
+  // How many repositories a Free account's installs may scan. Enterprise has no cap.
+  githubFreeRepoLimit: clamp(int(process.env.GITHUB_FREE_REPO_LIMIT, 3), 0, 1000),
+  // Lockfiles read from one repository per scan, nearest the root first.
+  githubMaxLockfiles: clamp(int(process.env.GITHUB_MAX_LOCKFILES, 25), 1, 200),
   // Where the admin dashboard, moderation and their APIs live: one long
   // random path segment (`openssl rand -hex 24`). Unset or too short, and
   // there is no admin area at all. It is not the gate - every admin API still

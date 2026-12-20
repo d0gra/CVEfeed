@@ -12,6 +12,9 @@
  */
 import { Router, json } from 'express';
 import config from '../config.js';
+import { githubAppConfigured } from '../lib/github/appAuth.js';
+import { linkCookie, startLink } from '../lib/github/link.js';
+import { repoLimit } from '../lib/github/sync.js';
 import { createLimiter } from '../lib/ratelimit.js';
 import { accountKey } from '../lib/accountKey.js';
 import {
@@ -31,6 +34,8 @@ import {
   clearDecision,
   decisionHistory,
   getPlan,
+  installationsFor,
+  reposOfInstallations,
   listChannels,
   createChannel,
   updateChannel,
@@ -546,6 +551,74 @@ router.delete('/api/scans', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').json({ deleted: await deleteScans(req.user.userId) });
   } catch (error) {
     historyError(res, error);
+  }
+});
+
+/* ---------- the GitHub App ---------- */
+
+const INSTALL_ID = /^\d{1,20}$/;
+
+/** Where on GitHub an install's repository choice is changed. */
+const manageUrl = (i) =>
+  i.account_type === 'Organization'
+    ? `${config.githubWebUrl}/organizations/${encodeURIComponent(i.account_login)}/settings/installations/${i.installation_id}`
+    : `${config.githubWebUrl}/settings/installations/${i.installation_id}`;
+
+/** Your linked installs and their repositories: what the app scans, and what it found last. */
+router.get('/api/github', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!githubAppConfigured()) return res.json({ configured: false });
+  try {
+    const owner = req.user.userId;
+    const installs = await installationsFor(owner);
+    const repos = await reposOfInstallations(installs.map((i) => i.installation_id));
+    const limit = await repoLimit(owner);
+    res.json({
+      configured: true,
+      limit: Number.isFinite(limit) ? limit : null,
+      enabled: repos.filter((r) => r.enabled).length,
+      installations: installs.map((i) => ({
+        id: Number(i.installation_id),
+        account: i.account_login,
+        type: i.account_type,
+        selection: i.repo_selection,
+        suspended: Boolean(i.suspended_at),
+        manageUrl: manageUrl(i),
+        repos: repos
+          .filter((r) => Number(r.installation_id) === Number(i.installation_id))
+          .map((r) => ({
+            id: Number(r.repo_id),
+            name: r.full_name,
+            private: r.private,
+            enabled: r.enabled,
+            lockfiles: r.lockfile_paths ?? [],
+            lastScanAt: r.last_scan_at,
+            lastError: r.last_error,
+          })),
+      })),
+    });
+  } catch (error) {
+    const missing = error?.code === '42P01' || error?.code === 'PGRST205';
+    res.status(missing ? 503 : 502).json({ error: missing ? 'The GitHub App is not set up on this host yet.' : `Your GitHub installs could not be read: ${error.message}` });
+  }
+});
+
+/**
+ * Start linking: a one-time state for this account and a nonce cookie for
+ * this browser, then GitHub. With an installation id, the app is already
+ * installed and the user only authorises.
+ */
+router.post('/api/github/connect', requireUser, async (req, res) => {
+  if (!githubAppConfigured()) return res.status(404).json({ error: 'The GitHub App is not configured on this host.' });
+  const given = req.body?.installationId;
+  const installationId = given == null || given === '' ? null : String(given);
+  if (installationId && !INSTALL_ID.test(installationId)) return res.status(400).json({ error: 'installationId must be a number.' });
+  try {
+    const { url, nonce } = await startLink({ owner: req.user.userId, installationId });
+    const secure = config.siteUrl.startsWith('https://') || req.secure;
+    res.set('Cache-Control', 'no-store').set('Set-Cookie', linkCookie(nonce, { secure })).json({ url });
+  } catch (error) {
+    res.status(502).json({ error: `Could not start linking: ${error.message}` });
   }
 });
 

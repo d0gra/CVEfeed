@@ -16,7 +16,7 @@ const root = document.querySelector('.scans-page');
 const session = window.CvefeedSession ?? null;
 const token = () => session?.getToken() ?? null;
 
-const SOURCE_LABEL = { web: 'Web', cli: 'CLI', action: 'GitHub Action', api: 'API' };
+const SOURCE_LABEL = { web: 'Web', cli: 'CLI', action: 'GitHub Action', app: 'GitHub App', api: 'API' };
 const RISK_LABEL = { exploitable: 'Exploitable', vulnerable: 'Vulnerable', clean: 'Clean', incomplete: 'Incomplete' };
 const RISK_DOT = { exploitable: 'crit', vulnerable: 'high', clean: 'low', incomplete: 'med' };
 const RISK_COLOR = { exploitable: 'var(--crit)', vulnerable: 'var(--high)', clean: 'var(--low)', incomplete: 'var(--med)' };
@@ -976,7 +976,7 @@ async function overview() {
     const fresh = A.projects.filter((p) => now - Date.parse(p.latest.created_at) < 7 * DAY).length;
     const stale = A.projects.filter(isStale).length;
     const month = recent(30);
-    const ci = month.filter((s) => s.source === 'action').length;
+    const ci = month.filter((s) => s.source === 'action' || s.source === 'app').length;
     const incomplete = month.filter((s) => s.osv_ok === false).length;
     const cov = $('ov-coverage');
     cov.replaceChildren();
@@ -993,7 +993,7 @@ async function overview() {
     };
     kv('Scanned in the last 7 days', `${fresh} of ${plural(A.projects.length, 'project')}`, fresh < A.projects.length ? 'med' : 'low');
     kv(`Not scanned in ${STALE_DAYS} days`, String(stale), stale ? 'med' : '', stale ? () => go('projects', { pstatus: 'stale' }) : null);
-    kv('Run from CI, last 30 days', month.length ? `${Math.round((ci / month.length) * 100)}% of ${plural(month.length, 'scan')}` : 'No scans');
+    kv('Automated, last 30 days', month.length ? `${Math.round((ci / month.length) * 100)}% of ${plural(month.length, 'scan')}` : 'No scans');
     kv('Incomplete, last 30 days', String(incomplete), incomplete ? 'med' : '');
     kv('Ecosystems', [...new Set(scans.flatMap((s) => s.ecosystems ?? []))].sort().join(', ') || '—');
     const oldest = A.open.length ? Math.min(...A.open.map((o) => o.first)) : null;
@@ -2031,7 +2031,7 @@ async function overview() {
       return m;
     };
     facetList($('f-findings'), ['exploitable', 'vulnerable', 'clean', 'incomplete'], state.findings, count('findings', (s) => [riskOf(s)]), (v) => RISK_LABEL[v], (v) => RISK_DOT[v], rerender);
-    facetList($('f-source'), ['web', 'cli', 'action', 'api'].filter((v) => scans.some((s) => s.source === v)), state.source, count('source', (s) => [s.source]), (v) => SOURCE_LABEL[v], null, rerender);
+    facetList($('f-source'), ['web', 'cli', 'action', 'app', 'api'].filter((v) => scans.some((s) => s.source === v)), state.source, count('source', (s) => [s.source]), (v) => SOURCE_LABEL[v], null, rerender);
     const keys = [...new Set(scans.map((s) => s.key_label ?? '(none)'))].sort((a, b) => (a === '(none)') - (b === '(none)') || a.localeCompare(b));
     facetList($('f-key'), keys, state.key, count('key', (s) => [s.key_label ?? '(none)']), (v) => (v === '(none)' ? 'Signed-in browser' : v), null, rerender);
     if (keys.length === 1 && keys[0] === '(none)') $('f-key').closest('.filter-group').hidden = true;

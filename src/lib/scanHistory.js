@@ -10,7 +10,7 @@
  * Pure functions, so the boundary is tested rather than assumed.
  */
 
-export const SCAN_SOURCES = ['web', 'cli', 'action', 'api'];
+export const SCAN_SOURCES = ['web', 'cli', 'action', 'api', 'app'];
 
 // Past this, the per-advisory detail is dropped and the row says so. The
 // worklist (patchFirst, upgrades) is always kept: it is the useful part and is

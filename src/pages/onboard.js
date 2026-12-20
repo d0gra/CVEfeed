@@ -24,6 +24,7 @@ const I = {
   terminal: icon('<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 18),
   upload: icon('<path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 18),
   out: icon('<path d="M6 3H3.5a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1V10M9 2.5h4.5V7M13.5 2.5L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>', 12),
+  workflow: icon('<circle cx="4" cy="4" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 6v2.5A2.5 2.5 0 0 0 6.5 11H10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>', 18),
   doc: icon('<path d="M4 1.8h5.2L12.5 5v9.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 1.8V5h3.5M6 8h4.5M6 10.6h4.5" fill="none" stroke="currentColor" stroke-width="1.4"/>', 13),
 };
 
@@ -137,7 +138,70 @@ const keyStep = (suggested) => `<p class="ob-p">The run signs in with a key and 
               <div class="copy-row"><code data-key-value></code><button type="button" class="copy-btn" data-ob-copy="key" aria-label="Copy the key">Copy key</button></div>
             </div>`;
 
-export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
+const num = (v) => (typeof v === 'string' && /^\d{1,6}$/.test(v) ? Number(v) : null);
+
+/**
+ * What the GitHub App's callback said, as one line for the top of the panel.
+ * Built from fixed text and validated numbers only: the query string is the
+ * visitor's to type, so nothing from it is echoed as written.
+ */
+export function githubResultNote(result, { freeLimit = 3 } = {}) {
+  const status = typeof result?.github === 'string' ? result.github : '';
+  const repos = num(result?.repos);
+  const enabled = num(result?.enabled);
+  const limit = num(result?.limit);
+  const installation = /^\d{1,20}$/.test(result?.installation ?? '') ? result.installation : null;
+  const notes = {
+    linked: () => {
+      if (repos === 0) return { tone: 'ok', text: 'Connected. The installation has no repositories yet: choose some on GitHub and they are scanned as they arrive.' };
+      const capped = repos != null && enabled != null && enabled < repos;
+      return {
+        tone: 'ok',
+        text:
+          `Connected. ${enabled ?? 'Your'} of ${repos ?? 'your'} ${repos === 1 ? 'repository is' : 'repositories are'} being scanned now.` +
+          (capped ? ` Free accounts scan ${limit ?? freeLimit}; the rest are listed below, switched off.` : ''),
+      };
+    },
+    claimed: () => ({ tone: 'bad', text: 'That installation is already linked to another cvefeed account. To move it, uninstall the app on GitHub, then install it again from here.' }),
+    requested: () => ({ tone: 'info', text: 'Install requested. An owner of the organisation has to approve it on GitHub; once they have, come back and connect again.' }),
+    finish: () => ({ tone: 'info', text: 'The app is installed on GitHub. Authorise once to link it to this account.', installation }),
+    expired: () => ({ tone: 'bad', text: 'That link expired or was already used, so nothing was linked. Start again below.' }),
+    mismatch: () => ({ tone: 'bad', text: 'This finished in a different browser from the one it started in, so it was not linked. Start again here.' }),
+    denied: () => ({ tone: 'bad', text: 'GitHub authorisation was cancelled, so nothing was linked.' }),
+    not_yours: () => ({ tone: 'bad', text: 'Your GitHub account cannot see that installation, so it was not linked.' }),
+    error: () => ({ tone: 'bad', text: 'Something went wrong while linking the installation. Try again.' }),
+  };
+  return notes[status]?.() ?? null;
+}
+
+/** The GitHub App panel: install, then the repositories it reaches. */
+function appPanel({ githubResult, freeLimit }) {
+  const note = githubResultNote(githubResult, { freeLimit });
+  const banner = note
+    ? `<div class="ob-banner is-${note.tone}" role="status"><span>${escapeHtml(note.text)}</span>${
+        note.installation
+          ? ` <button type="button" class="btn sm" data-gh-connect data-installation="${escapeHtml(note.installation)}">Authorise on GitHub</button>`
+          : ''
+      }</div>`
+    : '';
+  return `<section class="ob-panel card" id="ob-app" role="tabpanel" aria-labelledby="tab-app">
+      <div class="ob-panel-head">
+        <div><h2 class="ob-panel-title">Connect GitHub repositories</h2>
+        <p class="ob-panel-sub">Install the cvefeed app and choose repositories. It reads their lockfiles itself, so there is no key to store and no workflow to commit, and scans each one straight away. Each lockfile becomes a project, named like <code>acme/web-app/package-lock.json</code>.</p></div>
+      </div>
+      ${banner}
+      <ol class="ob-steps">
+        ${step(1, 'Install the app', `<p class="ob-p">GitHub asks which account and which repositories. The app can read code and nothing else; lockfiles are read in memory and never kept, only the findings are.</p>
+            <p class="ob-actions"><button type="button" class="btn sm" data-gh-connect>${I.github}Install on GitHub</button>
+            <span class="ob-hint">Free accounts scan up to ${freeLimit} ${freeLimit === 1 ? 'repository' : 'repositories'}; <a href="/pricing">Enterprise</a> scans all of them.</span></p>
+            <p class="ob-msg" data-gh-msg role="status" hidden></p>`)}
+        ${step(2, 'Your repositories', `<div class="gh-list" data-gh-list><p class="ob-hint">Nothing connected yet.</p></div>`)}
+        ${step(3, 'Watch the first scans arrive', `<div class="ob-wait" data-wait><span class="ob-pulse" aria-hidden="true"></span><span data-wait-text>Waiting for the first scan…</span></div>`)}
+      </ol>
+    </section>`;
+}
+
+export function newProjectPage({ origin, assetVersion, supabaseUrl, githubApp = false, githubResult = null, freeLimit = 3 }) {
   const api = origin || DEFAULT_API;
   const others = otherCi(api);
   const tabs = Object.entries(others);
@@ -163,11 +227,20 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
     </section>
 
     <div data-when="in">
-    <div class="ob-methods" role="tablist" aria-label="How the lockfile arrives">
-      <button type="button" class="ob-method" role="tab" id="tab-github" aria-controls="ob-github" aria-selected="true" data-method="github">
+    <div class="ob-methods${githubApp ? ' has-4' : ''}" role="tablist" aria-label="How the lockfile arrives">
+      ${
+        githubApp
+          ? `<button type="button" class="ob-method" role="tab" id="tab-app" aria-controls="ob-app" aria-selected="true" data-method="app">
         <span class="ob-method-icon">${I.github}</span>
-        <span class="ob-method-text"><strong>GitHub Actions <span class="ob-badge">Recommended</span></strong>
-        <span>Checked on every push and pull request, and weekly. Named after the repository automatically.</span></span>
+        <span class="ob-method-text"><strong>GitHub App <span class="ob-badge">Recommended</span></strong>
+        <span>Install once and pick repositories. No key, no workflow; each one is scanned straight away.</span></span>
+      </button>`
+          : ''
+      }
+      <button type="button" class="ob-method" role="tab" id="tab-github" aria-controls="ob-github" aria-selected="${githubApp ? 'false' : 'true'}" data-method="github"${githubApp ? ' tabindex="-1"' : ''}>
+        <span class="ob-method-icon">${githubApp ? I.workflow : I.github}</span>
+        <span class="ob-method-text"><strong>GitHub Actions${githubApp ? '' : ' <span class="ob-badge">Recommended</span>'}</strong>
+        <span>Checked on every push and pull request, and weekly, and can fail the build. Named after the repository automatically.</span></span>
       </button>
       <button type="button" class="ob-method" role="tab" id="tab-ci" aria-controls="ob-ci" aria-selected="false" data-method="ci" tabindex="-1">
         <span class="ob-method-icon">${I.terminal}</span>
@@ -181,7 +254,9 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       </button>
     </div>
 
-    <section class="ob-panel card" id="ob-github" role="tabpanel" aria-labelledby="tab-github">
+    ${githubApp ? appPanel({ githubResult, freeLimit }) : ''}
+
+    <section class="ob-panel card" id="ob-github" role="tabpanel" aria-labelledby="tab-github"${githubApp ? ' hidden' : ''}>
       <div class="ob-panel-head">
         <div><h2 class="ob-panel-title">Check a GitHub repository on every push</h2>
         <p class="ob-panel-sub">About two minutes. Each lockfile in the repository becomes a project, named like <code>acme/web-app/package-lock.json</code>, with its branch, commit and a link to the run.</p></div>
@@ -246,7 +321,7 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
       <p class="ob-formats">Reads <code>package-lock.json</code> <code>yarn.lock</code> <code>npm-shrinkwrap.json</code> <code>package.json</code> <code>poetry.lock</code> <code>Pipfile.lock</code> <code>requirements.txt</code> <code>go.mod</code> <code>Cargo.lock</code> <code>Gemfile.lock</code> <code>composer.lock</code></p>
     </section>
 
-    <p class="ob-foot">Checks draw on your account's allowance, whichever way they arrive. <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" target="_blank" rel="noopener noreferrer">What the client sends</a></p>
+    <p class="ob-foot">${githubApp ? 'Checks from CI, the CLI and the browser draw on your account\'s hourly allowance; the GitHub App is limited by how many repositories it scans instead.' : 'Checks draw on your account\'s allowance, whichever way they arrive.'} <a href="/account">See what is left this hour</a> · <a href="${CLIENT_REPO}#what-it-sends" target="_blank" rel="noopener noreferrer">What the client sends</a></p>
     </div>
   </div>
   </div>
@@ -265,4 +340,4 @@ export function newProjectPage({ origin, assetVersion, supabaseUrl }) {
   });
 }
 
-export default { newProjectPage, githubWorkflow, otherCi };
+export default { newProjectPage, githubWorkflow, otherCi, githubResultNote };

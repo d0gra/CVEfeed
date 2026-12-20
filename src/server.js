@@ -10,6 +10,8 @@ import { mountMcp } from './mcp.js';
 import internal from './routes/internal.js';
 import admin from './routes/admin.js';
 import account from './routes/account.js';
+import github from './routes/github.js';
+import { startGithubWorker } from './lib/github/worker.js';
 import { createLimiter } from './lib/ratelimit.js';
 import pages, { agentsPageHandler, assetVersionValue, setAssetVersion } from './routes/pages.js';
 import { closeMongo, mongoStatus } from './lib/mongo.js';
@@ -72,7 +74,8 @@ export function createApp() {
   // has to stand aside rather than rejecting them at 64kb first - which is
   // exactly what the old /mcp endpoint did, answering an ordinary lockfile
   // with a 502 that blamed the upstream feed.
-  const OWN_BODY_PARSER = new Set(['/api/dependencies/check', '/internal/mcp-tool']);
+  // The GitHub webhook needs its bytes untouched to check the signature.
+  const OWN_BODY_PARSER = new Set(['/api/dependencies/check', '/internal/mcp-tool', '/github/webhook']);
   const parseJson = express.json({ limit: '64kb' });
   app.use((req, res, next) =>
     OWN_BODY_PARSER.has(req.path) ? next() : parseJson(req, res, next),
@@ -214,6 +217,10 @@ export function createApp() {
   // The signed-in account: quota, and keys you mint for yourself.
   app.use('/account', account);
 
+  // The GitHub App: its webhook and the redirect after an install. Ahead of
+  // the page limiter, so a burst of deliveries is not throttled as a crawler.
+  app.use('/github', github);
+
   // A browser asking for /mcp gets the page; an MCP client gets the protocol.
   app.use('/mcp', mcpLimiter);
   app.get('/mcp', agentsPageHandler);
@@ -345,6 +352,9 @@ export function start() {
     },
     (error) => console.error('[cvefeed] initial fetch failed:', error.message),
   );
+
+  // Scans the GitHub App has queued. Off unless the app is configured.
+  startGithubWorker();
 
   // An in-process refresh timer only makes sense for a worker allowed to
   // build. A read-only worker skips it entirely - otherwise the default

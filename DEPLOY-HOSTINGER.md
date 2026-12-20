@@ -189,6 +189,58 @@ only at `/<ADMIN_PATH>`. Put `ADMIN_PATH=` and the output of
 there is no admin area. Keep the value with your other secrets. An admin
 reaches it from the "Admin dashboard" button on their own `/account` page.
 
+### The GitHub App (optional)
+
+With the app configured, `/scans/new` leads with **Install on GitHub**: people
+pick repositories and each one is scanned straight away, with no key and no
+workflow. Without it, the page offers the Action and the CLI as before.
+
+1. Apply `db/migrations/20261221100000_github_app.sql` to the Supabase project.
+2. Register the app at **GitHub → Settings → Developer settings → GitHub Apps
+   → New GitHub App** (under the organisation, if it should belong to one):
+   - Homepage URL: `https://<domain>`
+   - Callback URL: `https://<domain>/github/callback`, with **Request user
+     authorization (OAuth) during installation** ticked. Leave "Expire user
+     authorization tokens" on: the token is used once and dropped.
+   - Setup URL: leave empty (the callback above is used), and tick
+     **Redirect on update**.
+   - Webhook: active, URL `https://<domain>/github/webhook`, and a secret from
+     `openssl rand -hex 32`.
+   - Repository permissions: **Contents: Read-only** (Metadata: Read-only
+     comes with it). Nothing else.
+   - Subscribe to events: none need ticking for this phase; `installation`
+     and `installation_repositories` are always sent.
+   - Where can it be installed: **Any account** once it is ready for others;
+     **Only on this account** while testing.
+3. On the app's **Credentials** page (left sidebar), generate a client secret
+   under **Client secrets → New secret** (shown once), and a private key under
+   **Key pairs** (a `.pem` download). The app cannot be installed until a key
+   exists.
+4. Put six values in the panel's environment and in `.cvefeed.env`, then
+   restart the app:
+
+   ```bash
+   GITHUB_APP_ID=<App ID>
+   GITHUB_APP_SLUG=<the name in the app's public URL, github.com/apps/<slug>>
+   GITHUB_APP_PRIVATE_KEY=<the .pem, base64-encoded: base64 -i key.pem | tr -d '\n'>
+   GITHUB_WEBHOOK_SECRET=<the webhook secret>
+   GITHUB_CLIENT_ID=<Client ID>
+   GITHUB_CLIENT_SECRET=<the client secret>
+   ```
+
+5. Add a cron job so queued scans still run while Passenger has the app
+   asleep. The web process runs them too; jobs are claimed one at a time, so
+   both can:
+
+   ```bash
+   */5 * * * * env DISK_CACHE=false DOTENV_CONFIG_PATH=/home/<user>/domains/<domain>/.cvefeed.env /opt/alt/alt-nodejs24/root/bin/node /home/<user>/domains/<domain>/hbuilds/current/nodejs/scripts/github-jobs.js
+   ```
+
+Free accounts scan up to `GITHUB_FREE_REPO_LIMIT` repositories (default 3)
+across their installs; Enterprise scans every one. GitHub's own "Recent
+Deliveries" tab on the app shows each webhook and our answer, and can
+redeliver one.
+
 ### 5. Check it actually connected
 
 ```bash

@@ -7,6 +7,7 @@
  */
 import { Router } from 'express';
 import config from '../config.js';
+import { githubAppConfigured } from '../lib/github/appAuth.js';
 import { getFeed } from '../aggregate.js';
 import { findRecord, queryFeed } from '../query.js';
 import { isBot } from '../lib/bots.js';
@@ -69,7 +70,18 @@ router.get('/scans', (req, res, next) => {
 // would read "new" as a scan id.
 router.get('/scans/new', (req, res, next) => {
   if (!supabaseConfigured()) return next();
-  privatePage(res, newProjectPage({ origin: originFor(req), assetVersion, supabaseUrl: config.supabaseUrl }));
+  privatePage(
+    res,
+    newProjectPage({
+      origin: originFor(req),
+      assetVersion,
+      supabaseUrl: config.supabaseUrl,
+      githubApp: githubAppConfigured(),
+      freeLimit: config.githubFreeRepoLimit,
+      // What the GitHub App's callback said, to show once on arrival.
+      githubResult: typeof req.query.github === 'string' ? req.query : null,
+    }),
+  );
 });
 
 // Every dependency in use, from the kept package lists. Before /scans/:id too.
