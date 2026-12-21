@@ -304,7 +304,12 @@ export const TOOLS = [
       'software, because free-text search matches advisory prose and knows nothing about ' +
       'ecosystems or versions. Unlike `npm audit` the results are ordered by whether exploit ' +
       'code exists - a Metasploit module, an archived exploit, published proof-of-concept code - ' +
-      'and `patchFirst` is the resulting worklist.',
+      'and `patchFirst` is the resulting worklist. From a lockfile, each package also gets a `route` ' +
+      '(direct, refresh, parent, go, nofix, unknown) and `actions` lists what to change, one entry ' +
+      'per change, with the command in the project\u2019s own tool: `update` re-resolves transitive ' +
+      'packages within the ranges their parents already allow (try these first: no manifest edit), ' +
+      '`upgrade` moves one package, and `upgrade-parent` names the dependency to upgrade when a ' +
+      'parent pins a vulnerable version, with an override snippet as the fallback.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -644,6 +649,7 @@ export async function callTool(name, args = {}) {
       const { accepted, rejected } = readCoordinates(args.packages);
       let packages = accepted;
       let manifest;
+      let tool = null;
 
       if (typeof args.manifest === 'string' && args.manifest.trim()) {
         const parsed = parseManifest(args.manifest, {
@@ -653,6 +659,7 @@ export async function callTool(name, args = {}) {
         if (parsed.error && !packages.length) return failure(parsed.error);
         packages = [...packages, ...parsed.packages];
         manifest = describeManifest(parsed, { max: config.depsMaxPackages });
+        tool = parsed.tool ?? null;
       }
 
       if (!packages.length) {
@@ -672,6 +679,7 @@ export async function callTool(name, args = {}) {
         packages,
         onlyExploitable: Boolean(args.onlyExploitable),
         includeClean: Boolean(args.includeClean),
+        tool,
       });
       if (sweep.error && !sweep.packages) return failure(sweep.error);
 

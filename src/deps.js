@@ -37,6 +37,7 @@ import { cached } from './lib/cache.js';
 import { TokenBucket } from './lib/ratelimit.js';
 import { cooldownRemaining, mayCall, record as recordCall } from './lib/breaker.js';
 import { compare as compareVersions, fixFor, planUpgrade } from './lib/versions.js';
+import { buildActions, fixOf, routeFor, toolFor } from './lib/fixRoute.js';
 import {
   coordinateKey,
   getCachedQueries,
@@ -348,7 +349,22 @@ function describe(pkg, osvIds, details, records, signals) {
  * than coming back empty, because an empty sweep reads as "you are fine" and
  * that is the one thing it must never say when it does not know.
  */
-export async function sweepDependencies({ packages, onlyExploitable = false, includeClean = false } = {}) {
+const text = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+/** A { name, version } another package is related through, or null if it is not one. */
+const relative = (r) => {
+  const name = text(r?.name, 214);
+  const version = text(r?.version, 100);
+  if (!name || !version) return null;
+  const range = text(r?.range, 100).trim();
+  return { name, version, ...(range ? { range } : {}) };
+};
+
+/**
+ * @param tool the tool that manages the lockfile the packages came from
+ *   (npm, yarn-berry, pnpm, poetry, ...), which decides each fix's command.
+ *   Packages of another ecosystem get that ecosystem's usual tool.
+ */
+export async function sweepDependencies({ packages, onlyExploitable = false, includeClean = false, tool = null } = {}) {
   const coordinates = (packages ?? [])
     .map((p) => ({
       name: String(p?.name ?? '').trim(),
@@ -359,6 +375,12 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       // carried to the result so a fix queue can say "direct" or "via X".
       ...(typeof p?.direct === 'boolean' ? { direct: p.direct } : {}),
       ...(p?.direct === false && typeof p?.parent?.name === 'string' ? { via: p.parent.name.slice(0, 214) } : {}),
+      // What a fix for a transitive package needs: every parent with the
+      // range it asks for, the direct dependencies above it, and the chain.
+      ...(p?.direct === false && Array.isArray(p.parents) ? { parents: p.parents.slice(0, 5).map(relative).filter(Boolean) } : {}),
+      ...(p?.direct === false && Array.isArray(p.roots) ? { roots: p.roots.slice(0, 3).map(relative).filter(Boolean).map(({ name, version }) => ({ name, version })) } : {}),
+      ...(p?.direct === false && Array.isArray(p.chain) ? { chain: p.chain.slice(0, 6).map((n) => text(n, 214)).filter(Boolean) } : {}),
+      ...(p?.dev === true ? { dev: true } : {}),
     }))
     .filter((p) => p.name && p.ecosystem && p.version)
     .slice(0, config.depsMaxPackages);
@@ -512,6 +534,10 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
       continue;
     }
 
+    const pkgTool = toolFor(pkg.ecosystem, tool);
+    const route = routeFor(pkg, plan, pkgTool);
+    const fix = fixOf({ ...pkg, upgradeTo: plan.upgradeTo }, route, pkgTool);
+
     vulnerable.push({
       package: pkg.name,
       ecosystem: pkg.ecosystem,
@@ -521,6 +547,16 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
         : {}),
       ...(typeof pkg.direct === 'boolean' ? { direct: pkg.direct } : {}),
       ...(pkg.via ? { via: pkg.via } : {}),
+      ...(pkg.chain?.length ? { chain: pkg.chain } : {}),
+      ...(pkg.roots?.length ? { roots: pkg.roots } : {}),
+      ...(pkg.parents?.length ? { parents: pkg.parents } : {}),
+      ...(pkg.dev ? { dev: true } : {}),
+      // What to change, and the command for it in this project's own tool.
+      route: route.route,
+      ...(route.blockedBy ? { blockedBy: route.blockedBy } : {}),
+      ...(route.inferred ? { routeInferred: true } : {}),
+      ...(pkgTool ? { tool: pkgTool } : {}),
+      ...(fix ? { fix } : {}),
       upgradeTo: plan.upgradeTo,
       ...(plan.majorBump ? { majorBump: true } : {}),
       ...(plan.unfixed.length ? { unfixed: plan.unfixed } : {}),
@@ -547,6 +583,8 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     package: `${p.package}@${p.version}`,
     ecosystem: p.ecosystem,
     upgradeTo: p.upgradeTo,
+    route: p.route,
+    ...(p.fix?.command ? { command: p.fix.command } : {}),
     ...(p.majorBump ? { majorBump: true } : {}),
     fixes: p.vulnerabilities.length - (p.unfixed?.length ?? 0),
     ...(p.unfixed?.length ? { unfixed: p.unfixed.length } : {}),
@@ -554,11 +592,16 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     ids: p.vulnerabilities.map((v) => v.id),
   }));
 
+  // What to change, one entry per change: refreshes batched per tool,
+  // packages a parent pins grouped under what pulls them in.
+  const actions = buildActions(vulnerable);
+
   const patchFirst = exploitable.slice(0, 10).map((p) => {
     const worst = p.vulnerabilities[0];
     return {
       package: `${p.package}@${p.version}`,
       upgradeTo: p.upgradeTo,
+      route: p.route,
       ...(p.majorBump ? { majorBump: true } : {}),
       because: worst.knownExploited
         ? `${worst.id} is being exploited in the wild (CISA KEV).`
@@ -581,6 +624,7 @@ export async function sweepDependencies({ packages, onlyExploitable = false, inc
     // what to do, ordered by what someone could actually run against you.
     ...(patchFirst.length ? { patchFirst } : {}),
     ...(upgrades.length ? { upgrades } : {}),
+    ...(actions.length ? { actions } : {}),
     packages: vulnerable,
     ...(includeClean && clean.length ? { clean } : {}),
     osv: {

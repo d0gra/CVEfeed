@@ -149,7 +149,7 @@ export async function scanRepository(
     }
     await report({ stage: 'checking', file: file.path, done: n, total: files.length, packages: parsed.packages.length });
     const manifest = describeManifest(parsed, { max: config.depsMaxPackages });
-    const result = await sweep({ packages: parsed.packages, onlyExploitable: false, includeClean: false });
+    const result = await sweep({ packages: parsed.packages, onlyExploitable: false, includeClean: false, tool: parsed.tool });
     // An advisory source that could not be reached is a failed check, never a clean one.
     if (result.error && !result.packages) throw new RetryableScanError(`advisory lookup failed: ${result.error}`);
 

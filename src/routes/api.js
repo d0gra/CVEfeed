@@ -300,6 +300,7 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
     const { accepted, rejected } = readCoordinates(body.packages);
     let packages = accepted;
     let manifest;
+    let tool = null;
 
     const text = typeof body.manifest === 'string' ? body.manifest : '';
     if (text.trim()) {
@@ -309,6 +310,7 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
       }
       packages = [...packages, ...parsed.packages];
       manifest = describeManifest(parsed, { max: config.depsMaxPackages });
+      tool = parsed.tool ?? null;
     }
 
     if (!packages.length) {
@@ -329,6 +331,7 @@ router.post('/dependencies/check', depsLimiter, depsCaller, depsBody, async (req
       packages,
       onlyExploitable: body.onlyExploitable === true || req.query.onlyExploitable === '1',
       includeClean: body.includeClean === true || req.query.includeClean === '1',
+      tool,
     });
 
     // A sweep that could not reach OSV is a failed check, not an empty one.
@@ -367,7 +370,7 @@ router.post('/dependencies/try', tryLimiter, tryBody, async (req, res, next) => 
     if (parsed.error) return res.status(400).json({ error: parsed.error, manifestTypes: MANIFEST_TYPE_IDS });
     if (!parsed.packages.length) return res.status(400).json({ error: 'No packages with versions were found in that file.', manifestTypes: MANIFEST_TYPE_IDS });
 
-    const sweep = await sweepDependencies({ packages: parsed.packages, onlyExploitable: false, includeClean: false });
+    const sweep = await sweepDependencies({ packages: parsed.packages, onlyExploitable: false, includeClean: false, tool: parsed.tool });
     if (sweep.error && !sweep.packages) return res.status(502).json(sweep);
     res.json({ manifest: describeManifest(parsed, { max: config.depsTryMaxPackages }), ...sweep, trial: true });
   } catch (error) {

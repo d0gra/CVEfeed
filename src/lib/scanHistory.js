@@ -13,7 +13,7 @@
 export const SCAN_SOURCES = ['web', 'cli', 'action', 'api', 'app'];
 
 // Past this, the per-advisory detail is dropped and the row says so. The
-// worklist (patchFirst, upgrades) is always kept: it is the useful part and is
+// worklist (patchFirst, upgrades, actions) is always kept: it is the useful part and is
 // small by construction.
 export const MAX_RESULT_BYTES = 400_000;
 
@@ -99,6 +99,7 @@ export function scanRecord(result, { manifest, onlyExploitable = false, ci = nul
     ...(result.unknownPackages ? { unknownPackages: result.unknownPackages } : {}),
     ...(result.patchFirst?.length ? { patchFirst: result.patchFirst } : {}),
     ...(result.upgrades?.length ? { upgrades: result.upgrades } : {}),
+    ...(result.actions?.length ? { actions: result.actions } : {}),
     packages: result.packages ?? [],
     ...(result.osv ? { osv: { ok: result.osv.ok, ...(result.osv.error ? { error: result.osv.error } : {}) } } : {}),
     // Deliberately absent: `clean` (the clean packages by name) and anything

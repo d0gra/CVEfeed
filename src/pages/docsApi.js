@@ -341,13 +341,19 @@ ${code(`{
     }
   ],
   "upgrades": [
-    { "package": "lodash@4.17.15", "ecosystem": "npm", "upgradeTo": "4.17.21", "fixes": 1, "worstExploit": "proof-of-concept", "ids": ["CVE-2021-23337"] }
+    { "package": "lodash@4.17.15", "ecosystem": "npm", "upgradeTo": "4.17.21", "route": "direct", "command": "npm install lodash@4.17.21", "fixes": 1, "worstExploit": "proof-of-concept", "ids": ["CVE-2021-23337"] }
+  ],
+  "actions": [
+    { "kind": "upgrade", "ecosystem": "npm", "package": "lodash@4.17.15", "to": "4.17.21", "route": "direct", "command": "npm install lodash@4.17.21", "closes": ["CVE-2021-23337"] }
   ],
   "packages": [
     {
       "package": "lodash",
       "ecosystem": "npm",
       "version": "4.17.15",
+      "route": "direct",
+      "tool": "npm",
+      "fix": { "command": "npm install lodash@4.17.21" },
       "upgradeTo": "4.17.21",
       "vulnerabilities": [
         {
@@ -370,6 +376,33 @@ ${code(`{
   "caveats": ["An empty result means no advisory is known for that exact version, not that the package is safe."],
   "scanId": "bfc2a59e-370d-4722-a2f0-be3f8e371496"
 }`, { lang: 'json', title: 'Response 200 (example)' })}`,
+    },
+    {
+      id: 'fix-routes',
+      title: 'What to change',
+      level: 3,
+      html: `<p>When a lockfile was sent, each vulnerable package gets a <code>route</code>: what the project has to change to fix it. Transitive packages carry <code>parents</code> (with the range each asks for), <code>roots</code> (the direct dependencies they hang from), <code>chain</code> and, when only dev dependencies need them, <code>dev: true</code>.</p>
+${table(['route', 'Meaning', 'The fix'], [
+  ['<code>direct</code>', 'The project lists it.', 'Upgrade it.'],
+  ['<code>refresh</code>', 'Every parent\u2019s range already allows the fixed version; the lockfile is stale.', 'Update it in place, e.g. <code>npm update qs</code>. No manifest edit.'],
+  ['<code>parent</code>', 'A parent\u2019s range excludes the fix (<code>blockedBy</code>).', 'Upgrade the dependency that pulls it in, or add the override.'],
+  ['<code>go</code>', 'Go\u2019s minimal version selection.', '<code>go get</code> the module at the fixed version.'],
+  ['<code>nofix</code>', 'No advisory names a fixed version.', 'Decide, or remove the package.'],
+  ['<code>unknown</code>', 'The relation or the ranges could not be read.', 'Try a refresh, then an upgrade.'],
+])}
+<p>pnpm-lock.yaml and Cargo.lock record no ranges between packages; there the ecosystem\u2019s default caret range is assumed and <code>routeInferred: true</code> says so.</p>
+<p><code>actions</code> is the same answer as one list of changes, the one closing most risk first: <code>update</code> batches every refresh for a tool into one command, <code>upgrade</code> moves one package, and <code>upgrade-parent</code> groups the packages a parent pins under the dependency to upgrade, with an <code>override</code> snippet and the file it goes in. Changes only dev dependencies need come after runtime ones unless an exploit is known.</p>
+${code(`"actions": [
+  { "kind": "update", "ecosystem": "npm", "tool": "npm",
+    "packages": [{ "package": "qs@6.10.0", "to": "6.10.3" }, { "package": "cookie@0.4.0", "to": "0.7.0" }],
+    "command": "npm update qs cookie", "closes": ["CVE-2022-24999", "CVE-2024-47764"] },
+  { "kind": "upgrade-parent", "ecosystem": "npm", "tool": "npm", "package": "express@4.17.1",
+    "for": [{ "package": "path-to-regexp@0.1.7", "to": "0.1.12",
+              "blockedBy": [{ "name": "express", "version": "4.17.1", "range": "0.1.7" }] }],
+    "command": null,
+    "override": { "file": "package.json", "text": "\\"overrides\\": { \\"path-to-regexp\\": \\"^0.1.12\\" }" },
+    "closes": ["CVE-2024-45296"] }
+]`, { lang: 'json', title: 'actions (example)' })}`,
     },
     {
       id: 'manifest-summary',

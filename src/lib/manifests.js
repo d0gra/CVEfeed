@@ -93,6 +93,29 @@ export const MANIFEST_TYPES = {
 
 export const MANIFEST_TYPE_IDS = Object.keys(MANIFEST_TYPES);
 
+/**
+ * The tool that manages each format, which decides the command a fix is
+ * given in. yarn.lock and requirements.txt are refined from their content:
+ * Berry writes __metadata, pip-compile writes "# via".
+ */
+const TOOL_OF = {
+  'package.json': 'npm',
+  'package-lock.json': 'npm',
+  'npm-shrinkwrap.json': 'npm',
+  'yarn.lock': 'yarn-classic',
+  'pnpm-lock.yaml': 'pnpm',
+  'requirements.txt': 'pip',
+  'poetry.lock': 'poetry',
+  'Pipfile.lock': 'pipenv',
+  'go.mod': 'go',
+  'Cargo.lock': 'cargo',
+  'Gemfile.lock': 'bundler',
+  'composer.lock': 'composer',
+};
+
+/** The longest chain kept from a direct dependency down to a package's parent. */
+export const MAX_CHAIN = 6;
+
 /* ---------- versions ---------- */
 
 // A version-shaped token: digits, then anything a release might carry.
@@ -1039,6 +1062,17 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
       continue;
     }
     kept.set(key, packages.length);
+    // The shortest chain from a direct dependency down to its parent, as the
+    // walk found it: the first name is what the project lists itself.
+    const chain = [];
+    if (entry.direct === false) {
+      const visited = new Set();
+      for (let j = entry.parentIndex; Number.isInteger(j) && found[j] && !visited.has(j); j = found[j].parentIndex) {
+        visited.add(j);
+        chain.unshift(found[j].name);
+        if (found[j].direct === true) break;
+      }
+    }
     const pkg = {
       name,
       ecosystem: eco,
@@ -1047,16 +1081,22 @@ export function parseManifest(text, { type, ecosystem, max = 1000 } = {}) {
       ...(typeof entry.direct === 'boolean' ? { direct: entry.direct } : {}),
       ...(entry.direct === false && parent ? { parent: ref(parent) } : {}),
       ...(entry.dev === true ? { dev: true } : {}),
+      ...(chain.length ? { chain: chain.length > MAX_CHAIN ? [chain[0], '…', ...chain.slice(-(MAX_CHAIN - 2))] : chain } : {}),
     };
     if (entry.direct === false) mergeWays(pkg, entry);
     packages.push(pkg);
   }
+
+  let tool = TOOL_OF[detected] ?? null;
+  if (detected === 'yarn.lock' && /^__metadata:/m.test(body)) tool = 'yarn-berry';
+  if (detected === 'requirements.txt' && packages.some((p) => typeof p.direct === 'boolean')) tool = 'pip-compile';
 
   return {
     packages,
     skipped: parsed.skipped ?? [],
     detected,
     ecosystem: eco,
+    tool,
     // Exact only if the format is a lockfile *and* nothing had to be coerced:
     // a requirements.txt line like "requests>=2.0" is a range, whatever the
     // file's format usually holds.
