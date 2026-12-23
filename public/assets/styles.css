@@ -168,6 +168,15 @@ button.nav-menu-btn { display: inline-flex; align-items: center; gap: 6px; borde
 .nav-menu-pop .nm-t { color: var(--text); font-size: 13px; font-weight: 500; }
 .nav-menu-pop .nm-d { color: var(--faint); font-size: 12px; }
 .nav-menu-pop [role="menuitem"][aria-current="page"] .nm-t { color: var(--accent); }
+/* Grouped menus (Product, Solutions) open wide, one column per group. */
+.nav-menu-pop.is-wide { display: grid; gap: 4px 8px; padding: 10px; }
+.nav-menu-pop.is-wide[hidden] { display: none; }
+.nav-menu-pop.cols-2 { width: 520px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.nav-menu-pop.cols-3 { width: 660px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.nm-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nm-h { margin: 4px 10px 6px; font-size: 11px; font-weight: 600; color: var(--faint); }
+/* Signed in, the bar is for work: Solutions and Resources stay in the footer. */
+[data-auth="in"] .nav-menu.nav-mk { display: none; }
 #dev-menu [role="menuitem"]:last-child { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; }
 
 /* The menu button: only where the sections and developer links no longer fit

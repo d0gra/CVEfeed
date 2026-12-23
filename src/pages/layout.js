@@ -71,17 +71,70 @@ export const DEV_LINKS = [
 ];
 
 /**
- * What cvefeed is and who it is for: the marketing pages (marketing.js), in
- * one menu at the left of the bar, where a first-time visitor looks.
+ * What cvefeed is and who it is for: the marketing pages (marketing.js and
+ * site/), in three menus at the left of the bar, where a first-time visitor
+ * looks. Grouped menus open wide, a column per group.
  */
-export const PRODUCT_LINKS = [
-  ['/platform', 'Platform', 'How the feed, checks, CI and agents fit'],
-  ['/solutions', 'Solutions', 'By team: AppSec, vuln management, AI, platform'],
-  ['/integrations', 'Integrations', 'GitHub, any CI, Slack, Teams, MCP clients'],
-  ['/enterprise', 'Enterprise', 'Hourly watch, alerts and a direct line'],
-  ['/trust', 'Trust center', 'What we keep, and who processes it'],
-  ['/changelog', 'Changelog', 'What shipped, newest first'],
+export const PRODUCT_MENU = [
+  ['Platform', [
+    ['/platform', 'Platform overview', 'How it all fits together'],
+    ['/platform/exploit-intelligence', 'Exploit-ranked feed', 'Every CVE, exploited first'],
+    ['/platform/kev-tracking', 'KEV deadline tracking', 'Due dates and exploit code'],
+    ['/platform/dependency-monitoring', 'Dependency monitoring', 'Lockfiles at installed versions'],
+    ['/platform/alerts', 'Hourly watch and alerts', 'Slack, Teams or a webhook'],
+    ['/platform/ai-stack', 'AI stack coverage', 'Model servers, agents, MCP'],
+  ]],
+  ['Workflow', [
+    ['/platform/ci-gate', 'CI gate', 'Fail builds on exploit code'],
+    ['/platform/github-app', 'GitHub App', 'Nothing to commit'],
+    ['/platform/triage-vex', 'Triage and VEX', 'Decisions, exported'],
+    ['/platform/mcp-server', 'MCP server', 'For coding agents'],
+    ['/integrations', 'Integrations', 'GitHub, CI, Slack, Teams'],
+    ['/enterprise', 'Enterprise', 'Watch, alerts and support'],
+  ]],
 ];
+
+export const SOLUTIONS_MENU = [
+  ['By team', [
+    ['/solutions/appsec', 'Application security', ''],
+    ['/solutions/vulnerability-management', 'Vulnerability management', ''],
+    ['/solutions/ai-engineering', 'AI engineering', ''],
+    ['/solutions/platform-teams', 'Platform and DevOps', ''],
+  ]],
+  ['By need', [
+    ['/solutions/kev-remediation', 'KEV remediation', ''],
+    ['/solutions/cyber-resilience-act', 'EU Cyber Resilience Act', ''],
+    ['/solutions/vex-for-customers', 'Answer customers with VEX', ''],
+    ['/solutions/secure-ai-coding', 'Secure AI coding', ''],
+  ]],
+  ['By industry', [
+    ['/industries/saas', 'SaaS and software', ''],
+    ['/industries/fintech', 'Fintech', ''],
+    ['/industries/healthcare', 'Healthcare', ''],
+    ['/industries/public-sector', 'Public sector', ''],
+    ['/industries/ai-companies', 'AI companies', ''],
+  ]],
+];
+
+export const RESOURCES_MENU = [
+  ['/customers', 'Customer stories', 'How teams put it to work'],
+  ['/blog', 'Blog', 'Vulnerability intelligence, explained'],
+  ['/glossary', 'Glossary', 'CVE, EPSS, KEV, VEX and more'],
+  ['/compare', 'Compare', 'Against NVD, Dependabot, Snyk'],
+  ['/changelog', 'Changelog', 'What shipped'],
+  ['/trust', 'Trust center', 'What we keep, and who processes it'],
+];
+
+/** The hubs, for the phone menu, where the grouped menus fold away. */
+export const PRODUCT_LINKS = [
+  ['/platform', 'Platform', ''],
+  ['/solutions', 'Solutions', ''],
+  ['/integrations', 'Integrations', ''],
+  ['/customers', 'Customers', ''],
+  ['/resources', 'Resources', ''],
+  ['/enterprise', 'Enterprise', ''],
+];
+
 
 /**
  * Yours, once signed in: the workspace with your findings, projects, runs and
@@ -102,7 +155,10 @@ const sectionOf = (current) => {
   if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return 'explore';
   if (EXPLORE_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`)) || ['/product', '/package'].some((p) => current.startsWith(`${p}/`))) return 'explore';
   if (DEV_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`))) return 'dev';
-  if ([...PRODUCT_LINKS.map(([href]) => href), '/compare', '/contact'].some((href) => current === href || current.startsWith(`${href}/`))) return 'product';
+  const under = (href) => current === href || current.startsWith(`${href}/`);
+  if (['/platform', '/integrations', '/enterprise'].some(under)) return 'product';
+  if (['/solutions', '/industries'].some(under)) return 'solutions';
+  if (['/customers', '/blog', '/glossary', '/compare', '/changelog', '/trust', '/resources'].some(under)) return 'resources';
   const hit = [...NAV, NAV_PRICING, NAV_DOCS, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
   return hit[0] ?? '';
 };
@@ -165,8 +221,13 @@ export function shellHeader(current = '') {
   const section = sectionOf(current);
   const here = (href) => (href === section ? ' aria-current="page"' : '');
   const item = ([href, label, hint]) =>
-    `<a role="menuitem" href="${href}"${current === href ? ' aria-current="page"' : ''}><span class="nm-t">${escapeHtml(label)}</span><span class="nm-d">${escapeHtml(hint)}</span></a>`;
-  const menu = (id, label, key, list) => `<div class="nav-menu" data-nav-menu>
+    `<a role="menuitem" href="${href}"${current === href ? ' aria-current="page"' : ''}><span class="nm-t">${escapeHtml(label)}</span>${hint ? `<span class="nm-d">${escapeHtml(hint)}</span>` : ''}</a>`;
+  const group = ([title, list]) => `<div class="nm-group"><p class="nm-h">${escapeHtml(title)}</p>${list.map(item).join('')}</div>`;
+  const wide = (id, label, key, groups, cls = '') => `<div class="nav-menu${cls}" data-nav-menu>
+      <button type="button" class="shell-link nav-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="${id}"${section === key ? ' aria-current="page"' : ''}>${label} ${ICON_CARET}</button>
+      <div class="nav-menu-pop is-wide cols-${groups.length}" id="${id}" role="menu" hidden>${groups.map(group).join('')}</div>
+    </div>`;
+  const menu = (id, label, key, list, cls = '') => `<div class="nav-menu${cls}" data-nav-menu>
       <button type="button" class="shell-link nav-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="${id}"${section === key ? ' aria-current="page"' : ''}>${label} ${ICON_CARET}</button>
       <div class="nav-menu-pop" id="${id}" role="menu" hidden>${list.map(item).join('')}</div>
     </div>`;
@@ -174,7 +235,9 @@ export function shellHeader(current = '') {
   // the panel, since the right-hand cluster only has room for search and the
   // account.
   const links =
-    menu('product-menu', 'Product', 'product', PRODUCT_LINKS) +
+    wide('product-menu', 'Product', 'product', PRODUCT_MENU) +
+    wide('solutions-menu', 'Solutions', 'solutions', SOLUTIONS_MENU, ' nav-mk') +
+    menu('resources-menu', 'Resources', 'resources', RESOURCES_MENU, ' nav-mk') +
     `<a href="/feed"${here('/feed')}>Feed</a>` +
     menu('explore-menu', 'Explore', 'explore', EXPLORE_LINKS) +
     `<a class="nav-mine" href="/feed?mine=1" data-when="in" data-nav-mine><span class="nav-dot" aria-hidden="true"></span>My dependencies</a>` +
@@ -200,11 +263,11 @@ export function shellHeader(current = '') {
 
 /** The footer's columns: every page a visitor or a reviewer looks for, grouped. */
 export const FOOTER_COLUMNS = [
-  ['Product', [['/platform', 'Platform'], ['/enterprise', 'Enterprise'], ['/integrations', 'Integrations'], ['/pricing', 'Pricing'], ['/changelog', 'Changelog'], ['/compare', 'Compare']]],
-  ['Solutions', [['/solutions/appsec', 'Application security'], ['/solutions/vulnerability-management', 'Vulnerability management'], ['/solutions/ai-engineering', 'AI engineering'], ['/solutions/platform-teams', 'Platform and DevOps']]],
-  ['Data', [['/feed', 'Feed'], ['/exploited', 'Exploited'], ['/ai-stack', 'AI stack'], ['/vendor', 'Vendors'], ['/ai-stack#method', 'Methodology'], ['/earn', 'Get paid for research']]],
-  ['Developers', [['/docs', 'Docs'], ['/docs/api', 'API reference'], ['/mcp', 'MCP'], ['/docs/ci', 'CI and GitHub Action'], ['/dependencies', 'Lockfile check'], ['/llms.txt', 'llms.txt']]],
-  ['Company', [['/about', 'About'], ['/contact', 'Contact'], ['/trust', 'Trust center'], ['/security', 'Security'], ['/terms', 'Terms'], ['/privacy', 'Privacy']]],
+  ['Product', [['/platform', 'Platform'], ['/platform/exploit-intelligence', 'Exploit-ranked feed'], ['/platform/dependency-monitoring', 'Dependency monitoring'], ['/platform/alerts', 'Alerts'], ['/platform/mcp-server', 'MCP server'], ['/integrations', 'Integrations'], ['/enterprise', 'Enterprise'], ['/pricing', 'Pricing']]],
+  ['Solutions', [['/solutions/appsec', 'Application security'], ['/solutions/vulnerability-management', 'Vulnerability management'], ['/solutions/ai-engineering', 'AI engineering'], ['/solutions/platform-teams', 'Platform and DevOps'], ['/solutions/cyber-resilience-act', 'EU Cyber Resilience Act'], ['/industries', 'Industries']]],
+  ['Resources', [['/customers', 'Customer stories'], ['/blog', 'Blog'], ['/glossary', 'Glossary'], ['/compare', 'Compare'], ['/changelog', 'Changelog'], ['/docs', 'Docs'], ['/developers', 'Developers']]],
+  ['Data', [['/feed', 'Feed'], ['/exploited', 'Exploited'], ['/ai-stack', 'AI stack'], ['/vendor', 'Vendors'], ['/ai-stack#method', 'Methodology'], ['/dependencies', 'Lockfile check'], ['/earn', 'Get paid for research']]],
+  ['Company', [['/about', 'About'], ['/careers', 'Careers'], ['/partners', 'Partners'], ['/press', 'Press'], ['/contact', 'Contact'], ['/trust', 'Trust center'], ['/security', 'Security'], ['/terms', 'Terms'], ['/privacy', 'Privacy']]],
 ];
 
 export function shellFooter() {

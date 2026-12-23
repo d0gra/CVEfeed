@@ -22,70 +22,71 @@ import { mcpEndpoint, TOOLS } from './agents.js';
 import { CLIENT_REPO } from './workspace.js';
 import { ADVISORY_REPORT_URL, DISCLOSURE_DAYS } from './security.js';
 import { CHANGELOG } from './changelog.js';
+import { COMPARE_LINKS } from './site/compare.js';
 
-const SIGN_UP = '/signin?next=%2Fscans%2Fnew';
+export const SIGN_UP = '/signin?next=%2Fscans%2Fnew';
 
 /* ---------- shared pieces ---------- */
 
-const arrow = (href, label, ext = false) =>
+export const arrow = (href, label, ext = false) =>
   `<a class="mk-link" href="${href}"${ext ? ' rel="noopener"' : ''}>${escapeHtml(label)} →</a>`;
 
 /** Sign up or open the workspace, plus sales, in the hero and the closing band. */
-const actions = ({ sales = true, secondary = null } = {}) => `<div class="hm-actions">
+export const actions = ({ sales = true, secondary = null } = {}) => `<div class="hm-actions">
     <a class="btn home-btn" href="${SIGN_UP}" data-when="out">Create an account</a>
     <a class="btn home-btn" href="/scans" data-when="in">Open your workspace</a>
     ${secondary ? `<a class="btn2 home-btn" href="${secondary[0]}">${escapeHtml(secondary[1])}</a>` : ''}
     ${sales ? salesButton('Talk to sales', 'btn2 home-btn') : ''}
   </div>`;
 
-const hero = ({ eyebrow, title, lead = '', lede, body = '' }) => `<header class="mk-hero">
+export const hero = ({ eyebrow, title, lead = '', lede, body = '' }) => `<header class="mk-hero">
     <p class="home-eyebrow">${escapeHtml(eyebrow)}</p>
     <h1 class="mk-title">${escapeHtml(title)}${lead ? `<span>${escapeHtml(lead)}</span>` : ''}</h1>
     <p class="home-lede">${lede}</p>
     ${body}
   </header>`;
 
-const sectionHead = (eyebrow, title, intro = '', id = '') => `<p class="home-eyebrow">${escapeHtml(eyebrow)}</p>
+export const sectionHead = (eyebrow, title, intro = '', id = '') => `<p class="home-eyebrow">${escapeHtml(eyebrow)}</p>
       <h2 class="home-h2"${id ? ` id="${id}"` : ''}>${escapeHtml(title)}</h2>${intro ? `<p class="home-body">${intro}</p>` : ''}`;
 
 /** A card: a label, a title, a line and an optional link. Plan, when given, is shown as a tag. */
-const card = ({ label = '', title, text, href = '', link = '', plan = '' }) => `<div class="mk-card">
+export const card = ({ label = '', title, text, href = '', link = '', plan = '' }) => `<div class="mk-card">
     ${label || plan ? `<div class="mk-card-top">${label ? `<span class="mk-num">${escapeHtml(label)}</span>` : ''}${plan ? `<span class="mk-plan${plan === 'Enterprise' ? ' is-ent' : ''}">${escapeHtml(plan)}</span>` : ''}</div>` : ''}
     <h3>${escapeHtml(title)}</h3>
     <p>${text}</p>
     ${href ? arrow(href, link || 'Learn more') : ''}
   </div>`;
 
-const grid = (cards, cols = 3) => `<div class="mk-grid mk-grid-${cols}">${cards.map(card).join('')}</div>`;
+export const grid = (cards, cols = 3) => `<div class="mk-grid mk-grid-${cols}">${cards.map(card).join('')}</div>`;
 
-const checks = (items) =>
+export const checks = (items) =>
   `<ul class="price-list mk-checks">${items
     .map(([t, d]) => `<li>${ICON_CHECK}<div><strong>${escapeHtml(t)}</strong>${d ? `<span>${d}</span>` : ''}</div></li>`)
     .join('')}</ul>`;
 
-const steps = (items) =>
+export const steps = (items) =>
   `<ol class="mk-steps">${items
     .map(([t, d], i) => `<li><span class="mk-step-n">${String(i + 1).padStart(2, '0')}</span><strong>${escapeHtml(t)}</strong><span>${d}</span></li>`)
     .join('')}</ol>`;
 
-const faq = (title, items) => `<section class="mk-sec home-faq" aria-label="${escapeHtml(title)}">
+export const faq = (title, items) => `<section class="mk-sec home-faq" aria-label="${escapeHtml(title)}">
       <h2 class="home-h2">${escapeHtml(title)}</h2>
       <dl>${items.map(([q, a]) => `<div><dt>${escapeHtml(q)}</dt><dd>${escapeHtml(a)}</dd></div>`).join('')}</dl>
     </section>`;
 
-const faqJsonLd = (items) => ({
+export const faqJsonLd = (items) => ({
   '@context': 'https://schema.org',
   '@type': 'FAQPage',
   mainEntity: items.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
 });
 
-const band = (title, text, opts) => `<section class="mk-sec mk-band">
+export const band = (title, text, opts) => `<section class="mk-sec mk-band">
       <div><h2 class="home-h2">${escapeHtml(title)}</h2><p class="home-body">${text}</p></div>
       ${actions(opts)}
     </section>`;
 
 /** Every marketing page goes through here: same width, Cal.com loaded, a breadcrumb in JSON-LD. */
-function page({ title, description, origin, canonical, path, crumb, body, assetVersion, jsonLd = [] }) {
+export function page({ title, description, origin, canonical, path, crumb, body, assetVersion, jsonLd = [] }) {
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
   return layout({
     title,
@@ -146,12 +147,12 @@ export function platformPage({ origin, canonical, assetVersion }) {
     <section class="mk-sec" aria-labelledby="pf-parts">
       ${sectionHead('What is in it', 'Six parts, one ranking underneath.', 'Each part answers from the same data in the same order, so the feed, CI and an agent never disagree about what to fix first.', 'pf-parts')}
       ${grid([
-        { label: 'Feed', title: 'Exploit-ranked feed', text: 'Every new CVE, exploited first, with the KEV deadline, every known exploit and the fixed versions. No account needed to browse.', href: '/feed', link: 'Open the feed', plan: 'Free' },
-        { label: 'Workspace', title: 'Dependency checks and findings', text: 'Projects, scan history and a findings-first dashboard. Lockfiles are read and discarded; only findings are kept.', href: '/docs/dashboard', link: 'How the workspace works', plan: 'Free' },
-        { label: 'Watch', title: 'Hourly watch and alerts', text: 'Each project re-checked every hour. A new advisory, KEV listing or exploit on a version you run alerts once, in Slack, Teams or a signed webhook.', href: '/enterprise', link: 'See Enterprise', plan: 'Enterprise' },
-        { label: 'CI', title: 'CI gate and GitHub App', text: 'Fail a build only when exploit code exists, or let the GitHub App read the repositories you choose, with no key or workflow to commit.', href: '/docs/ci', link: 'Set up CI', plan: 'Free' },
-        { label: 'Triage', title: 'Decisions and VEX', text: 'Mark findings not affected, fixed or risk accepted, with a reason and an end date, and export them as OpenVEX.', href: '/docs/dashboard', link: 'Read the guide', plan: 'Free' },
-        { label: 'Agents', title: 'MCP server and API', text: 'Claude, Cursor, VS Code and Codex answer from the feed instead of from memory. The same data over a REST API.', href: '/mcp', link: 'Connect an agent', plan: 'Free' },
+        { label: 'Feed', title: 'Exploit-ranked feed', text: 'Every new CVE, exploited first, with the KEV deadline, every known exploit and the fixed versions. No account needed to browse.', href: '/platform/exploit-intelligence', link: 'Exploit-ranked feed', plan: 'Free' },
+        { label: 'Workspace', title: 'Dependency checks and findings', text: 'Projects, scan history and a findings-first dashboard. Lockfiles are read and discarded; only findings are kept.', href: '/platform/dependency-monitoring', link: 'Dependency monitoring', plan: 'Free' },
+        { label: 'Watch', title: 'Hourly watch and alerts', text: 'Each project re-checked every hour. A new advisory, KEV listing or exploit on a version you run alerts once, in Slack, Teams or a signed webhook.', href: '/platform/alerts', link: 'Hourly watch and alerts', plan: 'Enterprise' },
+        { label: 'CI', title: 'CI gate and GitHub App', text: 'Fail a build only when exploit code exists, or let the GitHub App read the repositories you choose, with no key or workflow to commit.', href: '/platform/ci-gate', link: 'CI gate and GitHub App', plan: 'Free' },
+        { label: 'Triage', title: 'Decisions and VEX', text: 'Mark findings not affected, fixed or risk accepted, with a reason and an end date, and export them as OpenVEX.', href: '/platform/triage-vex', link: 'Triage and VEX', plan: 'Free' },
+        { label: 'Agents', title: 'MCP server and API', text: 'Claude, Cursor, VS Code and Codex answer from the feed instead of from memory. The same data over a REST API.', href: '/platform/mcp-server', link: 'MCP server and API', plan: 'Free' },
       ])}
     </section>
 
@@ -412,37 +413,40 @@ const INTEGRATIONS = [
   {
     group: 'Source control and CI',
     items: [
-      ['GitHub App', 'Choose repositories; each lockfile is a project, rescanned on push to the default branch.', 'Free', '/scans/github'],
-      ['GitHub Action', 'One step in a workflow. Fail on exploit code, on any vulnerability, or report only.', 'Free', '/docs/ci'],
-      ['CLI', 'Runs in GitLab CI, CircleCI, Jenkins, Buildkite or a laptop, with an API key.', 'Free', '/docs/ci'],
+      ['GitHub App', 'Choose repositories; each lockfile is a project, rescanned on push to the default branch.', 'Free', '/integrations/github-app'],
+      ['GitHub Action', 'One step in a workflow. Fail on exploit code, on any vulnerability, or report only.', 'Free', '/integrations/github-actions'],
+      ['GitLab, Bitbucket, CircleCI, Jenkins', 'The open-source CLI in any CI, with an API key.', 'Free', '/integrations/gitlab-ci'],
     ],
   },
   {
     group: 'Alerts',
     items: [
-      ['Slack', 'One message per change, with the fix, in the channel you choose.', 'Enterprise', '/enterprise'],
-      ['Microsoft Teams', 'The same alerts, posted to a Teams channel.', 'Enterprise', '/enterprise'],
-      ['Signed webhook', 'JSON with a signature, for a SIEM, a ticketing system or your own automation.', 'Enterprise', '/enterprise'],
+      ['Slack', 'One message per change, with the fix, in the channel you choose.', 'Enterprise', '/integrations/slack'],
+      ['Microsoft Teams', 'The same alerts, posted to a Teams channel.', 'Enterprise', '/integrations/microsoft-teams'],
+      ['Signed webhook', 'JSON with a signature, for a SIEM, a ticketing system or your own automation.', 'Enterprise', '/integrations/webhooks'],
     ],
   },
   {
     group: 'AI agents',
     items: [
-      ['Claude and Claude Code', 'Add the MCP server in one command; the sign-in opens on first use.', 'Free', '/mcp'],
-      ['Cursor', 'One-click install from the MCP page.', 'Free', '/mcp'],
-      ['VS Code', 'One-click install for VS Code agent mode.', 'Free', '/mcp'],
-      ['Codex', 'Copy two commands: add the server, then sign in.', 'Free', '/mcp'],
+      ['Claude and Claude Code', 'Add the MCP server in one command; the sign-in opens on first use.', 'Free', '/integrations/claude-code'],
+      ['Cursor', 'One-click install from the MCP page.', 'Free', '/integrations/cursor'],
+      ['VS Code', 'One-click install for VS Code agent mode.', 'Free', '/integrations/vs-code'],
+      ['Codex', 'Copy two commands: add the server, then sign in.', 'Free', '/integrations/codex'],
     ],
   },
   {
     group: 'Data out',
     items: [
-      ['REST API', 'The feed, single records, dependency checks and reference data.', 'Free', '/docs/api'],
-      ['OpenVEX export', 'Your triage decisions as a standard VEX document.', 'Free', '/docs/dashboard'],
+      ['REST API', 'The feed, single records, dependency checks and reference data.', 'Free', '/integrations/rest-api'],
+      ['OpenVEX export', 'Your triage decisions as a standard VEX document.', 'Free', '/integrations/openvex'],
       ['llms.txt and Markdown', 'Every page readable by agents, with a site description at /llms.txt.', 'Free', '/llms.txt'],
     ],
   },
 ];
+
+/** Each ecosystem's own page, by the label home.js gives it. */
+const LANG_PAGE = { 'JavaScript (npm, Yarn)': 'npm', JavaScript: 'npm', Python: 'python', Go: 'go', Rust: 'rust', Ruby: 'ruby', PHP: 'php' };
 
 const ECOSYSTEMS = [
   ['JavaScript', 'package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, package.json'],
@@ -472,7 +476,7 @@ export function integrationsPage({ origin, canonical, assetVersion, ecosystems =
     <section class="mk-sec mk-sec-tight" aria-label="Lockfiles">
       <h2 class="mk-h3">Lockfiles and manifests</h2>
       <div class="tablewrap scroll mk-table"><table class="t"><thead><tr><th>Ecosystem</th><th>Files</th></tr></thead>
-        <tbody>${eco.map(([l, f]) => `<tr><td>${escapeHtml(l)}</td><td class="mono">${escapeHtml(f)}</td></tr>`).join('')}</tbody></table></div>
+        <tbody>${eco.map(([l, f]) => `<tr><td>${LANG_PAGE[l] ? `<a href="/integrations/${LANG_PAGE[l]}">${escapeHtml(l)}</a>` : escapeHtml(l)}</td><td class="mono">${escapeHtml(f)}</td></tr>`).join('')}</tbody></table></div>
       <p class="home-caption">Lockfiles give exact versions, so findings are exact. A manifest alone gives ranges, and the check says when it is partial.</p>
     </section>
     ${band('Missing an integration?', `Tell us on the <a href="${ISSUES_URL}" rel="noopener">issue tracker</a>, or bring it to a call.`)}`;
@@ -499,7 +503,7 @@ export function trustPage({ origin, canonical, assetVersion }) {
       title: 'What we keep, and what we never do.',
       lead: 'For the people who review tools before your team uses them.',
       lede: 'cvefeed is built to need as little of yours as possible: lockfiles, not source code, and only the findings kept. This page collects what a security review asks, with links to the policies behind each answer.',
-      body: `<div class="hm-actions">${salesButton('Book a security review call', 'btn home-btn')}<a class="btn2 home-btn" href="/privacy">Privacy policy</a></div>`,
+      body: `<div class="hm-actions">${salesButton('Book a security review call', 'btn home-btn')}<a class="btn2 home-btn" href="/trust/security-review">Security review answers</a></div>`,
     })}
 
     <section class="mk-sec" aria-labelledby="tr-glance">
@@ -635,6 +639,11 @@ export function comparePage({ origin, canonical, assetVersion }) {
     </section>`,
     ).join('')}
 
+    <section class="mk-sec" aria-labelledby="vs-named">
+      ${sectionHead('By product', 'Named comparisons.', '', 'vs-named')}
+      <ul class="mk-others">${COMPARE_LINKS.map(([href, t, hint]) => `<li><a href="${href}"><strong>${escapeHtml(t)}</strong><span>${escapeHtml(hint)}</span></a></li>`).join('')}</ul>
+    </section>
+
     ${band('Use it alongside what you have.', 'Keep your scanner and your bookmarks. Add cvefeed to know which of their findings to fix first.', { secondary: ['/dependencies', 'Check a lockfile'] })}`;
 
   return page({
@@ -752,4 +761,4 @@ export function contactPage({ origin, canonical, assetVersion }) {
 }
 
 /** Paths for the sitemap and the routes, in one place. */
-export const MARKETING_PATHS = ['/platform', '/enterprise', '/solutions', ...SOLUTIONS.map((s) => `/solutions/${s.id}`), '/integrations', '/trust', '/compare', '/changelog', '/contact'];
+export const MARKETING_PATHS = ['/platform', '/enterprise', ...SOLUTIONS.map((s) => `/solutions/${s.id}`), '/integrations', '/trust', '/compare', '/changelog', '/contact'];
