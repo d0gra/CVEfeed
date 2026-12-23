@@ -71,6 +71,19 @@ export const DEV_LINKS = [
 ];
 
 /**
+ * What cvefeed is and who it is for: the marketing pages (marketing.js), in
+ * one menu at the left of the bar, where a first-time visitor looks.
+ */
+export const PRODUCT_LINKS = [
+  ['/platform', 'Platform', 'How the feed, checks, CI and agents fit'],
+  ['/solutions', 'Solutions', 'By team: AppSec, vuln management, AI, platform'],
+  ['/integrations', 'Integrations', 'GitHub, any CI, Slack, Teams, MCP clients'],
+  ['/enterprise', 'Enterprise', 'Hourly watch, alerts and a direct line'],
+  ['/trust', 'Trust center', 'What we keep, and who processes it'],
+  ['/changelog', 'Changelog', 'What shipped, newest first'],
+];
+
+/**
  * Yours, once signed in: the workspace with your findings, projects, runs and
  * account. Not one section among the public ones but where you work, so it is
  * its own highlighted button beside the account rather than a nav tab.
@@ -89,6 +102,7 @@ const sectionOf = (current) => {
   if (['/vendor', '/product', '/package'].some((p) => current === p || current.startsWith(`${p}/`))) return 'explore';
   if (EXPLORE_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`)) || ['/product', '/package'].some((p) => current.startsWith(`${p}/`))) return 'explore';
   if (DEV_LINKS.some(([href]) => current === href || current.startsWith(`${href}/`))) return 'dev';
+  if ([...PRODUCT_LINKS.map(([href]) => href), '/compare', '/contact'].some((href) => current === href || current.startsWith(`${href}/`))) return 'product';
   const hit = [...NAV, NAV_PRICING, NAV_DOCS, NAV_AUX].map(([href]) => href).filter((href) => current.startsWith(href));
   return hit[0] ?? '';
 };
@@ -160,11 +174,13 @@ export function shellHeader(current = '') {
   // the panel, since the right-hand cluster only has room for search and the
   // account.
   const links =
+    menu('product-menu', 'Product', 'product', PRODUCT_LINKS) +
     `<a href="/feed"${here('/feed')}>Feed</a>` +
     menu('explore-menu', 'Explore', 'explore', EXPLORE_LINKS) +
     `<a class="nav-mine" href="/feed?mine=1" data-when="in" data-nav-mine><span class="nav-dot" aria-hidden="true"></span>My dependencies</a>` +
     EXPLORE_LINKS.map(([href, label]) => `<a class="nav-aux nav-sub" href="${href}"${here(href)}>${escapeHtml(label)}</a>`).join('') +
     DEV_LINKS.map(([href, label]) => `<a class="nav-aux" href="${href}"${current === href ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`).join('') +
+    PRODUCT_LINKS.map(([href, label]) => `<a class="nav-aux" href="${href}"${current === href ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`).join('') +
     `<a class="nav-aux" href="/pricing"${here('/pricing')}>Pricing</a>`;
 
   return `<header class="shell-header">
@@ -182,11 +198,23 @@ export function shellHeader(current = '') {
 </header>`;
 }
 
+/** The footer's columns: every page a visitor or a reviewer looks for, grouped. */
+export const FOOTER_COLUMNS = [
+  ['Product', [['/platform', 'Platform'], ['/enterprise', 'Enterprise'], ['/integrations', 'Integrations'], ['/pricing', 'Pricing'], ['/changelog', 'Changelog'], ['/compare', 'Compare']]],
+  ['Solutions', [['/solutions/appsec', 'Application security'], ['/solutions/vulnerability-management', 'Vulnerability management'], ['/solutions/ai-engineering', 'AI engineering'], ['/solutions/platform-teams', 'Platform and DevOps']]],
+  ['Data', [['/feed', 'Feed'], ['/exploited', 'Exploited'], ['/ai-stack', 'AI stack'], ['/vendor', 'Vendors'], ['/ai-stack#method', 'Methodology'], ['/earn', 'Get paid for research']]],
+  ['Developers', [['/docs', 'Docs'], ['/docs/api', 'API reference'], ['/mcp', 'MCP'], ['/docs/ci', 'CI and GitHub Action'], ['/dependencies', 'Lockfile check'], ['/llms.txt', 'llms.txt']]],
+  ['Company', [['/about', 'About'], ['/contact', 'Contact'], ['/trust', 'Trust center'], ['/security', 'Security'], ['/terms', 'Terms'], ['/privacy', 'Privacy']]],
+];
+
 export function shellFooter() {
+  const col = ([title, links]) =>
+    `<div><h2>${escapeHtml(title)}</h2><ul>${links.map(([href, label]) => `<li><a href="${href}">${escapeHtml(label)}</a></li>`).join('')}</ul></div>`;
   return `<footer class="shell-footer">
+  <nav class="shell-footer-cols" aria-label="Footer">${FOOTER_COLUMNS.map(col).join('')}</nav>
   <div class="shell-footer-inner">
     <span>cvefeed · Vulnerability intelligence ranked by real-world exploitation.</span>
-    <nav aria-label="Footer"><a href="/ai-stack#method">Methodology</a><a href="/docs">Docs</a><a href="/docs/api">API reference</a><a href="/mcp">MCP</a><a href="/pricing">Pricing</a><a href="/llms.txt">llms.txt</a><a href="/earn">Get paid for research</a><a href="/about">About</a><a href="/about#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/security">Security</a><a href="https://github.com/d0gra/CVEfeed" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Elsewhere"><a href="/healthz">Status</a><a href="/.well-known/security.txt">security.txt</a><a href="${REPO_URL}" rel="noopener">GitHub</a></nav>
   </div>
 </footer>`;
 }

@@ -10,6 +10,7 @@ export { termsPage } from './legal.js';
 export { privacyPage } from './privacy.js';
 export { pricingPage } from './pricing.js';
 export { aboutPage } from './about.js';
+export { platformPage, enterprisePage, solutionsIndexPage, solutionPage, solutionById, integrationsPage, trustPage, comparePage, changelogPage, contactPage, MARKETING_PATHS } from './marketing.js';
 export { securityPage, securityTxt } from './security.js';
 export { moderatePage } from './moderate.js';
 export { oauthConsentPage } from './oauthConsent.js';

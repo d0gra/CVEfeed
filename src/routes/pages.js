@@ -27,7 +27,8 @@ import { docsPaths, renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
-import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage, pricingPage } from '../pages/index.js';
+import { agentsPage, aboutPage, depsPage, scansPage, earnPage, exploitedPage, homePage, homeMarkdown, hubIndexPage, hubMissingPage, hubPage, oauthConsentPage, slugFor, stackCategoryPage, stackIndexPage, securityPage, securityTxt, termsPage, privacyPage, pricingPage, platformPage, enterprisePage, solutionsIndexPage, solutionPage, solutionById, integrationsPage, trustPage, comparePage, changelogPage, contactPage, MARKETING_PATHS } from '../pages/index.js';
+import { supportedEcosystems } from '../pages/home.js';
 
 const router = Router();
 
@@ -535,8 +536,29 @@ router.get(['/.well-known/security.txt', '/security.txt'], (req, res) => {
     .send(securityTxt(originFor(req)));
 });
 
-// Contact lives on the About page; the old-style address leads there.
-router.get('/contact', (_req, res) => res.redirect(301, '/about#contact'));
+// The marketing pages: static apart from the origin, so each is one render.
+const MARKETING = {
+  '/platform': platformPage,
+  '/enterprise': enterprisePage,
+  '/solutions': solutionsIndexPage,
+  '/integrations': (ctx) => integrationsPage({ ...ctx, ecosystems: supportedEcosystems() }),
+  '/trust': trustPage,
+  '/compare': comparePage,
+  '/changelog': changelogPage,
+  '/contact': contactPage,
+};
+for (const [path, render] of Object.entries(MARKETING)) {
+  router.get(path, (req, res) => {
+    const origin = originFor(req);
+    html(res, render({ origin, canonical: `${origin}${path}`, assetVersion }));
+  });
+}
+router.get('/solutions/:id', (req, res, next) => {
+  const solution = solutionById(req.params.id);
+  if (!solution) return next();
+  const origin = originFor(req);
+  html(res, solutionPage(solution, { origin, canonical: `${origin}/solutions/${solution.id}`, assetVersion }));
+});
 
 /**
  * The MCP Server Card (SEP-1649). Public and cacheable: it describes the
@@ -652,6 +674,7 @@ router.get('/sitemap.xml', async (req, res, next) => {
       { loc: `${origin}/mcp`, priority: '0.8', changefreq: 'weekly' },
       ...docsPaths({ origin, mcp: '' }).map((path) => ({ loc: `${origin}${path}`, priority: path === '/docs' ? '0.8' : '0.6', changefreq: 'weekly' })),
       { loc: `${origin}/pricing`, priority: '0.7', changefreq: 'monthly' },
+      ...MARKETING_PATHS.map((path) => ({ loc: `${origin}${path}`, priority: path === '/changelog' ? '0.6' : '0.7', changefreq: path === '/changelog' ? 'weekly' : 'monthly' })),
       { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
       { loc: `${origin}/privacy`, priority: '0.3', changefreq: 'yearly' },
