@@ -481,6 +481,31 @@ function aside(item, id, origin, { canSubmit = false } = {}) {
 }
 
 /**
+ * What the record affects, short enough for a title: people search for the
+ * product as often as for the ID. '' when no source names one, or the name is
+ * too long to leave room for the rest.
+ */
+function subjectOf(item) {
+  const clean = (v) => {
+    const s = String(v ?? '').replace(/\s+/g, ' ').trim();
+    return /^(n\/?a|unknown|unspecified|\*|-|multiple [a-z]+)$/i.test(s) ? '' : s;
+  };
+  const vendor = clean(item.vendor ?? item.vendors?.[0]);
+  const product = clean(item.product ?? item.products?.[0]);
+  const first = (s) => s.toLowerCase().split(/[\s_-]/)[0];
+  // "FlowiseAI Flowise" and "Apache Software Foundation Apache Syncope" say it twice.
+  const repeats = vendor && product && (vendor.toLowerCase().startsWith(first(product)) || first(vendor) === first(product));
+  const names = [
+    product && vendor && !repeats ? `${vendor} ${product}` : '',
+    product,
+    clean(item.packages?.[0]?.name),
+    clean(item.stack?.subjects?.[0]),
+    vendor,
+  ];
+  return names.find((n) => n && n.length <= 32) ?? '';
+}
+
+/**
  * The headline, chosen by what the page can actually answer.
  *
  * "CVE-X exploit" and "CVE-X PoC" are what people type, and a page carrying a
@@ -493,17 +518,19 @@ function aside(item, id, origin, { canSubmit = false } = {}) {
  * accurate is that the pages which do rank are the ones that answer the
  * query.
  */
-function headlineFor(item, id) {
+export function headlineFor(item, id) {
+  const name = subjectOf(item);
+  const lead = name ? `${id} ${name}` : id;
   const x = item.exploitation;
   const has = (kind) => x?.[kind] === true;
 
-  if (item.exploited) return `${id} — actively exploited in the wild`;
-  if (has('weaponized')) return `${id} — Metasploit module and public exploit`;
-  if (has('publicExploit')) return `${id} — public exploit available`;
-  if (has('publicPoc')) return `${id} — proof of concept and exploit details`;
-  if (has('scannable')) return `${id} — detection template and advisory`;
-  if (item.score != null) return `${id} — CVSS ${item.score} ${severityWord(item).toLowerCase()} advisory`;
-  return `${id} — advisory, affected versions and detection`;
+  if (item.exploited) return `${lead} — actively exploited in the wild`;
+  if (has('weaponized')) return `${lead} — Metasploit module and public exploit`;
+  if (has('publicExploit')) return `${lead} — public exploit available`;
+  if (has('publicPoc')) return `${lead} — proof of concept and exploit details`;
+  if (has('scannable')) return `${lead} — detection template and advisory`;
+  if (item.score != null) return `${lead} — CVSS ${item.score} ${severityWord(item).toLowerCase()} advisory`;
+  return `${lead} — advisory, affected versions and detection`;
 }
 
 /**
@@ -693,6 +720,7 @@ export function cvePage({ item, id, origin, canonical, lookedUp, assetVersion, p
     body,
     current: '/feed',
     assetVersion,
+    article: { published: item.published, modified: item.modified },
     jsonLd: [
       article,
       faqFor(item, id, pocRepos, communityPocs),

@@ -299,6 +299,27 @@ try {
     `packages=${vocab.packages.length} vendors=${vocab.vendors.length}`,
   );
 
+  // --- the sitemap ---
+  // In months of their own, so nothing above is counted here.
+  await store.upsertRecords([
+    record({ cveId: 'CVE-2019-1001', published: '2019-03-31T23:59:59.000Z', modified: '2020-05-05T00:00:00.000Z' }),
+    record({ cveId: 'CVE-2019-1002', published: '2019-04-01T00:00:00.000Z' }),
+    record({ cveId: 'CVE-2019-1003', published: '2019-03-02T00:00:00.000Z', outsideWindow: true }),
+    record({ cveId: 'CVE-2019-1004', published: '2019-03-01T00:00:00.000Z', modified: '2019-06-01T00:00:00.000Z', outsideWindow: true, exploited: true }),
+  ]);
+  const march = (await store.sitemapRecords('2019-03')).map((r) => r.cveId);
+  check(
+    'a sitemap month holds its own records, and old ones only when exploited',
+    march.join() === 'CVE-2019-1001,CVE-2019-1004',
+    march.join(),
+  );
+  const months = await store.sitemapMonths();
+  check(
+    'the sitemap index lists each month with its latest change',
+    months.find((m) => m.month === '2019-03')?.modified.startsWith('2020-05-05') && months.some((m) => m.month === '2019-04'),
+    JSON.stringify(months),
+  );
+
 } finally {
   const db = await getDb();
   await db?.dropDatabase().catch(() => {});

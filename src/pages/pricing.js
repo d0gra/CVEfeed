@@ -6,7 +6,7 @@
  * Enterprise has no list price: "Talk to sales" opens a Cal.com booking over
  * the page (public/assets/cal.js) and falls back to the booking page itself.
  */
-import { escapeHtml, layout, ICON_CHECK } from './layout.js';
+import { breadcrumbJsonLd, escapeHtml, faqJsonLd, layout, ICON_CHECK } from './layout.js';
 
 /** The Cal.com event the Enterprise button books. */
 export const CAL_LINK = 'cve.zerocrew.in/30min';
@@ -52,7 +52,7 @@ const list = (items) =>
     .map(([t, d]) => `<li>${ICON_CHECK}<div><strong>${escapeHtml(t)}</strong>${d ? `<span>${escapeHtml(d)}</span>` : ''}</div></li>`)
     .join('')}</ul>`;
 
-export function pricingPage({ canonical, assetVersion }) {
+export function pricingPage({ origin, canonical, assetVersion }) {
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
   const body = `<div class="price">
     <header class="price-head">
@@ -84,11 +84,12 @@ export function pricingPage({ canonical, assetVersion }) {
   </div>`;
 
   return layout({
-    title: 'Pricing | cvefeed',
+    title: 'Pricing: Free and Enterprise plans | cvefeed',
     description: 'cvefeed plans: Free, with the exploit-ranked feed, dependency checks and an MCP server, and Enterprise, with limits sized to your volume and direct support.',
     canonical,
     body: body + calScript(v),
     current: '/pricing',
     assetVersion,
+    jsonLd: [breadcrumbJsonLd(origin, [['Home', '/'], ['Pricing', '/pricing']]), faqJsonLd(QUESTIONS)],
   });
 }

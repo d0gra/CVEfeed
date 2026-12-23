@@ -17,10 +17,12 @@ import pages, { agentsPageHandler, assetVersionValue, setAssetVersion } from './
 import { closeMongo, mongoStatus } from './lib/mongo.js';
 import { storeIndexWarnings } from './store/cveStore.js';
 import { missingPage, originFor } from './pages/index.js';
-import { clarityTag } from './pages/layout.js';
+import { clarityTag, escapeHtml, verificationTags } from './pages/layout.js';
+import { feedJsonLd, feedRows } from './pages/feedRows.js';
+import seo from './routes/seo.js';
 import { llmsTxt } from './llms.js';
 import { getFeed, feedCacheStatus, readOnly, refreshFeed, summarizeSourceHealth } from './aggregate.js';
-import { dataAgeMs } from './query.js';
+import { dataAgeMs, queryFeed } from './query.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
@@ -57,8 +59,28 @@ function buildIndexHtml() {
     // request: a relative canonical is legal, but crawlers and link previews
     // only agree on absolute ones.
     .replaceAll('__SITE_URL__', config.siteUrl || '__SITE_URL__')
+    .replace('__VERIFICATION__', verificationTags())
     .replace('__CLARITY__', clarityTag());
 }
+
+/** The rows the default feed opens on (DEFAULTS in public/assets/app.js), or none if they are slow or unavailable. */
+async function openingRows() {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, 2500, []);
+  });
+  const rows = queryFeed({ limit: 50, sort: 'priority', days: 7, fields: 'row', scope: 'window' }).then(
+    (r) => r.items ?? [],
+    () => [],
+  );
+  return Promise.race([rows, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Campaign tags, which say where a visitor came from and nothing about what
+ * they asked for. A link to / carrying only these is a link to the homepage.
+ */
+const TRACKING = /^(utm_\w+|ref|source|via|gclid|gbraid|wbraid|fbclid|msclkid|mc_cid|mc_eid)$/i;
 
 export function createApp() {
   const app = express();
@@ -96,10 +118,21 @@ export function createApp() {
 
   // Built once at boot; a deploy restarts the process and re-stamps it.
   let indexHtml = buildIndexHtml();
-  const sendIndex = (req, res) => {
+  const sendIndex = async (req, res) => {
+    const origin = originFor(req);
+    // A filtered view differs from the default one, so only the bare feed
+    // carries rows; the script fetches the rest.
+    const items = Object.keys(req.query).length ? [] : await openingRows();
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
-    res.send(indexHtml.includes('__SITE_URL__') ? indexHtml.replaceAll('__SITE_URL__', `${req.protocol}://${req.get('host')}`) : indexHtml);
+    // Replacer functions: advisory text can hold "$&", which a replacement
+    // string would expand.
+    res.send(
+      indexHtml
+        .replaceAll('__SITE_URL__', () => escapeHtml(origin))
+        .replace('__FEED_JSONLD__', () => feedJsonLd(items, origin))
+        .replace('__FEED_ROWS__', () => feedRows(items)),
+    );
   };
 
   if (process.env.NODE_ENV !== 'production') {
@@ -119,6 +152,7 @@ export function createApp() {
   app.get('/', (req, res, next) => {
     const qs = req.originalUrl.indexOf('?');
     if (qs === -1 || qs === req.originalUrl.length - 1) return next();
+    if (Object.keys(req.query).every((key) => TRACKING.test(key))) return next();
     res.redirect(301, `/feed${req.originalUrl.slice(qs)}`);
   });
 
@@ -232,12 +266,18 @@ export function createApp() {
   // sees. /cve/:id can fan out to the upstream lookup, so it is worth a cap.
   app.use(pageLimiter);
   app.use(pages);
+  app.use(seo);
 
   // The convention agents look for when handed a bare domain.
   app.get('/llms.txt', (req, res) => {
     res.type('text/plain; charset=utf-8').set('Cache-Control', 'public, max-age=3600').send(llmsTxt(originFor(req)));
   });
 
+  // Crawlers may call the reads /feed needs, but JSON is not a search result.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    next();
+  });
   app.use('/api', apiLimiter, api);
 
   // Microsoft Clarity. The package is an ES module with no build step here, so

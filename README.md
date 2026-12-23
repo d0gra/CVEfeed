@@ -521,7 +521,8 @@ complete without JavaScript:
 | `/ai-stack/:category` | One page per category, listing what is currently disclosed |
 | `/exploited` | Everything CISA has confirmed is being exploited |
 | `/mcp` | The page for agents — served here when a browser asks for HTML, the protocol when an MCP client does |
-| `/robots.txt`, `/sitemap.xml` | Generated from the live feed |
+| `/robots.txt` | Open to crawlers except filtered feed views, private pages and most of `/api` |
+| `/sitemap.xml` | An index of `/sitemap-pages.xml`, `/sitemap-names.xml` (vendors, products, packages) and one `/sitemap-cves-YYYY-MM.xml` per month |
 
 Unknown paths return a real 404. Serving the dashboard for every address would
 answer 200 for anything on the domain, which is an unbounded supply of
@@ -529,7 +530,8 @@ near-duplicate pages for a crawler to find.
 
 Set `SITE_URL` in production: canonical URLs, sitemap entries and Open Graph
 tags need an absolute origin, and behind a TLS-terminating proxy the request's
-own scheme is `http`.
+own scheme is `http`. `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION`
+add the ownership tags those webmaster tools ask for.
 
 ## MCP
 

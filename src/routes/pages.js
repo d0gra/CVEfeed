@@ -8,12 +8,11 @@
 import { Router } from 'express';
 import config from '../config.js';
 import { githubAppConfigured } from '../lib/github/appAuth.js';
-import { getFeed } from '../aggregate.js';
 import { findRecord, queryFeed } from '../query.js';
 import { isBot } from '../lib/bots.js';
 import { isCveId } from '../lookup.js';
 import { STACK_CATEGORIES } from '../stack.js';
-import { hubNames, listIdsForSitemap, recordsForName } from '../store/cveStore.js';
+import { hubNames, recordsForName } from '../store/cveStore.js';
 import { approvedCountsForCves, approvedPocsForCve } from '../store/pocStore.js';
 import { issueChallenge, turnstileSiteKey, usingTurnstile } from '../lib/captcha.js';
 import { originFor } from '../pages/layout.js';
@@ -23,7 +22,7 @@ import { accountPage } from '../pages/account.js';
 import { newProjectPage } from '../pages/onboard.js';
 import { githubPage } from '../pages/github.js';
 import { inventoryPage } from '../pages/inventory.js';
-import { docsPaths, renderDocs } from '../pages/docsSite.js';
+import { renderDocs } from '../pages/docsSite.js';
 import { mcpEndpoint } from '../pages/agents.js';
 import { supabaseConfigured } from '../lib/supabaseAdmin.js';
 import { cvePage, notFoundPage } from '../pages/cve.js';
@@ -244,7 +243,9 @@ router.get('/cve/:id', async (req, res, next) => {
         item: found.item,
         id: cveId,
         origin,
-        canonical,
+        // A GHSA or EUVD address for a record that has a CVE shows the same
+        // page, so it names the CVE's address as the one to index.
+        canonical: `${origin}/cve/${encodeURIComponent(String(cveId).toUpperCase())}`,
         lookedUp: lookedUp?.length ? lookedUp : null,
         assetVersion,
         pocRepos: found.pocRepos ?? [],
@@ -494,7 +495,7 @@ router.get('/earn', (req, res) => {
 
 router.get('/pricing', (req, res) => {
   const origin = originFor(req);
-  html(res, pricingPage({ canonical: `${origin}/pricing`, assetVersion }));
+  html(res, pricingPage({ origin, canonical: `${origin}/pricing`, assetVersion }));
 });
 
 router.get('/terms', (req, res) => {
@@ -586,139 +587,6 @@ router.get('/oauth/consent', (req, res) => {
     );
 });
 
-
-router.get('/robots.txt', (req, res) => {
-  const origin = originFor(req);
-  res
-    .type('text/plain')
-    .set('Cache-Control', 'public, max-age=86400')
-    .send(
-      [
-        'User-agent: *',
-        'Allow: /$',
-        'Allow: /feed$',
-        'Allow: /cve/',
-        'Allow: /ai-stack',
-        'Allow: /exploited',
-        'Allow: /earn',
-        'Allow: /terms',
-        'Allow: /privacy',
-        'Allow: /mcp',
-        'Allow: /dependencies',
-        // The hubs aggregate, so they are the pages worth crawling first.
-        'Allow: /vendor',
-        'Allow: /product',
-        'Allow: /package',
-        'Allow: /llms.txt',
-        'Allow: /about',
-        'Allow: /docs',
-        'Allow: /security',
-        'Allow: /.well-known/security.txt',
-        'Allow: /.well-known/mcp/',
-        '',
-        '# Content Signals (contentsignals.org): search engines may index and show',
-        '# this site, agents may read it to answer a question, and it may not be',
-        '# used to train models.',
-        'Content-Signal: search=yes, ai-input=yes, ai-train=no',
-        '',
-        '# Filtered views are the same records in a different order, and the',
-        '# query space is unbounded. The canonical pages above carry the content.',
-        'Disallow: /*?',
-        'Disallow: /oauth/',
-        'Disallow: /signin',
-        'Disallow: /scans',
-        'Disallow: /api/',
-        '',
-        `Sitemap: ${origin}/sitemap.xml`,
-        '',
-      ].join('\n'),
-    );
-});
-
-router.get('/sitemap.xml', async (req, res, next) => {
-  try {
-    const origin = originFor(req);
-    const feed = await getFeed();
-
-    const urls = [
-      { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
-      { loc: `${origin}/feed`, priority: '0.9', changefreq: 'hourly' },
-      { loc: `${origin}/ai-stack`, priority: '0.9', changefreq: 'daily' },
-      { loc: `${origin}/exploited`, priority: '0.9', changefreq: 'daily' },
-      { loc: `${origin}/dependencies`, priority: '0.9', changefreq: 'weekly' },
-      { loc: `${origin}/vendor`, priority: '0.8', changefreq: 'daily' },
-      { loc: `${origin}/product`, priority: '0.8', changefreq: 'daily' },
-      { loc: `${origin}/package`, priority: '0.8', changefreq: 'daily' },
-      { loc: `${origin}/mcp`, priority: '0.8', changefreq: 'weekly' },
-      ...docsPaths({ origin, mcp: '' }).map((path) => ({ loc: `${origin}${path}`, priority: path === '/docs' ? '0.8' : '0.6', changefreq: 'weekly' })),
-      { loc: `${origin}/pricing`, priority: '0.7', changefreq: 'monthly' },
-      { loc: `${origin}/earn`, priority: '0.7', changefreq: 'monthly' },
-      { loc: `${origin}/terms`, priority: '0.3', changefreq: 'yearly' },
-      { loc: `${origin}/privacy`, priority: '0.3', changefreq: 'yearly' },
-      { loc: `${origin}/security`, priority: '0.3', changefreq: 'yearly' },
-      ...STACK_CATEGORIES.map((c) => ({
-        loc: `${origin}/ai-stack/${c.id}`,
-        priority: '0.7',
-        changefreq: 'daily',
-      })),
-    ];
-
-    // Only records actually in the window: a sitemap should list pages that
-    // exist, not every CVE ever issued. Two records can still resolve to the
-    // same page, so the set is deduplicated rather than merely sorted.
-    // One entry per hub. These aggregate, so they are worth more to a crawler
-    // than any single record and are listed ahead of them.
-    try {
-      const names = await hubNames();
-      for (const [kind, path] of Object.entries(HUB_PATHS)) {
-        for (const entry of names?.[`${kind}s`] ?? []) {
-          urls.push({
-            loc: `${origin}/${path}/${slugFor(entry.value)}`,
-            priority: '0.7',
-            changefreq: 'daily',
-            lastmod: String(entry.modified ?? '').slice(0, 10) || undefined,
-          });
-        }
-      }
-    } catch {
-      // A sitemap without hubs is still a valid sitemap.
-    }
-
-    const seen = new Set(urls.map((u) => u.loc));
-    const records = feed.value.stored
-      ? await listIdsForSitemap(5000)
-      : [...feed.value.items].sort(byNewest).slice(0, 5000);
-
-    for (const item of records) {
-      const id = item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
-      if (!id) continue;
-      const loc = `${origin}/cve/${encodeURIComponent(String(id).toUpperCase())}`;
-      if (seen.has(loc)) continue;
-      seen.add(loc);
-      urls.push({
-        loc,
-        lastmod: (item.modified ?? item.published ?? '').slice(0, 10) || undefined,
-        priority: item.exploited ? '0.8' : '0.6',
-        changefreq: 'weekly',
-      });
-    }
-
-    const body = urls
-      .map(
-        (u) =>
-          `<url><loc>${u.loc}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}` +
-          `<changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`,
-      )
-      .join('');
-
-    res
-      .type('application/xml')
-      .set('Cache-Control', 'public, max-age=3600')
-      .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}</urlset>`);
-  } catch (error) {
-    next(error);
-  }
-});
 
 /** Old-style query links people may already have shared. */
 router.get('/cve', (req, res) => {

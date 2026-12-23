@@ -9,6 +9,7 @@
 <meta name="description" content="Every new CVE, ranked by evidence that someone can exploit it: attacks in the wild, Metasploit modules, public PoC code and federal deadlines.">
 <link rel="canonical" href="__SITE_URL__/feed">
 <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
+__VERIFICATION__
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="cvefeed">
 <meta property="og:title" content="Live CVE feed ranked by exploitation | cvefeed">
@@ -30,6 +31,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/assets/styles.css?v=__ASSET_VERSION__">
+__FEED_JSONLD__
 </head>
 <body>
 <a class="skip" href="#results">Skip to results</a>
@@ -240,7 +242,7 @@
             <th class="c-check"><input type="checkbox" id="check-all" aria-label="Select every row on this page"></th>
             <th>Score</th><th>Vulnerability</th><th>Exploit</th><th class="c-deadline">Deadline</th><th class="c-date">Published</th>
           </tr></thead>
-          <tbody id="feed"></tbody>
+          <tbody id="feed">__FEED_ROWS__</tbody>
         </table>
       </div>
 

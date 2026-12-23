@@ -171,6 +171,10 @@ const config = {
   // always offered as the contact route. Validated loosely so a typo cannot
   // put something that is not an address into structured data.
   contactEmail: /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(process.env.CONTACT_EMAIL || '') ? process.env.CONTACT_EMAIL : '',
+  // Search Console and Bing Webmaster Tools ownership tokens, written into a
+  // meta tag on every page. Not secrets. Anything not token-shaped is ignored.
+  googleSiteVerification: /^[\w-]{10,100}$/.test(process.env.GOOGLE_SITE_VERIFICATION || '') ? process.env.GOOGLE_SITE_VERIFICATION : '',
+  bingSiteVerification: /^[\w-]{10,100}$/.test(process.env.BING_SITE_VERIFICATION || '') ? process.env.BING_SITE_VERIFICATION : '',
   refreshToken: process.env.REFRESH_TOKEN || '',
   // Microsoft Clarity project ID (heatmaps and session recordings). Unset
   // means no Clarity tag on any page. IDs are short alphanumeric strings;

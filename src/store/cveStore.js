@@ -1010,17 +1010,43 @@ async function aggregateHubNames({ min = 2, limit = 400 } = {}) {
   };
 }
 
-/** Identifiers only, for the sitemap: the documents themselves are not needed. */
-export async function listIdsForSitemap(limit = 5000) {
+/**
+ * What the sitemap lists: the browsable window, plus everything known to be
+ * exploited however old it is. Records that exist only because somebody
+ * looked them up are left out.
+ */
+const IN_SITEMAP = { $or: [{ outsideWindow: { $ne: true } }, { exploited: true }] };
+
+/** The months with something to list, and when each last changed. One scan, so cached. */
+export const sitemapMonths = () =>
+  cached(
+    `sitemap-months-${config.mongoDb}`,
+    async () => {
+      const col = await collection();
+      if (!col) return [];
+      const rows = await col
+        .aggregate([
+          { $match: { ...IN_SITEMAP, published: { $type: 'string' } } },
+          { $group: { _id: { $substrCP: ['$published', 0, 7] }, modified: { $max: '$modified' } } },
+          { $sort: { _id: 1 } },
+        ])
+        .toArray();
+      return rows.map((r) => ({ month: r._id, modified: r.modified }));
+    },
+    { ttlMs: HUB_NAMES_TTL_MS },
+  ).then((entry) => entry.value);
+
+/** One month's records ("2026-12"), newest first. 50,000 is the protocol's cap on a file. */
+export async function sitemapRecords(month) {
   const col = await collection();
   if (!col) return [];
   return col
     .find(
-      { outsideWindow: { $ne: true } },
-      { projection: { _id: 0, cveId: 1, ghsaId: 1, advisoryId: 1, modified: 1, published: 1, exploited: 1 } },
+      { ...IN_SITEMAP, published: { $gte: month, $lt: `${month}~` } },
+      { projection: { _id: 0, cveId: 1, ghsaId: 1, advisoryId: 1, id: 1, modified: 1, published: 1 } },
     )
     .sort({ published: -1 })
-    .limit(limit)
+    .limit(50_000)
     .toArray();
 }
 
@@ -1051,7 +1077,8 @@ export default {
   aggregateSuggestionVocabulary,
   recordsForName,
   hubNames,
-  listIdsForSitemap,
+  sitemapMonths,
+  sitemapRecords,
   storeReady,
   storeCounts,
 };

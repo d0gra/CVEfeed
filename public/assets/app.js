@@ -944,7 +944,8 @@ async function load({ showSkeletons = false } = {}) {
     }
   } catch (error) {
     if (error.name === 'AbortError') return;
-    dom.feed.innerHTML = '';
+    // Rows the server sent are real; a failed refresh is no reason to blank them.
+    if (!dom.feed.querySelector('[data-server-row]')) dom.feed.innerHTML = '';
     dom.empty.hidden = true;
     dom.pager.innerHTML = '';
     dom.notices.innerHTML = `<div class="notice" data-kind="error">${escapeHtml(error.message)}. The upstream registers may be rate-limiting; it will retry.</div>`;
@@ -1110,10 +1111,13 @@ async function loadStackFacets() {
 
 readUrl();
 renderControls();
-dom.feed.innerHTML = skeletonRows();
+// The bare feed arrives with its rows already in the page; keep them up until
+// the live ones land.
+const hasServerRows = Boolean(dom.feed.querySelector('[data-server-row]'));
+if (!hasServerRows) dom.feed.innerHTML = skeletonRows();
 await loadStackFacets();
 renderFilters(null);
-load({ showSkeletons: true });
+load({ showSkeletons: !hasServerRows });
 loadDeadlines();
 
 setInterval(() => {
