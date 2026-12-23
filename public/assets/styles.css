@@ -842,17 +842,3 @@ dialog.decide .in { width: 100%; }
   .mine-select { max-width: none; flex: 1; }
   .aff-via { display: block; flex-basis: 100%; }
 }
-
-/* Alerts card on /account */
-.acct-alerts { margin-top: 16px; }
-.acct-alerts .ws-note { margin: 6px 0 12px; }
-.alert-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
-.alert-form .in { min-width: 0; }
-.alert-form select.in { width: auto; flex: 0 0 auto; }
-.acct-alerts { margin-top: 0; }
-.account-page[data-view="alerts"] .acct-alerts { margin-top: 4px; }
-.alert-form #alerts-url { flex: 1 1 280px; }
-.alert-form #alerts-name { flex: 0 1 180px; }
-.alert-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
-#alerts-rows td.r { white-space: nowrap; }
-#alerts-rows td.r .btn2 { margin-left: 6px; }

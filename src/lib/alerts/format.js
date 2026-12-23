@@ -29,6 +29,16 @@ export function ordered(events) {
 const advisoryUrl = (origin, id) => `${origin}/cve/${encodeURIComponent(id)}`;
 const clip = (text, n) => (String(text ?? '').length > n ? `${String(text).slice(0, n - 1)}…` : String(text ?? ''));
 
+/** The first line: how many, and how many of them are being exploited. */
+function headingFor(list, test) {
+  if (test) return 'CVEfeed test alert: this channel is set up.';
+  const n = list.length;
+  const exploited = list.filter((e) => e.signals.includes('kev_added') || e.signals.includes('ssvc_active')).length;
+  if (exploited === n) return `Exploited in the wild: ${n} of your findings`;
+  const all = `${n} finding${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} a look`;
+  return exploited ? `${all}, ${exploited} exploited in the wild` : all;
+}
+
 function facts(e) {
   return [
     e.severity && e.severity !== 'none' ? `${e.severity}${e.cvss != null ? ` ${Number(e.cvss).toFixed(1)}` : ''}` : null,
@@ -77,13 +87,13 @@ export function webhookPayload(events, { origin, account, test = false, now = ne
 // escaping them also stops <!channel>, <@user> and <url|text> injection.
 const slackEscape = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function slackPayload(events, { origin, test = false }) {
+export function slackPayload(events, { origin, test = false, mention = false }) {
   const list = ordered(events);
   const shown = list.slice(0, MAX_ITEMS);
-  const heading = test
-    ? 'CVEfeed test alert: this channel is set up.'
-    : `${list.length} finding${list.length === 1 ? '' : 's'} need${list.length === 1 ? 's' : ''} a look`;
+  const heading = headingFor(list, test);
   const blocks = [{ type: 'header', text: { type: 'plain_text', text: clip(heading, 150), emoji: false } }];
+  // The one mention this ever sends, and only where a rule asks for it.
+  if (mention) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '<!here>' } });
   for (const e of shown) {
     blocks.push({
       type: 'section',
@@ -116,9 +126,7 @@ const teamsEscape = (text) => String(text ?? '').replace(/([\\[\]()*_`>#])/g, '\
 export function teamsPayload(events, { origin, test = false }) {
   const list = ordered(events);
   const shown = list.slice(0, MAX_ITEMS);
-  const heading = test
-    ? 'CVEfeed test alert: this channel is set up.'
-    : `${list.length} finding${list.length === 1 ? '' : 's'} need${list.length === 1 ? 's' : ''} a look`;
+  const heading = headingFor(list, test);
   const body = [{ type: 'TextBlock', text: heading, weight: 'Bolder', size: 'Medium', wrap: true }];
   for (const e of shown) {
     body.push({
@@ -155,8 +163,8 @@ export function payloadFor(kind, events, options) {
   return webhookPayload(events, options);
 }
 
-/** A believable event for "Send test". */
-export const sampleEvent = () => ({
+/** A believable event for "Send test" and the preview, raised by one signal. */
+export const sampleEvent = (signal = 'kev_added') => ({
   project: 'example-project',
   advisory: 'CVE-2021-44228',
   ecosystem: 'Maven',
@@ -164,7 +172,7 @@ export const sampleEvent = () => ({
   version: '2.14.1',
   rel: 'direct',
   fixedBy: '2.17.1',
-  signals: ['kev_added'],
+  signals: [signal],
   title: 'Apache Log4j2 JNDI features do not protect against attacker controlled LDAP endpoints',
   severity: 'critical',
   cvss: 10,
@@ -173,6 +181,7 @@ export const sampleEvent = () => ({
   kev: true,
   ssvc: { exploitation: 'active', automatable: 'yes', technicalImpact: 'total' },
   maturity: 'weaponized',
+  ...(signal === 'decision_expiring' ? { decision: { status: 'risk_accepted', expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString() } } : {}),
 });
 
 export default { payloadFor, slackPayload, teamsPayload, webhookPayload, ordered, sampleEvent, MAX_ITEMS };

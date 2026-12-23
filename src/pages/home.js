@@ -9,6 +9,7 @@
  * the feed when the page is rendered; nothing is invented.
  */
 import { escapeHtml, layout, organizationJsonLd, websiteJsonLd } from './layout.js';
+import { HOOK_MARK, SLACK_MARK, TEAMS_MARK } from './brandIcons.js';
 import { copyButton, deadlineHtml, exploitPills, fmt, rowData, scoreCell, shortDate, vulnCell } from './rows.js';
 import { mcpEndpoint, TOOLS } from './agents.js';
 import { CLIENT_REPO } from './workspace.js';
@@ -27,12 +28,6 @@ const LOGOS = [
 
 /* ---------- watch and alert ---------- */
 
-// Integration marks. Slack's is its published four-colour mark; Teams and the
-// webhook get plain drawn badges rather than a copied logo file. They say
-// where an alert can go, nothing more.
-const SLACK_MARK = `<svg viewBox="0 0 54 54" width="20" height="20" aria-hidden="true"><path fill="#36C5F0" d="M19.712.133a5.381 5.381 0 0 0-5.376 5.387 5.381 5.381 0 0 0 5.376 5.386h5.376V5.52A5.381 5.381 0 0 0 19.712.133m0 14.365H5.376A5.381 5.381 0 0 0 0 19.884a5.381 5.381 0 0 0 5.376 5.387h14.336a5.381 5.381 0 0 0 5.376-5.387 5.381 5.381 0 0 0-5.376-5.386"/><path fill="#2EB67D" d="M53.76 19.884a5.381 5.381 0 0 0-5.376-5.386 5.381 5.381 0 0 0-5.376 5.386v5.387h5.376a5.381 5.381 0 0 0 5.376-5.387m-14.336 0V5.52A5.381 5.381 0 0 0 34.048.133a5.381 5.381 0 0 0-5.376 5.387v14.364a5.381 5.381 0 0 0 5.376 5.387 5.381 5.381 0 0 0 5.376-5.387"/><path fill="#ECB22E" d="M34.048 54a5.381 5.381 0 0 0 5.376-5.387 5.381 5.381 0 0 0-5.376-5.386h-5.376v5.386A5.381 5.381 0 0 0 34.048 54m0-14.365h14.336a5.381 5.381 0 0 0 5.376-5.386 5.381 5.381 0 0 0-5.376-5.387H34.048a5.381 5.381 0 0 0-5.376 5.387 5.381 5.381 0 0 0 5.376 5.386"/><path fill="#E01E5A" d="M0 34.249a5.381 5.381 0 0 0 5.376 5.386 5.381 5.381 0 0 0 5.376-5.386v-5.387H5.376A5.381 5.381 0 0 0 0 34.25m14.336-.001v14.364A5.381 5.381 0 0 0 19.712 54a5.381 5.381 0 0 0 5.376-5.387V34.25a5.381 5.381 0 0 0-5.376-5.387 5.381 5.381 0 0 0-5.376 5.387"/></svg>`;
-const TEAMS_MARK = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="18.2" cy="6.2" r="2.6" fill="#7B83EB"/><rect x="13.5" y="9.6" width="9.5" height="8.6" rx="2.6" fill="#7B83EB"/><circle cx="11.6" cy="4.6" r="3.2" fill="#5059C9"/><rect x="1" y="6.4" width="13.6" height="13.6" rx="2.4" fill="#4B53BC"/><path d="M4.4 9.8h6.8v1.9H8.8v6.1H6.8v-6.1H4.4z" fill="#fff"/></svg>`;
-const HOOK_MARK = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1C2130"/><g fill="none" stroke="#9DB4FF" stroke-width="1.8" stroke-linecap="round"><path d="M9.2 8.6a3.1 3.1 0 1 1 4.4 2.8l2.6 4.5"/><path d="M7.9 17.6a3.1 3.1 0 1 1 0-4.6h5.3"/><path d="M16.2 18.6a3.1 3.1 0 1 1 1.8-5.3"/></g></svg>`;
 const GH_SMALL = `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="${BRAND_PATHS.github}"/></svg>`;
 
 /** The packages in the example project; one of them is about to go bad. */

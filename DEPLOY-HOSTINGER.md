@@ -171,6 +171,9 @@ cron cannot see the panel's variables, so each job reads `.cvefeed.env`.
   stops two runs overlapping. It needs three more lines in `.cvefeed.env`:
   `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `ALERT_SECRET_KEY`, the same
   values as in the panel.
+  Alert rules need `db/migrations/20261223100000_alert_rules.sql` applied to
+  the Supabase project **before** the server that uses them is deployed;
+  without it `/account/alerts` says alerts are not available and the job fails.
 
 **CVE.org backfill, once.** The hourly job only sees the List's last 30 days
 of changes. To give older CVEs their record, add a temporary job:

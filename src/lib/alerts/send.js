@@ -206,7 +206,7 @@ export async function deliver(channel, payload, { send = post, resolve = lookup,
     // host is whatever the account typed, so it is checked here, every time.
     pin = channel.kind === 'webhook' ? await resolvePublic(new URL(url).hostname, { resolve }) : undefined;
   } catch (error) {
-    return { ok: false, error: error.message, attempts: 0 };
+    return { ok: false, error: error.code === 'ENOTFOUND' ? 'The host does not resolve.' : error.message, attempts: 0 };
   }
 
   let last = {};

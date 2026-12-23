@@ -46,6 +46,11 @@ import {
   updateChannel,
   deleteChannel,
   listDeliveries,
+  deliveryTotals,
+  listRules,
+  saveRule,
+  alertsPausedAt,
+  setAlertsPaused,
   scanResults,
   setDepSettings,
   supabaseConfigured,
@@ -58,7 +63,8 @@ import { forgetInventorySetting } from '../lib/inventorySetting.js';
 import { latestLists, myFeed, forgetMyFeed } from '../lib/myFeed.js';
 import { fromRow, toOpenVex, validateDecision } from '../lib/decisions.js';
 import { alertsConfigured, checkChannelUrl, encrypt, newSecret, urlHint } from '../lib/alerts/send.js';
-import { sendTest } from '../lib/alerts/run.js';
+import { preview, sendTest, sendTrial } from '../lib/alerts/run.js';
+import { SIGNALS, changeRule, publicRule, rulesFrom, toRow } from '../lib/alerts/rules.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -434,7 +440,6 @@ router.get('/api/decisions/export', requireUser, async (req, res) => {
 
 const MAX_CHANNELS = 10;
 const CHANNEL_KINDS = ['webhook', 'slack', 'teams'];
-const MIN_SEVERITIES = ['critical', 'high', 'medium', 'low', 'none'];
 
 function alertError(res, error) {
   const missing = error?.code === '42P01' || error?.code === 'PGRST205' || /alert_|account_plans/.test(error?.message ?? '');
@@ -457,20 +462,70 @@ async function requireEnterprise(req, res, next) {
   }
 }
 
-/** Your plan, channels and recent deliveries, for the account page. */
+/** Everything the Alerts page shows: plan, rules, channels, and how sending has gone. */
 router.get('/api/alerts', requireUser, async (req, res) => {
   try {
     const owner = req.user.userId;
-    const [plan, channels, deliveries] = await Promise.all([getPlan(owner), listChannels(owner), listDeliveries(owner)]);
-    res.set('Cache-Control', 'no-store').json({ plan, configured: alertsConfigured(), channels, deliveries });
+    const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const [plan, channels, deliveries, week, rows, pausedAt] = await Promise.all([
+      getPlan(owner),
+      listChannels(owner),
+      listDeliveries(owner, { limit: 100 }),
+      deliveryTotals(owner, weekAgo),
+      listRules(owner),
+      alertsPausedAt(owner),
+    ]);
+    const rules = Object.fromEntries(Object.entries(rulesFrom(rows)).map(([signal, rule]) => [signal, publicRule(rule)]));
+    res.set('Cache-Control', 'no-store').json({ plan, configured: alertsConfigured(), maxChannels: MAX_CHANNELS, pausedAt, rules, channels, deliveries, week });
   } catch (error) {
     alertError(res, error);
   }
 });
 
+/** Pause or resume everything: { paused }. Pausing is allowed on any plan. */
+router.put('/api/alerts/paused', requireUser, async (req, res) => {
+  const paused = req.body?.paused;
+  if (typeof paused !== 'boolean') return res.status(400).json({ error: 'Send { "paused": true } or false.' });
+  try {
+    res.set('Cache-Control', 'no-store').json({ pausedAt: await setAlertsPaused(req.user.userId, paused) });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** Change one rule; only the settings given change. See lib/alerts/rules.js. */
+router.patch('/api/alerts/rules/:signal', requireUser, requireEnterprise, async (req, res) => {
+  const { signal } = req.params;
+  if (!SIGNALS.includes(signal)) return res.status(404).json({ error: 'There is no alert rule with that name.' });
+  try {
+    const owner = req.user.userId;
+    const changed = changeRule(signal, rulesFrom(await listRules(owner))[signal], req.body);
+    if (!changed.ok) return res.status(400).json({ error: changed.error, code: 'rule_invalid' });
+    await saveRule(owner, toRow(signal, changed.rule));
+    res.set('Cache-Control', 'no-store').json({ rule: publicRule(changed.rule) });
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** What a channel of each kind would receive for ?signal=, on a sample finding. */
+router.get('/api/alerts/preview', requireUser, (req, res) => {
+  const signal = SIGNALS.includes(req.query.signal) ? req.query.signal : 'kev_added';
+  res.set('Cache-Control', 'no-store').json(preview(req.user.userId, { signal, mention: req.query.mention === '1' }));
+});
+
+/** null for every signal, a clean list, or undefined when it is neither. */
+function readSignals(value) {
+  if (value === null) return null;
+  if (!Array.isArray(value) || !value.every((s) => SIGNALS.includes(s))) return undefined;
+  const picked = SIGNALS.filter((s) => value.includes(s));
+  return picked.length === SIGNALS.length ? null : picked;
+}
+
 /**
- * Add a channel: { kind: webhook|slack|teams, name, url, minSeverity?,
- * onlyExploited? }. A webhook gets a signing secret, returned once, here.
+ * Add a channel: { kind: webhook|slack|teams, name, url, signals? }, signals
+ * being the rules sent to it, all of them when left out. A webhook gets a
+ * signing secret, returned once, here.
  */
 router.post('/api/alerts/channels', requireUser, requireEnterprise, async (req, res) => {
   const b = req.body ?? {};
@@ -481,7 +536,8 @@ router.post('/api/alerts/channels', requireUser, requireEnterprise, async (req, 
   const url = typeof b.url === 'string' ? b.url.trim() : '';
   const allowed = checkChannelUrl(kind, url);
   if (!allowed.ok) return res.status(400).json({ error: allowed.error, code: 'channel_url_invalid' });
-  const minSeverity = MIN_SEVERITIES.includes(b.minSeverity) ? b.minSeverity : 'high';
+  const signals = readSignals(b.signals ?? null);
+  if (signals === undefined) return res.status(400).json({ error: 'signals must be a list of alert rules.', code: 'channel_invalid' });
   try {
     if ((await listChannels(req.user.userId)).length >= MAX_CHANNELS) {
       return res.status(409).json({ error: `At most ${MAX_CHANNELS} channels per account.`, code: 'channel_limit' });
@@ -493,33 +549,44 @@ router.post('/api/alerts/channels', requireUser, requireEnterprise, async (req, 
       url_enc: encrypt(url),
       url_hint: urlHint(url),
       secret_enc: secret ? encrypt(secret) : null,
-      min_severity: minSeverity,
-      only_exploited: b.onlyExploited === true,
+      signals,
     });
-    const { url_enc: _u, secret_enc: _s, owner: _o, ...shown } = row ?? {};
+    const { url_enc: _u, secret_enc: _s, owner: _o, min_severity: _m, only_exploited: _e, ...shown } = row ?? {};
     res.set('Cache-Control', 'no-store').status(201).json({ channel: shown, ...(secret ? { secret } : {}) });
   } catch (error) {
     alertError(res, error);
   }
 });
 
-/** Change a channel: { enabled?, name?, minSeverity?, onlyExploited? }. */
+/** Change a channel: { enabled?, name?, url?, signals? }. */
 router.patch('/api/alerts/channels/:id', requireUser, async (req, res) => {
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
   const b = req.body ?? {};
+  const owner = req.user.userId;
+  const signals = 'signals' in b ? readSignals(b.signals) : undefined;
+  if ('signals' in b && signals === undefined) return res.status(400).json({ error: 'signals must be a list of alert rules.', code: 'channel_invalid' });
   const patch = {
     ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled, ...(b.enabled ? { failures: 0 } : {}) } : {}),
     ...(typeof b.name === 'string' && b.name.trim() ? { name: b.name.trim().slice(0, 80) } : {}),
-    ...(MIN_SEVERITIES.includes(b.minSeverity) ? { min_severity: b.minSeverity } : {}),
-    ...(typeof b.onlyExploited === 'boolean' ? { only_exploited: b.onlyExploited } : {}),
+    ...(signals !== undefined ? { signals } : {}),
   };
-  if (!Object.keys(patch).length) return res.status(400).json({ error: 'Nothing to change.' });
+  const url = typeof b.url === 'string' ? b.url.trim() : '';
+  if (!Object.keys(patch).length && !url) return res.status(400).json({ error: 'Nothing to change.' });
   try {
-    // Switching a channel back on is an Enterprise action like adding one.
-    if (patch.enabled === true && (await getPlan(req.user.userId)) !== 'enterprise') {
+    // Anything that could make a channel receive more is an Enterprise action
+    // like adding one. Turning it off or renaming it is not.
+    if ((patch.enabled === true || signals !== undefined || url) && (await getPlan(owner)) !== 'enterprise') {
       return res.status(402).json({ error: 'Alerts are part of Enterprise.', code: 'enterprise_required', upgrade: '/pricing' });
     }
-    const row = await updateChannel(req.user.userId, req.params.id, patch);
+    if (url) {
+      if (!alertsConfigured()) return res.status(503).json({ error: 'Alerts are not configured on this host.', code: 'alerts_unconfigured' });
+      const channel = (await listChannels(owner)).find((c) => c.id === req.params.id);
+      if (!channel) return res.status(404).json({ error: 'No channel with that id.' });
+      const allowed = checkChannelUrl(channel.kind, url);
+      if (!allowed.ok) return res.status(400).json({ error: allowed.error, code: 'channel_url_invalid' });
+      Object.assign(patch, { url_enc: encrypt(url), url_hint: urlHint(url), failures: 0, last_error: null });
+    }
+    const row = await updateChannel(owner, req.params.id, patch);
     if (!row) return res.status(404).json({ error: 'No channel with that id.' });
     res.set('Cache-Control', 'no-store').json({ channel: row });
   } catch (error) {
@@ -538,11 +605,32 @@ router.delete('/api/alerts/channels/:id', requireUser, async (req, res) => {
   }
 });
 
-/** Send one sample finding to a channel, now. */
-router.post('/api/alerts/channels/:id/test', requireUser, requireEnterprise, async (req, res) => {
-  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
+// A test makes this server post somewhere on request, so it is counted apart.
+const testLimiter = createLimiter({ windowMs: 60_000, max: 10, keyFor: accountKey });
+
+/**
+ * Try a Slack or Teams URL before saving it: { kind, url }. Only those two:
+ * their hosts are fixed, and a webhook has no signing secret until it is saved.
+ */
+router.post('/api/alerts/test', requireUser, requireEnterprise, testLimiter, async (req, res) => {
+  const kind = ['slack', 'teams'].includes(req.body?.kind) ? req.body.kind : null;
+  if (!kind) return res.status(400).json({ error: 'Save a webhook before testing it.', code: 'channel_invalid' });
+  const url = typeof req.body.url === 'string' ? req.body.url.trim() : '';
+  const allowed = checkChannelUrl(kind, url);
+  if (!allowed.ok) return res.status(400).json({ error: allowed.error, code: 'channel_url_invalid' });
   try {
-    const result = await sendTest(req.user.userId, req.params.id);
+    res.set('Cache-Control', 'no-store').json(await sendTrial(req.user.userId, { kind, url }));
+  } catch (error) {
+    alertError(res, error);
+  }
+});
+
+/** Send one sample finding to a channel, now: { signal? }. */
+router.post('/api/alerts/channels/:id/test', requireUser, requireEnterprise, testLimiter, async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'No channel with that id.' });
+  const signal = SIGNALS.includes(req.body?.signal) ? req.body.signal : undefined;
+  try {
+    const result = await sendTest(req.user.userId, req.params.id, { signal });
     if (!result) return res.status(404).json({ error: 'No channel with that id.' });
     res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {

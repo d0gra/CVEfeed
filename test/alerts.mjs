@@ -17,7 +17,8 @@ process.env.DISK_CACHE_DIR = (await import('node:fs')).mkdtempSync(
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 
-const { diffSignals, forChannel, signalsFor } = await import('../src/lib/alerts/signals.js');
+const { diffSignals, route, signalsFor } = await import('../src/lib/alerts/signals.js');
+const { DEFAULTS, SIGNALS, changeRule, rulesFrom, toRow, verdict } = await import('../src/lib/alerts/rules.js');
 const { slackPayload, teamsPayload, webhookPayload, MAX_ITEMS } = await import('../src/lib/alerts/format.js');
 const send = await import('../src/lib/alerts/send.js');
 const { runForOwner } = await import('../src/lib/alerts/run.js');
@@ -99,14 +100,66 @@ await check('a finding that later reaches KEV fires kev_added alone', () => {
   assert.deepEqual(events[0].signals, ['kev_added']);
 });
 
-/* ---------- per-channel filters ---------- */
+await check('a clean project is remembered, so its first finding alerts', () => {
+  const first = diffSignals([], new Set(), now, { projects: ['api'] });
+  assert.equal(first.events.length, 0);
+  assert.equal(first.mark.length, 1);
+  const later = diffSignals([item()], seenOf(first.mark), now, { projects: ['api'] });
+  assert.deepEqual(later.events[0].signals, ['new_match']);
+});
 
-await check('a channel gets what clears its floor, and anything exploited', () => {
-  const low = { severity: 'low', signals: ['new_match'] };
-  const kev = { severity: 'low', signals: ['kev_added'], kev: true };
-  const high = { severity: 'high', signals: ['new_match'] };
-  assert.deepEqual(forChannel([low, kev, high], { min_severity: 'high' }), [kev, high]);
-  assert.deepEqual(forChannel([low, kev, high], { min_severity: 'none', only_exploited: true }), [kev]);
+/* ---------- rules ---------- */
+
+const rulesWith = (over) => Object.fromEntries(SIGNALS.map((s) => [s, { ...DEFAULTS[s], ...(over[s] ?? {}) }]));
+const event = (over = {}) => ({ project: 'api', advisory: 'CVE-1', ecosystem: 'npm', package: 'p', signals: ['new_match'], severity: 'high', rel: 'direct', fixedBy: '2', ...over });
+
+await check('the severity floor applies where it is offered, and not to KEV', () => {
+  const { byChannel } = route([event({ severity: 'low' }), event({ severity: 'low', signals: ['new_match', 'kev_added'] }), event()], rulesFrom([]), [{ id: 'c', signals: null }]);
+  assert.deepEqual(byChannel.get('c').events.map((e) => e.signals), [['kev_added'], ['new_match']]);
+});
+await check('a channel is sent only the rules it takes, and only those signals', () => {
+  const { byChannel } = route([event({ signals: ['new_match', 'kev_added'] })], rulesFrom([]), [{ id: 'kev', signals: ['kev_added'] }, { id: 'new', signals: ['new_match'] }, { id: 'none', signals: [] }]);
+  assert.deepEqual(byChannel.get('kev').events[0].signals, ['kev_added']);
+  assert.equal(byChannel.get('kev').mention, true);
+  assert.deepEqual(byChannel.get('new').events[0].signals, ['new_match']);
+  assert.equal(byChannel.get('new').mention, false);
+  assert.equal(byChannel.get('none').events.length, 0);
+});
+await check('off, another project and a transitive package are skipped; an unknown relationship is not', () => {
+  const rule = DEFAULTS.new_match;
+  assert.equal(verdict({ ...rule, enabled: false }, event()), 'skip');
+  assert.equal(verdict({ ...rule, projects: ['web'] }, event()), 'skip');
+  assert.equal(verdict({ ...rule, directOnly: true }, event({ rel: 'transitive' })), 'skip');
+  assert.equal(verdict({ ...rule, directOnly: true }, event({ rel: null })), 'send');
+});
+await check('no fix yet, or no score yet, is held rather than skipped', () => {
+  assert.equal(verdict({ ...DEFAULTS.kev_added, fixOnly: true }, event({ fixedBy: undefined })), 'hold');
+  assert.equal(verdict(DEFAULTS.new_match, event({ severity: 'none' })), 'hold');
+  assert.equal(verdict(DEFAULTS.kev_added, event({ severity: 'none' })), 'send');
+});
+await check('a rule survives the trip to its row and back', () => {
+  for (const s of SIGNALS) {
+    const { applied, ...back } = rulesFrom([toRow(s, DEFAULTS[s])])[s];
+    assert.deepEqual(back, DEFAULTS[s], s);
+  }
+});
+await check('rule changes are checked, setting by setting', () => {
+  const bad = [
+    ['kev_added', { minSeverity: 'high' }], ['new_match', { minSeverity: 'urgent' }], ['new_match', { enabled: 'yes' }],
+    ['new_match', { projects: [] }], ['new_match', { projects: 'api' }], ['epss_jump', { epssMin: null, epssTop: null }],
+    ['epss_jump', { epssMin: 0 }], ['decision_expiring', { daysBefore: 2.5 }], ['new_match', {}], ['new_match', { applied: {} }], ['nope', { enabled: true }],
+  ];
+  for (const [s, patch] of bad) assert.equal(changeRule(s, DEFAULTS[s], patch).ok, false, `${s} ${JSON.stringify(patch)}`);
+  const { rule } = changeRule('epss_jump', DEFAULTS.epss_jump, { epssMin: 25, epssTop: null, projects: ['api', 'api'] });
+  assert.deepEqual([rule.epssMin, rule.epssTop, rule.projects], [25, null, ['api']]);
+});
+await check('lowering the EPSS threshold seeds what it brings in; a real jump still alerts', () => {
+  const rules = rulesWith({ epss_jump: { epssMin: 5, applied: { epssMin: 10, epssTop: 5 } } });
+  const told = seenOf([{ project: 'api', advisory: 'CVE-2020-8203', ecosystem: 'npm', package: 'lodash', signal: 'new_match' }]);
+  const at7 = diffSignals([item({ epss: 7 })], told, now, { rules });
+  assert.equal(at7.events.length, 0);
+  assert.equal(at7.seed.length, 1);
+  assert.deepEqual(diffSignals([item({ epss: 40 })], told, now, { rules }).events[0].signals, ['epss_jump']);
 });
 
 /* ---------- formats ---------- */
@@ -122,6 +175,14 @@ await check('Slack: escapes titles, caps the list, links to the feed', () => {
   assert.equal(p.blocks.filter((b) => b.type === 'section').length, MAX_ITEMS);
   assert.match(p.blocks.at(-1).elements[0].text, /\+6 more/);
   assert.match(p.blocks[1].text.text, /^\*<https:\/\/cvefeed\.test\/cve\/CVE-2024-1000\|/, 'the KEV finding is first');
+});
+await check('Slack: @here only when a rule asks, and the heading says what is exploited', () => {
+  const kev = ev(1, { signals: ['kev_added'] });
+  const with_ = slackPayload([kev], { origin: 'https://cvefeed.test', mention: true });
+  assert.ok(JSON.stringify(with_).includes('<!here>'));
+  assert.equal(with_.text, 'Exploited in the wild: 1 of your findings');
+  assert.ok(!JSON.stringify(slackPayload([kev], { origin: 'https://cvefeed.test' })).includes('<!here>'));
+  assert.equal(slackPayload([kev, ev(2)], { origin: 'https://cvefeed.test' }).text, '2 findings need a look, 1 exploited in the wild');
 });
 await check('Teams: an Adaptive Card message', () => {
   const p = teamsPayload([ev(1, { title: '[x](https://evil.example)' })], { origin: 'https://cvefeed.test' });
@@ -209,25 +270,30 @@ await check('5xx is retried, 4xx is not', async () => {
 
 /* ---------- one run for one account ---------- */
 
-const harness = ({ items, seen = new Set(), channels, result = { ok: true, status: 200, attempts: 1 } }) => {
+const harness = ({ items, seen = new Set(), channels, rules = [], paused = null, result = { ok: true, status: 200, attempts: 1 } }) => {
   const sent = [];
   const marked = [];
+  const rebased = [];
   return {
     sent,
     marked,
+    rebased,
     deps: {
       now,
       matched: async () => ({ items, osv: { ok: true } }),
       channels: async () => channels,
       seen: async () => seen,
       mark: async (_o, rows) => marked.push(...rows),
-      send: async (channel, payload) => { sent.push({ channel, payload }); return result; },
+      ruleRows: async () => rules,
+      pausedAt: async () => paused,
+      rebase: async (_o, rows, applied) => rebased.push({ rows, applied }),
+      send: async (channel, payload) => { sent.push({ channel, payload }); return typeof result === 'function' ? result(channel) : result; },
       record: async () => {},
     },
   };
 };
-const slack = { id: 's', kind: 'slack', min_severity: 'high', only_exploited: false };
-const hook = { id: 'w', kind: 'webhook', min_severity: 'none', only_exploited: false };
+const slack = { id: 's', kind: 'slack', signals: null };
+const hook = { id: 'w', kind: 'webhook', signals: null };
 
 await check('seed run: nothing is sent', async () => {
   const h = harness({ items: [item()], channels: [slack] });
@@ -254,6 +320,39 @@ await check('when every channel fails, the findings stay unseen for the next run
   await runForOwner('u1', h.deps);
   assert.equal(h.sent.length, 1);
   assert.equal(h.marked.length, 0);
+});
+await check('a finding whose only channel failed is retried, though another channel was reached', async () => {
+  const kevOnly = { ...slack, signals: ['kev_added'] };
+  const newOnly = { ...hook, signals: ['new_match'] };
+  const h = harness({ items: [item({ exploited: true })], seen: known, channels: [kevOnly, newOnly], result: (c) => (c.id === 's' ? { ok: false, status: 500, attempts: 3 } : { ok: true, status: 200, attempts: 1 }) });
+  await runForOwner('u1', h.deps);
+  assert.deepEqual(h.marked.map((r) => r.signal), ['new_match']);
+});
+await check('a rule that is off is recorded silently; one waiting for a fix is not recorded', async () => {
+  const off = harness({ items: [item()], seen: known, channels: [hook], rules: [toRow('new_match', { ...DEFAULTS.new_match, enabled: false })] });
+  await runForOwner('u1', off.deps);
+  assert.equal(off.sent.length, 0);
+  assert.equal(off.marked.length, 1);
+  const wait = harness({ items: [item({ affects: [affect({ fixedBy: undefined })] })], seen: known, channels: [hook], rules: [toRow('new_match', { ...DEFAULTS.new_match, fixOnly: true })] });
+  await runForOwner('u1', wait.deps);
+  assert.equal(wait.sent.length, 0);
+  assert.equal(wait.marked.length, 0);
+});
+await check('paused: nothing is sent, and what is new waits', async () => {
+  const h = harness({ items: [item()], seen: known, channels: [hook], paused: '2026-12-19T00:00:00Z' });
+  const r = await runForOwner('u1', h.deps);
+  assert.equal(r.paused, true);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.marked.length, 0);
+});
+await check('a changed EPSS threshold is rebased once, onto what is over it now', async () => {
+  const row = { ...toRow('epss_jump', { ...DEFAULTS.epss_jump, epssMin: 50, epssTop: null }), applied: null };
+  const h = harness({ items: [item({ epss: 15 }), item({ id: 'CVE-2021-1', cveId: 'CVE-2021-1', epss: 60 })], seen: known, channels: [hook], rules: [row] });
+  await runForOwner('u1', h.deps);
+  assert.deepEqual(h.rebased[0].rows.map((r) => r.advisory), ['CVE-2021-1']);
+  const after = harness({ items: [], seen: known, channels: [hook], rules: [{ ...row, applied: h.rebased[0].applied }] });
+  await runForOwner('u1', after.deps);
+  assert.equal(after.rebased.length, 0);
 });
 await check('an account with no inventory is skipped', async () => {
   const h = harness({ items: [], channels: [hook] });

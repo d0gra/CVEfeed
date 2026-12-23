@@ -621,7 +621,7 @@ export async function planHistory(owner, { limit = 20 } = {}) {
 
 /* ---------- alert channels ---------- */
 
-const CHANNEL_PUBLIC = 'id,kind,name,url_hint,enabled,min_severity,only_exploited,failures,last_ok_at,last_error,created_at,updated_at';
+const CHANNEL_PUBLIC = 'id,kind,name,url_hint,enabled,signals,failures,last_ok_at,last_error,created_at,updated_at';
 
 /** An account's channels, without their URLs or secrets. */
 export async function listChannels(owner) {
@@ -697,6 +697,21 @@ export async function recordDelivery(owner, channel, { ok, status, error, events
   ]);
 }
 
+/** How many alerts went out, and how many failed, since a time. Tests do not count. */
+export async function deliveryTotals(owner, since) {
+  try {
+    const rows = await rest(
+      `alert_deliveries?owner=eq.${encodeURIComponent(owner)}&test=is.false&at=gte.${encodeURIComponent(since)}&select=ok&limit=2000`,
+    );
+    const all = Array.isArray(rows) ? rows : [];
+    const failed = all.filter((r) => !r.ok).length;
+    return { sent: all.length - failed, failed };
+  } catch (error) {
+    if (missingTable(error)) return { sent: 0, failed: 0 };
+    throw error;
+  }
+}
+
 export async function listDeliveries(owner, { limit = 30 } = {}) {
   try {
     const rows = await rest(
@@ -707,6 +722,38 @@ export async function listDeliveries(owner, { limit = 30 } = {}) {
     if (missingTable(error)) return [];
     throw error;
   }
+}
+
+/* ---------- alert rules ---------- */
+
+/** An account's rule rows; signals without one use the defaults. */
+export async function listRules(owner) {
+  const rows = await rest(`alert_rules?owner=eq.${encodeURIComponent(owner)}&select=*`);
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** Write one rule. `applied` is left as it is. */
+export async function saveRule(owner, row) {
+  await rest('alert_rules?on_conflict=owner,signal', {
+    method: 'POST',
+    prefer: 'resolution=merge-duplicates,return=minimal',
+    body: { owner, ...row, updated_at: new Date().toISOString() },
+  });
+}
+
+/** Whether an account's alerts are paused, and since when. */
+export async function alertsPausedAt(owner) {
+  return first(await rest(`alert_settings?owner=eq.${encodeURIComponent(owner)}&select=paused_at`))?.paused_at ?? null;
+}
+
+export async function setAlertsPaused(owner, paused) {
+  const at = new Date().toISOString();
+  await rest('alert_settings?on_conflict=owner', {
+    method: 'POST',
+    prefer: 'resolution=merge-duplicates,return=minimal',
+    body: { owner, paused_at: paused ? at : null, updated_at: at },
+  });
+  return paused ? at : null;
 }
 
 /* ---------- alert state ---------- */
@@ -739,6 +786,26 @@ export async function markSeen(owner, rows) {
       body: rows.slice(i, i + 500).map((r) => ({ owner, project: r.project, advisory: r.advisory, ecosystem: r.ecosystem, package: r.package, signal: r.signal })),
     });
   }
+}
+
+/**
+ * After the EPSS threshold changes: remember exactly the findings over the new
+ * one, so a finding that was over the old one but not this one alerts when it
+ * gets there. Written before the stale rows go, so a crash in between repeats
+ * nothing.
+ */
+export async function rebaseEpss(owner, rows, applied) {
+  const at = new Date().toISOString();
+  const mine = `owner=eq.${encodeURIComponent(owner)}&signal=eq.epss_jump`;
+  for (let i = 0; i < rows.length; i += 500) {
+    await rest('alert_seen?on_conflict=owner,project,advisory,ecosystem,package,signal', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=minimal',
+      body: rows.slice(i, i + 500).map((r) => ({ owner, project: r.project, advisory: r.advisory, ecosystem: r.ecosystem, package: r.package, signal: 'epss_jump', first_seen: at })),
+    });
+  }
+  await rest(`alert_seen?${mine}&first_seen=lt.${encodeURIComponent(at)}`, { method: 'DELETE', prefer: 'return=minimal' });
+  await rest(`alert_rules?${mine}`, { method: 'PATCH', prefer: 'return=minimal', body: { applied } });
 }
 
 /* ---------- the GitHub App ---------- */
