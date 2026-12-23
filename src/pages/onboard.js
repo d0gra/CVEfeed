@@ -133,7 +133,7 @@ const keyStep = (suggested) => `<p class="ob-p">The run signs in with a key and 
               <a class="ob-quiet" href="/account/keys">Use an existing key</a>
             </form>
             <p class="ob-msg" data-key-msg role="status" hidden></p>
-            <div class="ob-key" data-key-reveal hidden>
+            <div class="ob-key" data-key-reveal data-clarity-mask="true" hidden>
               <div class="ob-key-head"><strong>Copy it now.</strong> It is shown once; only a hash is stored.</div>
               <div class="copy-row"><code data-key-value></code><button type="button" class="copy-btn" data-ob-copy="key" aria-label="Copy the key">Copy key</button></div>
             </div>`;

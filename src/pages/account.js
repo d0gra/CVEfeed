@@ -128,7 +128,7 @@ function keysBody(endpoint, origin) {
       </form>
       <p class="key-msg" id="key-msg" role="status" aria-live="polite"></p>
 
-      <div class="key-reveal" id="key-new" hidden>
+      <div class="key-reveal" id="key-new" data-clarity-mask="true" hidden>
         <div class="key-reveal-head">
           <strong>Copy <span id="key-new-name"></span> now</strong>
           <span>It is shown once. Only a hash is stored, so it cannot be shown again.</span>
@@ -217,7 +217,7 @@ function alertsBody() {
           <button type="submit" class="btn sm" id="alerts-add">Add channel</button>
         </form>
         <p class="key-msg" id="alerts-msg" role="status" aria-live="polite"></p>
-        <div class="key-reveal" id="alerts-secret" hidden>
+        <div class="key-reveal" id="alerts-secret" data-clarity-mask="true" hidden>
           <strong>Copy this signing secret now; it is not shown again.</strong>
           <code id="alerts-secret-value"></code>
           <p class="ws-note">Each request carries <code>X-CVEfeed-Signature: t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, where v1 is

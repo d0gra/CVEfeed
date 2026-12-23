@@ -81,7 +81,7 @@ export function adminMcpPage({ canonical, base, assetVersion, supabaseUrl, publi
               <input id="ad-rate" type="number" value="600" min="1" max="100000">
               <button type="button" id="ad-issue" class="poc-btn">Issue a key</button>
             </div>
-            <pre class="ad-newkey" id="ad-newkey" hidden></pre>
+            <pre class="ad-newkey" id="ad-newkey" data-clarity-mask="true" hidden></pre>
             <div class="ad-table" id="ad-keys"></div>
           </section>
         </div>

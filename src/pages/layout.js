@@ -194,9 +194,18 @@ export function shellFooter() {
 /**
  * Microsoft Clarity, loaded from the @microsoft/clarity package (see
  * /assets/clarity.js in server.js). Empty when no project ID is configured.
+ * It records sessions, so any element that shows a key or a secret must carry
+ * data-clarity-mask="true".
  */
 export const clarityTag = () =>
   config.clarityProjectId ? '<script src="/assets/clarity.js" type="module"></script>' : '';
+
+/** Ownership tags for Google Search Console and Bing Webmaster Tools, when configured. */
+export const verificationTags = () =>
+  [
+    config.googleSiteVerification && `<meta name="google-site-verification" content="${config.googleSiteVerification}">`,
+    config.bingSiteVerification && `<meta name="msvalidate.01" content="${config.bingSiteVerification}">`,
+  ].filter(Boolean).join('\n');
 
 export const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -211,10 +220,11 @@ export const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com"
  * @param {object[]} [page.jsonLd] Structured data blocks.
  * @param {string} [page.current]  Nav path to mark as current.
  * @param {boolean} [page.noindex] For pages that should not be indexed.
+ * @param {object} [page.article] { published, modified }: marks the page as an article.
  * @param {boolean} [page.bare]    No header or footer: sign-in and consent.
  * @param {string} [page.width]    'narrow' for reading pages.
  */
-export function layout({ title, description, canonical, body, jsonLd = [], current = '', noindex = false, assetVersion = '', bare = false, width = '' }) {
+export function layout({ title, description, canonical, body, jsonLd = [], current = '', noindex = false, article = null, assetVersion = '', bare = false, width = '' }) {
   const v = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : '';
   // One share image for the site; it needs an absolute URL, and the canonical
   // is the one absolute URL every page already has.
@@ -246,8 +256,10 @@ ${AUTH_HINT}
 <meta name="description" content="${escapeHtml(description)}">
 <link rel="canonical" href="${escapeHtml(canonical)}">
 ${noindex ? '<meta name="robots" content="noindex,follow">' : '<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">'}
-
-<meta property="og:type" content="website">
+${verificationTags()}
+<meta property="og:type" content="${article ? 'article' : 'website'}">${article?.published ? `
+<meta property="article:published_time" content="${escapeHtml(article.published)}">` : ''}${article?.modified ? `
+<meta property="article:modified_time" content="${escapeHtml(article.modified)}">` : ''}
 <meta property="og:site_name" content="${escapeHtml(SITE_NAME)}">
 <meta property="og:title" content="${escapeHtml(title)}">
 <meta property="og:description" content="${escapeHtml(description)}">
@@ -321,6 +333,33 @@ export const websiteJsonLd = (origin) => ({
     target: { '@type': 'EntryPoint', urlTemplate: `${origin}/feed?q={search_term_string}` },
     'query-input': 'required name=search_term_string',
   },
+});
+
+export const faqJsonLd = (qa) => ({
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: qa.map(([question, answer]) => ({
+    '@type': 'Question',
+    name: question,
+    acceptedAnswer: { '@type': 'Answer', text: answer },
+  })),
+});
+
+/** A ranked list of records, each linking to its own page. */
+export const recordListJsonLd = (origin, name, items) => ({
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name,
+  numberOfItems: items.length,
+  itemListElement: items.map((item, i) => {
+    const id = item.cveId ?? item.ghsaId ?? item.advisoryId ?? item.id;
+    return {
+      '@type': 'ListItem',
+      position: i + 1,
+      url: `${origin}/cve/${encodeURIComponent(id)}`,
+      name: `${id}: ${truncate(item.title ?? '', 90)}`,
+    };
+  }),
 });
 
 export const breadcrumbJsonLd = (origin, trail) => ({
