@@ -515,6 +515,7 @@ ${endpoint('PATCH', '/account/api/keys/:id', { auth: 'session' })}
 <p>Your checks, newest first, as summaries. Page back with <code>?before=&lt;created_at&gt;</code>.</p>
 ${endpoint('GET', '/account/api/scans/findings', { auth: 'session' })}
 <p>Every finding across your history, each advisory once: what is open, what was fixed and when.</p>
+<p>Each scan lists what it saw as <code>[finding, version, relation]</code>. <code>relation</code> points into <code>rels</code>: how that project gets the package and <a href="/docs/api/dependencies#fix-routes">what to change there</a>, since one finding can need a different fix in each project. It is absent on scans from before routes were recorded.</p>
 ${endpoint('GET', '/account/api/scans/:id', { auth: 'session' })}
 <p>One scan in full. Another account's scan is <code>404</code>.</p>
 ${endpoint('DELETE', '/account/api/scans/:id', { auth: 'session' })}

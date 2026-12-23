@@ -406,6 +406,53 @@ check('using a key stamps when it was last used', calls.touches >= 1 && Boolean(
   check('malformed rows are skipped, not thrown', out.scans[3].seen.length === 0);
 }
 {
+  // The same finding fixed two ways: listed by one project, pinned by a parent in another.
+  const { findingsIndex } = await import('../src/lib/scanHistory.js');
+  const pkg = (extra) => ({ ecosystem: 'npm', package: 'qs', version: '6.10.0', upgradeTo: '6.10.3', tool: 'npm', vulnerabilities: [{ id: 'X' }, { id: 'Y' }], ...extra });
+  const direct = pkg({ direct: true, route: 'direct', fix: { command: 'npm install qs@6.10.3' } });
+  const pinned = pkg({
+    direct: false, via: 'body-parser', route: 'parent', dev: true, chain: ['express', 'body-parser'],
+    roots: [{ name: 'express', version: '4.18.2' }], blockedBy: [{ name: 'body-parser', version: '1.20.1', range: '6.10.0' }],
+    fix: { command: null, hint: 'Upgrade express', override: { file: 'package.json', text: '"overrides": {}' } },
+  });
+  const out = findingsIndex([
+    { id: 'admin', result: { packages: [direct] } },
+    { id: 'web', result: { packages: [pinned] } },
+    { id: 'web-before', result: { packages: [pinned] } },
+    { id: 'legacy', result: { packages: [{ ecosystem: 'npm', package: 'qs', version: '6.10.0', direct: false, via: 'express', vulnerabilities: [{ id: 'X' }] }] } },
+    { id: 'oldest', result: { packages: [{ ecosystem: 'npm', package: 'qs', version: '6.10.0', vulnerabilities: [{ id: 'X' }] }] } },
+    { id: 'copies', result: { packages: [direct, { ...pinned, version: '6.5.0' }] } },
+  ]);
+  const relOf = (scan) => out.rels[out.scans.find((x) => x.id === scan).seen[0][2]];
+  check('each project keeps its own fix for the same finding', relOf('admin').command === 'npm install qs@6.10.3' && relOf('web').route === 'parent' && relOf('web').override.file === 'package.json', JSON.stringify(out.rels));
+  check('a relation says what to change: the root, what blocks it, the version, dev', relOf('web').roots[0].name === 'express' && relOf('web').blockedBy[0].range === '6.10.0' && relOf('web').to === '6.10.3' && relOf('web').dev === true);
+  check('the same relation is listed once, across findings and scans', out.rels.length === 3 && out.scans[1].seen[0][2] === out.scans[2].seen[1][2], String(out.rels.length));
+  check('a scan from before routes keeps direct and via, and claims no route', relOf('legacy').via === 'express' && relOf('legacy').direct === false && !('route' in relOf('legacy')));
+  check('a scan from before relations has none', out.scans[4].seen[0].length === 2);
+  const [, version, rel, copies] = out.scans[5].seen[0];
+  check('two vulnerable copies in one project are both kept, each with its fix', version === '6.10.0' && out.rels[rel].route === 'direct' && copies.length === 1 && copies[0][0] === '6.5.0' && out.rels[copies[0][1]].route === 'parent', JSON.stringify(out.scans[5].seen[0]));
+  check('a dashboard loaded before this still reads finding -> version', new Map(out.scans[5].seen).get(0) === '6.10.0');
+  const junk = findingsIndex([{ id: 'j', result: { packages: [pkg({ route: '<img>', roots: 'x', blockedBy: [null, { name: 7 }], chain: [null, 3], fix: { command: 9, override: 'no' } })] } }]);
+  check('a malformed relation is dropped field by field', !junk.rels.some((r) => r.route || r.roots || r.blockedBy || r.chain || r.command || r.override), JSON.stringify(junk.rels));
+}
+{
+  // Big enough that dropping the prose is not enough on its own.
+  const { scanRecord: record, MAX_RESULT_BYTES } = await import('../src/lib/scanHistory.js');
+  const packages = Array.from({ length: 700 }, (_, i) => ({
+    package: `pkg-${i}`, ecosystem: 'npm', version: '1.0.0', direct: false, route: 'parent', upgradeTo: '2.0.0',
+    chain: Array(6).fill('some-long-package-name'), roots: [{ name: 'root', version: '1.0.0' }],
+    parents: Array(5).fill({ name: 'some-long-parent-name', version: '10.0.0', range: '^1.0.0' }),
+    blockedBy: Array(5).fill({ name: 'some-long-parent-name', version: '10.0.0', range: '^1.0.0' }),
+    fix: { command: null, hint: 'h'.repeat(250), override: { file: 'package.json', text: 'o'.repeat(80) } },
+    vulnerabilities: [{ id: `CVE-2024-${10000 + i}`, severity: 'high', summary: 's'.repeat(400), fixedIn: ['2.0.0'] }],
+  }));
+  const { row } = record({ checked: 700, vulnerablePackages: 700, packages }, {});
+  check('an oversized result drops how packages get in before it drops the packages',
+    row.truncated && row.result.packages.length === 700 && row.result.packages[0].route === 'parent' && row.result.packages[0].roots.length === 1 && !row.result.packages[0].parents,
+    `${row.result.packages.length} kept`);
+  check('and stays under the cap', Buffer.byteLength(JSON.stringify(row.result)) <= MAX_RESULT_BYTES);
+}
+{
   const res = await call('token-alice', `/account/api/scans/${firstScanId}`);
   const out = await res.json();
   check('the owner opens a scan in full', res.status === 200 && out.result?.packages?.length === 1);

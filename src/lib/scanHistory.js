@@ -122,6 +122,14 @@ export function scanRecord(result, { manifest, onlyExploitable = false, ci = nul
       })),
     }));
     truncated = true;
+    // Next to go is the detail of how each package gets in. Its route, the
+    // direct dependencies above it and the command stay: they are the fix.
+    if (Buffer.byteLength(JSON.stringify(kept)) > MAX_RESULT_BYTES) {
+      kept.packages = kept.packages.map(({ parents, chain, blockedBy, fix, ...p }) => ({
+        ...p,
+        ...(fix?.command ? { fix: { command: fix.command } } : {}),
+      }));
+    }
     if (Buffer.byteLength(JSON.stringify(kept)) > MAX_RESULT_BYTES) kept.packages = [];
   }
 
@@ -146,6 +154,47 @@ export function scanRecord(result, { manifest, onlyExploitable = false, ci = nul
 const SEVERITIES = new Set(['critical', 'high', 'medium', 'low']);
 const MATURITIES = new Set(['observed', 'weaponized', 'public-exploit', 'proof-of-concept']);
 
+const ROUTES = new Set(['direct', 'refresh', 'parent', 'go', 'nofix', 'unknown']);
+/** Most further copies of one package, at other versions, listed per sighting. */
+const MAX_COPIES = 4;
+
+/**
+ * How one vulnerable package got into one project, and what changes it there:
+ * the part of a finding that differs between projects. Null when the scan
+ * recorded none of it. Scans from before routes have only `direct` and `via`.
+ */
+function relationOf(pkg) {
+  const text = (v, n) => (typeof v === 'string' && v ? v.slice(0, n) : undefined);
+  const list = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
+  const relatives = (v, n) =>
+    list(v, n)
+      .map((r) => ({ name: text(r?.name, 214), version: text(r?.version, 100), range: text(r?.range, 100) }))
+      .filter((r) => r.name);
+  const roots = relatives(pkg.roots, 3);
+  const blockedBy = relatives(pkg.blockedBy, 5);
+  const chain = list(pkg.chain, 6).map((n) => text(n, 214)).filter(Boolean);
+  const command = text(pkg.fix?.command, 600);
+  const hint = text(pkg.fix?.hint, 600);
+  const override = text(pkg.fix?.override?.text, 1000);
+  const rel = {
+    ...(ROUTES.has(pkg.route) ? { route: pkg.route } : {}),
+    ...(typeof pkg.direct === 'boolean' ? { direct: pkg.direct } : {}),
+    ...(pkg.direct === false && text(pkg.via, 214) ? { via: text(pkg.via, 214) } : {}),
+    ...(chain.length ? { chain } : {}),
+    ...(roots.length ? { roots } : {}),
+    ...(blockedBy.length ? { blockedBy } : {}),
+    ...(pkg.dev === true ? { dev: true } : {}),
+    ...(pkg.routeInferred === true ? { inferred: true } : {}),
+    ...(text(pkg.tool, 20) ? { tool: text(pkg.tool, 20) } : {}),
+    // The one version that clears every advisory on the package.
+    ...(pkg.route && text(pkg.upgradeTo, 100) ? { to: text(pkg.upgradeTo, 100) } : {}),
+    ...(command ? { command } : {}),
+    ...(hint ? { hint } : {}),
+    ...(override ? { override: { file: text(pkg.fix.override.file, 60), text: override } } : {}),
+  };
+  return Object.keys(rel).length ? rel : null;
+}
+
 /**
  * Every finding across a set of stored scans, in a compact shape a dashboard
  * can work from without downloading each result.
@@ -155,23 +204,41 @@ const MATURITIES = new Set(['observed', 'weaponized', 'public-exploit', 'proof-o
  * affected does not fix it. Each scan lists the findings it saw, by index
  * into `findings`, with the version it saw each at.
  *
+ * How a package gets into a project, and so what fixes it, is the project's
+ * own: qs may be listed by one and pulled in by express in another. Each
+ * sighting is [finding, version, relation?, copies?], `relation` an index
+ * into `rels` (each distinct one listed once, however many scans saw it).
+ * `copies` holds the package's other vulnerable versions in the same project,
+ * as [version, relation?]. A finding's own `direct` and `via` stay a summary
+ * over all projects: direct if any project lists it.
+ *
  * What a scan could not see is said, never guessed: a scan filtered to
  * exploitable findings is marked, and so is one trimmed so far that nothing
  * is left to compare.
  *
  * @param {Array<{id: string, result?: object}>} rows
- * @returns {{ scans: Array<{id: string, seen: Array<[number, string]>, onlyExploitable?: true, blind?: true}>, findings: object[] }}
+ * @returns {{ scans: Array<{id: string, seen: Array<[number, string, number?, Array?]>, onlyExploitable?: true, blind?: true}>, findings: object[], rels: object[] }}
  */
 export function findingsIndex(rows) {
   const findings = [];
   const at = new Map();
+  const rels = [];
+  const relAt = new Map(); // the relation as JSON -> its index
   const text = (v, n) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+  const relIndex = (pkg) => {
+    const rel = relationOf(pkg);
+    if (!rel) return null;
+    const key = JSON.stringify(rel);
+    if (!relAt.has(key)) relAt.set(key, rels.push(rel) - 1);
+    return relAt.get(key);
+  };
 
   const scans = (rows ?? []).map((row) => {
     const result = row?.result ?? {};
     const seen = new Map();
     for (const pkg of Array.isArray(result.packages) ? result.packages : []) {
       if (!pkg || typeof pkg.package !== 'string') continue;
+      let rel; // worked out once, and only for a package with a finding
       for (const v of Array.isArray(pkg.vulnerabilities) ? pkg.vulnerabilities : []) {
         if (!v || typeof v.id !== 'string') continue;
         const key = `${pkg.ecosystem ?? ''}:${pkg.package}|${v.id}`;
@@ -201,12 +268,21 @@ export function findingsIndex(rows) {
         }
         const maturity = v.exploitation?.maturity;
         if (MATURITIES.has(maturity) && !f.maturity) f.maturity = maturity;
-        if (!seen.has(i)) seen.set(i, String(pkg.version ?? ''));
+        const version = String(pkg.version ?? '');
+        if (rel === undefined) rel = relIndex(pkg);
+        const sighting = seen.get(i);
+        if (!sighting) seen.set(i, rel === null ? [i, version] : [i, version, rel]);
+        else if (sighting[1] !== version) {
+          // Another vulnerable copy in the same project, with a fix of its own.
+          const copies = (sighting[3] ??= []);
+          if (sighting[2] === undefined) sighting[2] = null;
+          if (copies.length < MAX_COPIES && !copies.some(([x]) => x === version)) copies.push(rel === null ? [version] : [version, rel]);
+        }
       }
     }
     return {
       id: row.id,
-      seen: [...seen.entries()],
+      seen: [...seen.values()],
       ...(result.onlyExploitable ? { onlyExploitable: true } : {}),
       ...(result.truncated && !(result.packages ?? []).length && (row.vulnerable ?? result.vulnerablePackages ?? 0) > 0 ? { blind: true } : {}),
     };
@@ -214,7 +290,7 @@ export function findingsIndex(rows) {
 
   // Drop the empty fields, so the payload carries only what is known.
   for (const f of findings) for (const k of Object.keys(f)) if (f[k] === undefined) delete f[k];
-  return { scans, findings };
+  return { scans, findings, rels };
 }
 
 
